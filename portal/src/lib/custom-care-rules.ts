@@ -53,24 +53,42 @@ export function maintenanceLine(monthlyCents: number | null, startsAfterMonths: 
 
 /**
  * Los niveles de mantenimiento de una web (decisión del propietario,
- * 20/11/2026). Rellenan la cuota y los meses sin cobrar del formulario; el
- * operador puede cambiarlos antes de guardar. Una web Premium se vende con
- * 12 meses de Cuidado Premium incluidos.
+ * 20/11/2026; precio de lanzamiento, 29/11/2026). Rellenan la cuota y los
+ * meses sin cobrar del formulario; el operador puede cambiarlos antes de
+ * guardar. Una web Premium se vende con 12 meses de Cuidado Premium incluidos.
+ *
+ * Desde el mes 13: 129 €/mes (179 € con módulos) **para siempre** para las
+ * webs contratadas en el lanzamiento (los 5 primeros proyectos), y 149 €/mes
+ * (199 € con módulos) para las que se contraten después.
  */
 export const CARE_TIERS = [
   { key: 'care', label: 'Cuidado', monthlyCents: 2900, includedMonths: 0, hint: 'Web sencilla: hosting, seguridad y copias.' },
   {
-    key: 'premium',
-    label: 'Cuidado Premium',
+    key: 'premium_launch',
+    label: 'Premium lanzamiento',
     monthlyCents: 12900,
     includedMonths: 12,
-    hint: 'Web Premium: hasta 2 h de cambios al mes, chat y normativa al día.',
+    hint: 'Web Premium contratada en el lanzamiento: 129 €/mes para siempre. Hasta 2 h de cambios al mes, chat, normativa al día e informe mensual.',
+  },
+  {
+    key: 'premium',
+    label: 'Cuidado Premium',
+    monthlyCents: 14900,
+    includedMonths: 12,
+    hint: 'Web Premium fuera del lanzamiento: hasta 2 h de cambios al mes, chat, normativa al día e informe mensual.',
+  },
+  {
+    key: 'premium_modules_launch',
+    label: 'Módulos lanzamiento',
+    monthlyCents: 17900,
+    includedMonths: 12,
+    hint: 'Web Premium con cartera o reserva de villas, contratada en el lanzamiento: 179 €/mes para siempre.',
   },
   {
     key: 'premium_modules',
     label: 'Premium con módulos',
-    monthlyCents: 17900,
+    monthlyCents: 19900,
     includedMonths: 12,
-    hint: 'Web Premium con cartera o reserva de villas.',
+    hint: 'Web Premium con cartera o reserva de villas, fuera del lanzamiento.',
   },
 ] as const;

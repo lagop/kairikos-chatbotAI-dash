@@ -3,7 +3,8 @@
 import { CARE_TIERS } from "@/lib/custom-care-rules";
 
 // =============================================================================
-// 20/11/2026 — los tres niveles de mantenimiento como atajos: rellenan la cuota
+// 20/11/2026 — los niveles de mantenimiento como atajos (29/11/2026: con los
+// precios de lanzamiento, 129 y 179 €/mes para siempre, aparte): rellenan la cuota
 // y los meses sin cobrar del formulario donde se usan (oferta a medida y
 // presupuesto de web). No guardan nada por sí solos.
 // =============================================================================

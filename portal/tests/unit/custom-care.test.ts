@@ -41,11 +41,13 @@ describe('firstChargeDate', () => {
 });
 
 describe('CARE_TIERS', () => {
-  it('los tres niveles del 20/11/2026: 29, 129 y 179 €/mes; los Premium con 12 meses incluidos', () => {
-    expect(CARE_TIERS.map((t) => [t.monthlyCents, t.includedMonths])).toEqual([
-      [2900, 0],
-      [12900, 12],
-      [17900, 12],
+  it('Cuidado a 29 €/mes; Premium a 129/179 € en el lanzamiento (para siempre) y 149/199 € después, con 12 meses incluidos', () => {
+    expect(CARE_TIERS.map((t) => [t.key, t.monthlyCents, t.includedMonths])).toEqual([
+      ['care', 2900, 0],
+      ['premium_launch', 12900, 12],
+      ['premium', 14900, 12],
+      ['premium_modules_launch', 17900, 12],
+      ['premium_modules', 19900, 12],
     ]);
     for (const t of CARE_TIERS) {
       expect(normalizeMonthlyCents(t.monthlyCents)).toBe(t.monthlyCents);

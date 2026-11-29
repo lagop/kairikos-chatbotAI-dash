@@ -480,7 +480,7 @@ export interface WebResultsSweepResult {
  *
  * Elegible: sitio con token de eventos, sin archivar y con un Cuidado
  * ('web_care') activo para ESE sitio. Cualquier nivel de Cuidado, de
- * momento: el nivel Premium solo se deduce de customPriceCents (12900/17900,
+ * momento: el nivel Premium solo se deduce de customPriceCents (12900/14900/17900/19900,
  * CARE_TIERS) y no es una columna. Si hace falta limitarlo a Premium, el
  * filtro va aquí. Sin token no hay nada que contar, así que en la práctica
  * solo lo reciben las webs Premium a las que el operador activó la medición.
