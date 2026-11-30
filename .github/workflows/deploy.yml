@@ -381,6 +381,18 @@ jobs:
             # ROTA una vez haya conexiones: los refresh tokens cifrados con
             # la anterior dejarían de poder leerse.
             GOOGLE_TOKEN_ENCRYPTION_KEY=${{ secrets.GOOGLE_TOKEN_ENCRYPTION_KEY }}
+            # 30/11/2026 — SEO con IA: Search Console y Analytics (GA4). Igual
+            # que la de arriba: el par OAuth de cada uno se pega en
+            # /admin/portal/settings/integrations (google-seo, google-ga4) y
+            # va cifrado a Postgres, pero la clave que cifra los refresh tokens
+            # de los clientes tiene que llegar por el entorno. Sin ella,
+            # isSearchConsoleOAuthConfigured() / isAnalyticsOAuthConfigured()
+            # devuelven false y el cliente no puede conectar nada. Una clave
+            # distinta para cada uno, y tampoco se rotan una vez haya
+            # conexiones. Las URI de redirección no hacen falta: se derivan de
+            # NEXT_PUBLIC_PORTAL_URL. Pasos en docs/seo-google-oauth.md.
+            GOOGLE_SEO_TOKEN_ENCRYPTION_KEY=${{ secrets.GOOGLE_SEO_TOKEN_ENCRYPTION_KEY }}
+            GOOGLE_GA4_TOKEN_ENCRYPTION_KEY=${{ secrets.GOOGLE_GA4_TOKEN_ENCRYPTION_KEY }}
             # A quién le llegan las alertas de operador: altas atascadas,
             # tokens a punto de caducar, conexión de WhatsApp perdida,
             # consumo anómalo. Hasta el 2026-09-15 no estaba aquí, así que
