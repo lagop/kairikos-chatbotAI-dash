@@ -90,6 +90,30 @@ describe('LEAD_WEBHOOK_ENCRYPTION_KEY llega al contenedor', () => {
   });
 });
 
+// 30/11/2026 — SEO con IA: las claves que cifran los refresh tokens de Search
+// Console y de Analytics (GA4). Estaban en .env.example y docker-compose.yml
+// pero no en deploy.yml, así que llegaban vacías al contenedor y el botón
+// «Conectar» de los dos fallaba en producción aunque el par OAuth estuviese
+// pegado en /admin/portal/settings/integrations. Las URI de redirección no
+// se cablean: se derivan de NEXT_PUBLIC_PORTAL_URL (docs/seo-google-oauth.md).
+describe('las claves de cifrado de SEO (Search Console y GA4) llegan al contenedor', () => {
+  it.each([
+    ['GOOGLE_SEO_TOKEN_ENCRYPTION_KEY', 'secrets'],
+    ['GOOGLE_GA4_TOKEN_ENCRYPTION_KEY', 'secrets'],
+    ['NEXT_PUBLIC_PORTAL_URL', 'vars'],
+  ] as const)('%s está en .env.example, docker-compose.yml y deploy.yml', (name, source) => {
+    expect(portal('.env.example'), '.env.example').toMatch(new RegExp(`^${name}=`, 'm'));
+    expect(repo('docker-compose.yml'), 'docker-compose.yml').toContain(`${name}:`);
+    expect(repo('.github/workflows/deploy.yml'), 'deploy.yml').toContain(`${name}=\${{ ${source}.${name} }}`);
+  });
+
+  it('cada una sale de su propio secreto, no del de Google Business ni de la otra', () => {
+    const deploy = repo('.github/workflows/deploy.yml');
+    expect(deploy).not.toMatch(/GOOGLE_(SEO|GA4)_TOKEN_ENCRYPTION_KEY=\$\{\{ secrets\.GOOGLE_TOKEN_ENCRYPTION_KEY \}\}/);
+    expect(deploy).not.toContain('GOOGLE_GA4_TOKEN_ENCRYPTION_KEY=${{ secrets.GOOGLE_SEO_TOKEN_ENCRYPTION_KEY }}');
+  });
+});
+
 // 15/11/2026 — Reserva propia para villas (docs/plan-reserva-villas.md). La
 // clave que cifra la clave de Stripe de cada dueño es un secreto; el
 // interruptor del modo real es una variable pública y, mientras llegue vacía,
