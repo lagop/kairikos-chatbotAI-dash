@@ -40,11 +40,15 @@ const OUTCOME_PILL: Record<string, string> = {
   abandoned: 'pill-muted',
 };
 
+// Hora de Madrid, no la del proceso: en la VPS el servidor va en UTC, y sin
+// zona estas fechas salían una hora antes (dos en verano) que la línea de
+// consentimiento de la conversación, que sí la fija (30/11/2026).
 const DATE_FMT = new Intl.DateTimeFormat('es-ES', {
   day: '2-digit',
   month: 'short',
   hour: '2-digit',
   minute: '2-digit',
+  timeZone: 'Europe/Madrid',
 });
 
 const DURATION_FMT = new Intl.NumberFormat('es-ES', { maximumFractionDigits: 0 });
