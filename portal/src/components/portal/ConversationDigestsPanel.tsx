@@ -43,11 +43,15 @@ export interface ConversationDigestsPanelProps {
   clientProductId?: string | null;
 }
 
+// Zona fija (30/11/2026): este componente se pinta primero en el servidor
+// (UTC en la VPS) y luego en el navegador; sin zona, las dos horas no
+// coincidían con la del resto de la pantalla de conversaciones.
 const DATE_FMT = new Intl.DateTimeFormat('es-ES', {
   day: '2-digit',
   month: 'short',
   hour: '2-digit',
   minute: '2-digit',
+  timeZone: 'Europe/Madrid',
 });
 
 function formatWindow(startIso: string, endIso: string): string {

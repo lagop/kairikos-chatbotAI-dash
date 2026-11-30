@@ -13,14 +13,18 @@ interface PageProps {
   params: Promise<{ id: string }>;
 }
 
+// Hora de Madrid, no la del proceso: en la VPS el servidor va en UTC, y sin
+// zona estas fechas salían una hora antes (dos en verano) que la línea de
+// consentimiento de la conversación, que sí la fija (30/11/2026).
 const DATE_FMT = new Intl.DateTimeFormat('es-ES', {
   day: '2-digit',
   month: 'long',
   hour: '2-digit',
   minute: '2-digit',
+  timeZone: 'Europe/Madrid',
 });
 
-const TIME_FMT = new Intl.DateTimeFormat('es-ES', { hour: '2-digit', minute: '2-digit' });
+const TIME_FMT = new Intl.DateTimeFormat('es-ES', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Madrid' });
 
 // Con año y zona: es una prueba que se puede pedir dentro de mucho tiempo.
 const CONSENT_FMT = new Intl.DateTimeFormat('es-ES', {
