@@ -41,7 +41,7 @@ describe('firstChargeDate', () => {
 });
 
 describe('CARE_TIERS', () => {
-  it('Cuidado a 29 €/mes; Premium a 129/179 € en el lanzamiento (para siempre) y 149/199 € después, con 12 meses incluidos', () => {
+  it('Cuidado a 29 €/mes; Premium a 129/179 € en el lanzamiento (garantizados) y 149/199 € después, con 12 meses incluidos', () => {
     expect(CARE_TIERS.map((t) => [t.key, t.monthlyCents, t.includedMonths])).toEqual([
       ['care', 2900, 0],
       ['premium_launch', 12900, 12],
