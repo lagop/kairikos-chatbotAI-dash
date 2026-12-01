@@ -198,7 +198,8 @@ export function followUpFooter(links: Pick<FollowUpLinks, 'unsubscribeUrl'>): st
 
 /** Puro: el correo de cada paso. Todos juntos para poder leer de una vez lo
  *  que recibe una persona en una semana. Solo cifras que dio ella o que salen
- *  del catálogo; precio final, nunca «sin IVA». */
+ *  del catálogo, sin impuestos indirectos: no se presentan como precio final
+ *  (decisión del propietario del 01/12/2026). */
 export function buildFollowUpEmail(
   step: FollowUpStepKey,
   contact: FollowUpContact,
@@ -211,7 +212,7 @@ export function buildFollowUpEmail(
     const negocio = contact.businessName;
     const precio =
       links.webPriceCents !== null
-        ? `Si te gusta, la dejamos publicada con tu dominio por ${euros(links.webPriceCents)}, pago único, con dominio y alojamiento del primer año incluidos. Es el precio final: no se le suma ningún impuesto.`
+        ? `Si te gusta, la dejamos publicada con tu dominio por ${euros(links.webPriceCents)}, pago único, con dominio y alojamiento del primer año incluidos. Precio sin impuestos indirectos (IGIC o IVA).`
         : 'Si te gusta, la dejamos publicada con tu dominio, con dominio y alojamiento del primer año incluidos.';
 
     if (step === 'dia_0') {

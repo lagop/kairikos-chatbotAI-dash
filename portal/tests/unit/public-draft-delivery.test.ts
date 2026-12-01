@@ -72,10 +72,10 @@ describe('el correo de «ya está»', () => {
     expect(text).toContain('Te escribimos porque pediste en kairikos.com');
   });
 
-  it('con la casilla, precio final, cita, WhatsApp y la baja de un clic', () => {
+  it('con la casilla, precio sin impuestos indirectos, cita, WhatsApp y la baja de un clic', () => {
     const { text } = buildDraftReadyEmail({ businessName: 'Fontanería Pérez', draftUrl: 'https://p/mi-web/t', marketing });
     expect(text).toContain('490 €');
-    expect(text).toContain('no se le suma ningún impuesto');
+    expect(text).toContain('sin impuestos indirectos (IGIC o IVA)');
     expect(text).toContain(marketing.contactUrl);
     expect(text).toContain(marketing.whatsappUrl);
     expect(text).toContain(marketing.unsubscribeUrl);

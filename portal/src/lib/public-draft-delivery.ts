@@ -114,7 +114,7 @@ export function buildDraftReadyEmail(input: {
     lines.push(
       '',
       marketing.webPriceCents !== null
-        ? `Si te gusta, la dejamos publicada con tu dominio por ${euros(marketing.webPriceCents)}, pago único, con dominio y alojamiento del primer año incluidos. Es el precio final: no se le suma ningún impuesto.`
+        ? `Si te gusta, la dejamos publicada con tu dominio por ${euros(marketing.webPriceCents)}, pago único, con dominio y alojamiento del primer año incluidos. Precio sin impuestos indirectos (IGIC o IVA).`
         : 'Si te gusta, la dejamos publicada con tu dominio, con dominio y alojamiento del primer año incluidos.',
       '',
       `¿La vemos juntos 20 minutos? Reserva aquí: ${marketing.contactUrl}`,

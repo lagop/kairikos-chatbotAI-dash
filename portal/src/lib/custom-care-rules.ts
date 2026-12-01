@@ -57,9 +57,11 @@ export function maintenanceLine(monthlyCents: number | null, startsAfterMonths: 
  * meses sin cobrar del formulario; el operador puede cambiarlos antes de
  * guardar. Una web Premium se vende con 12 meses de Cuidado Premium incluidos.
  *
- * Desde el mes 13: 129 €/mes (179 € con módulos) **para siempre** para las
- * webs contratadas en el lanzamiento (los 5 primeros proyectos), y 149 €/mes
- * (199 € con módulos) para las que se contraten después.
+ * Desde el mes 13: 129 €/mes (179 € con módulos), garantizados mientras sigan
+ * con el servicio, para las webs contratadas en el lanzamiento (los 5 primeros
+ * proyectos), y 149 €/mes (199 € con módulos) para las que se contraten
+ * después. Desde el 01/12/2026 no se dice «para siempre»: el precio de
+ * lanzamiento se garantiza mientras se mantenga el servicio.
  */
 export const CARE_TIERS = [
   { key: 'care', label: 'Cuidado', monthlyCents: 2900, includedMonths: 0, hint: 'Web sencilla: hosting, seguridad y copias.' },
@@ -68,7 +70,7 @@ export const CARE_TIERS = [
     label: 'Premium lanzamiento',
     monthlyCents: 12900,
     includedMonths: 12,
-    hint: 'Web Premium contratada en el lanzamiento: 129 €/mes para siempre. Hasta 2 h de cambios al mes, chat, normativa al día e informe mensual.',
+    hint: 'Web Premium contratada en el lanzamiento: 129 €/mes, garantizados mientras siga con el servicio. Hasta 2 h de cambios al mes, chat, normativa al día e informe mensual.',
   },
   {
     key: 'premium',
@@ -82,7 +84,7 @@ export const CARE_TIERS = [
     label: 'Módulos lanzamiento',
     monthlyCents: 17900,
     includedMonths: 12,
-    hint: 'Web Premium con cartera o reserva de villas, contratada en el lanzamiento: 179 €/mes para siempre.',
+    hint: 'Web Premium con cartera o reserva de villas, contratada en el lanzamiento: 179 €/mes, garantizados mientras siga con el servicio.',
   },
   {
     key: 'premium_modules',

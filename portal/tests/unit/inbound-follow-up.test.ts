@@ -135,11 +135,12 @@ describe('buildFollowUpEmail', () => {
     }
   });
 
-  it('el día 0 del borrador lleva su enlace y el precio del catálogo como precio final', () => {
+  it('el día 0 del borrador lleva su enlace y el precio del catálogo, sin impuestos indirectos', () => {
     const { text } = buildFollowUpEmail('dia_0', draft, LINKS);
     expect(text).toContain(draft.draftUrl);
     expect(text).toContain('799 €');
-    expect(text).toContain('precio final');
+    expect(text).toContain('sin impuestos indirectos');
+    expect(text).not.toContain('precio final');
   });
 
   it('sin precio del catálogo, no inventa una cifra', () => {
