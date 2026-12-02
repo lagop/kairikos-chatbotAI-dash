@@ -2491,6 +2491,14 @@ model MetaOperatorCredential {
   // coexistenceConfigId is recall's Coexistence flow.
   configId            String? @map("config_id")
   coexistenceConfigId String? @map("coexistence_config_id")
+  // 02/12/2026 — Messenger e Instagram se conectan con OTRA configuración
+  // (variación General de Facebook Login for Business, token de usuario):
+  // la de registro insertado (configId) obliga a dar de alta un número de
+  // WhatsApp antes de llegar a las páginas. Desde entonces configId es solo
+  // para WhatsApp. Null = la tarjeta del cliente no ofrece el botón de
+  // Messenger e Instagram. Sin variable de entorno de respaldo a propósito:
+  // solo se guarda desde /admin/portal/settings/meta.
+  pagesConfigId       String? @map("pages_config_id")
 
   savedAt   DateTime? @map("saved_at")
   updatedAt DateTime  @updatedAt @map("updated_at")
@@ -3045,6 +3053,14 @@ model MetaChannelConnection {
   // actually took — worth surfacing rather than assuming the popup
   // finishing was the whole story.
   platformType  String? @map("platform_type")
+
+  // 02/12/2026 — la conexión la creó un operador a mano desde el admin, con
+  // un token de usuario del sistema de Business Manager, no el cliente desde
+  // la ventana de Meta. Importa al desconectar: ese token suele ser
+  // compartido (sirve a otros números de la misma cuenta, o a recall), así
+  // que desconectar NO revoca sus permisos (DELETE /me/permissions) ni
+  // desuscribe la cuenta de WhatsApp entera — solo se marca la fila.
+  isManual Boolean @default(false) @map("is_manual")
 
   client              ChatbotClient        @relation(fields: [clientId], references: [id], onDelete: Cascade)
   tenant              Tenant?              @relation(fields: [tenantId], references: [id], onDelete: SetNull)

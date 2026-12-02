@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { loadFacebookSdk, describeSdkLoadError, type FBLoginResponse } from '@/lib/meta-embedded-signup-sdk';
+import { metaConnectButtons, type MetaConnectFlow } from '@/lib/meta-connect-buttons';
 
 // =============================================================================
 // WP: conexión de canales — Fase 3. WhatsApp Embedded Signup + Meta
@@ -22,6 +23,13 @@ import { loadFacebookSdk, describeSdkLoadError, type FBLoginResponse } from '@/l
 // net/en_US/sdk.js) that exposes a global `window.FB` — there's no
 // first-party npm package for it, matching the fetch-direct convention
 // the rest of this portal's third-party integrations already use.
+//
+// 02/12/2026 — DOS botones, dos configuraciones (ver lib/meta-connect-
+// buttons.ts): «Conectar WhatsApp» abre el registro insertado (configId) y
+// espera el mensaje WA_EMBEDDED_SIGNUP con el número; «Conectar Messenger e
+// Instagram» abre la variación General (pagesConfigId), que no manda ese
+// mensaje, y el servidor saca las páginas de me/accounts. Los dos acaban en
+// complete-signup con `flow`, para que cada alta toque solo sus canales.
 // =============================================================================
 
 type MetaChannel = 'whatsapp' | 'messenger' | 'instagram';
@@ -47,6 +55,10 @@ const ERROR_LABEL: Record<string, string> = {
   no_surfaces_connected: 'No se encontró ninguna Página o número que se pueda conectar con tu plan actual.',
   phone_not_in_waba: 'Ese número de WhatsApp no pertenece a la cuenta que acabas de autorizar en Meta. Vuelve a conectar eligiendo tu número.',
   whatsapp_number_in_use: 'Ese número de WhatsApp ya está conectado a otra cuenta. Escríbenos a soporte y lo movemos.',
+  whatsapp_signup_incomplete:
+    'Meta no nos dijo qué número elegiste. Vuelve a conectar y termina todos los pasos de la ventana de Meta.',
+  no_pages_found:
+    'No encontramos ninguna página de Facebook. En la ventana de Meta, marca la página (y su cuenta de Instagram) que quieres conectar.',
   not_configured: 'La conexión con Meta no está disponible ahora mismo.',
   service_unavailable: 'No disponible en este momento — contacta con soporte.',
 };
@@ -54,12 +66,16 @@ const ERROR_LABEL: Record<string, string> = {
 export function MetaChannelCard({
   metaAppId,
   metaConfigId,
+  metaPagesConfigId = null,
   connections,
   allowedChannels,
   clientProductId = null,
 }: {
   metaAppId: string | null;
+  /** WhatsApp — registro insertado. */
   metaConfigId: string | null;
+  /** Messenger e Instagram — variación General. */
+  metaPagesConfigId?: string | null;
   connections: MetaConnectionSummary[];
   allowedChannels: string[];
   /** Fase 4 multi-instancia — de qué chatbot es el canal. Null con uno
@@ -68,14 +84,21 @@ export function MetaChannelCard({
 }) {
   const router = useRouter();
   const listId = useId();
-  const [busy, setBusy] = useState(false);
+  // Qué alta está en curso: deshabilita los dos botones, rotula solo uno.
+  const [busy, setBusy] = useState<MetaConnectFlow | 'disconnect' | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Captured from Meta's WA_EMBEDDED_SIGNUP postMessage event while the
   // popup is open — arrives before FB.login()'s own callback fires.
   const whatsappSignup = useRef<{ wabaId: string; phoneNumberId: string } | null>(null);
 
-  const metaAllowed = allowedChannels.some((c) => c === 'whatsapp' || c === 'messenger' || c === 'instagram');
-  const configured = Boolean(metaAppId && metaConfigId);
+  const buttons = metaConnectButtons({
+    allowedChannels,
+    appId: metaAppId,
+    whatsappConfigId: metaConfigId,
+    pagesConfigId: metaPagesConfigId,
+  });
+  const metaAllowed = buttons.whatsapp !== 'not_in_plan' || buttons.pages !== 'not_in_plan';
+  const configured = buttons.whatsapp === 'available' || buttons.pages === 'available';
   const active = connections.filter((c) => c.status === 'active');
 
   useEffect(() => {
@@ -96,10 +119,11 @@ export function MetaChannelCard({
     return () => window.removeEventListener('message', handleMessage);
   }, []);
 
-  async function connect() {
-    if (!metaAppId || !metaConfigId) return;
+  async function connect(flow: MetaConnectFlow) {
+    const configId = flow === 'whatsapp' ? metaConfigId : metaPagesConfigId;
+    if (!metaAppId || !configId) return;
     setError(null);
-    setBusy(true);
+    setBusy(flow);
     whatsappSignup.current = null;
     try {
       await loadFacebookSdk(metaAppId);
@@ -117,7 +141,10 @@ export function MetaChannelCard({
                 headers: { 'content-type': 'application/json' },
                 body: JSON.stringify({
                   code,
-                  whatsapp: whatsappSignup.current ?? undefined,
+                  flow,
+                  // Solo el registro insertado manda el número; la variación
+                  // General no tiene ese paso.
+                  whatsapp: flow === 'whatsapp' ? (whatsappSignup.current ?? undefined) : undefined,
                   clientProductId: clientProductId ?? undefined,
                 }),
               });
@@ -132,25 +159,25 @@ export function MetaChannelCard({
             } finally {
               // router.refresh() re-fetches server data but doesn't unmount this
               // client component, so busy must be reset explicitly on success too.
-              setBusy(false);
+              setBusy(null);
             }
           })();
         },
         {
-          config_id: metaConfigId,
+          config_id: configId,
           response_type: 'code',
           override_default_response_type: true,
         },
       );
     } catch (err) {
       setError(describeSdkLoadError(err));
-      setBusy(false);
+      setBusy(null);
     }
   }
 
   async function disconnect(connectionId: string) {
     setError(null);
-    setBusy(true);
+    setBusy('disconnect');
     try {
       const res = await fetch('/api/portal/channels/meta/disconnect', {
         method: 'POST',
@@ -166,16 +193,29 @@ export function MetaChannelCard({
     } catch (err) {
       setError(`Error de red: ${err instanceof Error ? err.message : 'desconocido'}`);
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   }
+
+  const title = buttons.planLabel || 'WhatsApp, Messenger e Instagram';
+  const hasWhatsapp = active.some((c) => c.channel === 'whatsapp');
+  const hasPages = active.some((c) => c.channel === 'messenger' || c.channel === 'instagram');
+  // Canales que la tarifa incluye pero cuya configuración aún no está
+  // guardada en Ajustes → Meta: se dice, en vez de esconderlos sin más.
+  const unavailable = [
+    buttons.whatsapp === 'not_configured' ? 'WhatsApp' : null,
+    buttons.pages === 'not_configured' ? buttons.pagesLabel : null,
+  ].filter((x): x is string => Boolean(x));
 
   return (
     <div className="card space-y-3" data-testid="meta-channel-card">
       <div>
-        <h2 className="text-lg font-semibold">WhatsApp, Messenger e Instagram</h2>
+        <h2 className="text-lg font-semibold">{title}</h2>
         <p className="mt-1 text-sm text-kairikos-muted">
-          Conecta tu chatbot a través de tu cuenta de Meta Business — un solo paso para los tres canales.
+          Conecta tu chatbot a través de tu cuenta de Meta Business.
+          {buttons.whatsapp === 'available' && buttons.pages === 'available'
+            ? ` WhatsApp se conecta por un lado y ${buttons.pagesLabel} por otro: conecta solo lo que uses.`
+            : ''}
         </p>
       </div>
 
@@ -206,7 +246,7 @@ export function MetaChannelCard({
                     type="button"
                     className="btn-ghost"
                     onClick={() => disconnect(c.id)}
-                    disabled={busy}
+                    disabled={busy !== null}
                     data-testid="meta-disconnect-button"
                   >
                     Desconectar
@@ -222,9 +262,39 @@ export function MetaChannelCard({
             </p>
           ) : null}
 
-          <button type="button" className="btn-primary" onClick={connect} disabled={busy} data-testid="meta-connect-button">
-            {busy ? 'Conectando…' : active.length > 0 ? 'Conectar otra cuenta de Meta' : 'Conectar con Meta'}
-          </button>
+          <div className="flex flex-wrap gap-2">
+            {buttons.whatsapp === 'available' ? (
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => connect('whatsapp')}
+                disabled={busy !== null}
+                data-testid="meta-connect-whatsapp-button"
+              >
+                {busy === 'whatsapp' ? 'Conectando…' : hasWhatsapp ? 'Conectar otro número de WhatsApp' : 'Conectar WhatsApp'}
+              </button>
+            ) : null}
+            {buttons.pages === 'available' ? (
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => connect('pages')}
+                disabled={busy !== null}
+                data-testid="meta-connect-pages-button"
+              >
+                {busy === 'pages'
+                  ? 'Conectando…'
+                  : hasPages
+                    ? `Conectar otra página (${buttons.pagesLabel})`
+                    : `Conectar ${buttons.pagesLabel}`}
+              </button>
+            ) : null}
+          </div>
+          {unavailable.length > 0 ? (
+            <p className="text-xs text-kairikos-muted" data-testid="meta-partially-configured">
+              {unavailable.join(' y ')}: todavía no disponible. Contacta con soporte.
+            </p>
+          ) : null}
         </>
       )}
     </div>

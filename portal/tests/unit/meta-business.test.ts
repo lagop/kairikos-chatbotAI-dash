@@ -180,16 +180,20 @@ describe('fetchPagesWithInstagram', () => {
     mockState.fetch.mockResolvedValue(
       jsonResponse({
         data: [
-          { id: 'page_1', name: 'Peluquería Aurora', instagram_business_account: { id: 'ig_1' } },
+          { id: 'page_1', name: 'Peluquería Aurora', instagram_business_account: { id: 'ig_1' }, access_token: 'page_token_1' },
           { id: 'page_2', name: 'Aurora Spa' },
         ],
       }),
     );
     const result = await fetchPagesWithInstagram('token_1');
     expect(result).toEqual([
-      { pageId: 'page_1', pageName: 'Peluquería Aurora', instagramAccountId: 'ig_1' },
-      { pageId: 'page_2', pageName: 'Aurora Spa', instagramAccountId: null },
+      { pageId: 'page_1', pageName: 'Peluquería Aurora', instagramAccountId: 'ig_1', pageAccessToken: 'page_token_1' },
+      { pageId: 'page_2', pageName: 'Aurora Spa', instagramAccountId: null, pageAccessToken: null },
     ]);
+    // 02/12/2026 — sin pedir access_token, Meta no devuelve el token de la
+    // página y Messenger/Instagram acabarían con el de usuario.
+    const url = String(mockState.fetch.mock.calls[0][0]);
+    expect(new URL(url).searchParams.get('fields')).toContain('access_token');
   });
 
   it('returns an empty array on a non-ok response', async () => {

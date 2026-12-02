@@ -41,6 +41,7 @@ export default async function AdminMetaSettingsPage() {
       <MetaSignupDiagnosticPanel
         appId={status.appId}
         configId={status.configId}
+        pagesConfigId={status.pagesConfigId}
         recallConfigId={recallSignupConfigId(status)}
       />
     </div>

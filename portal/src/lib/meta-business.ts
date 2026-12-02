@@ -178,6 +178,17 @@ export interface MetaPageCandidate {
   pageName: string;
   /** Present only when this Page has a linked Instagram professional/business account. */
   instagramAccountId: string | null;
+  /**
+   * 02/12/2026 — el token DE LA PÁGINA (campo access_token de me/accounts).
+   * Enviar por Messenger o Instagram (POST /{page-id}/messages,
+   * /{ig-user-id}/messages) y suscribir la página (subscribed_apps) exigen
+   * token de página; con el de usuario Meta responde #190/#210. Hasta esa
+   * fecha el alta guardaba el de usuario para las tres superficies, y
+   * Messenger solo se había probado con peticiones forjadas. Null si Meta no
+   * lo devuelve (p. ej. el usuario no tiene la tarea de mensajería en la
+   * página): quien llama cae entonces al token de usuario, como antes.
+   */
+  pageAccessToken: string | null;
 }
 
 /**
@@ -191,19 +202,23 @@ export async function fetchPagesWithInstagram(accessToken: string): Promise<Meta
   try {
     const params = new URLSearchParams({
       access_token: accessToken,
-      fields: 'id,name,instagram_business_account',
+      fields: 'id,name,instagram_business_account,access_token',
     });
     const res = await fetch(`${graphUrl('/me/accounts')}?${params.toString()}`);
     if (!res.ok) return [];
     const json = (await res.json()) as {
-      data?: Array<{ id?: string; name?: string; instagram_business_account?: { id?: string } }>;
+      data?: Array<{ id?: string; name?: string; instagram_business_account?: { id?: string }; access_token?: string }>;
     };
     return (json.data ?? [])
-      .filter((p): p is { id: string; name?: string; instagram_business_account?: { id?: string } } => Boolean(p.id))
+      .filter(
+        (p): p is { id: string; name?: string; instagram_business_account?: { id?: string }; access_token?: string } =>
+          Boolean(p.id),
+      )
       .map((p) => ({
         pageId: p.id,
         pageName: p.name ?? p.id,
         instagramAccountId: p.instagram_business_account?.id ?? null,
+        pageAccessToken: typeof p.access_token === 'string' && p.access_token ? p.access_token : null,
       }));
   } catch (err) {
     logError('meta_business.fetch_pages', err, { route: 'lib/meta-business.ts' }, 'warn');

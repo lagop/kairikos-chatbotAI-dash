@@ -50,21 +50,63 @@ export async function POST(req: NextRequest) {
   }
 
   let revokedAtMeta = false;
-  try {
-    const accessToken = decryptMetaToken({
-      ciphertext: connection.accessTokenCiphertext,
-      iv: connection.accessTokenIv,
-      tag: connection.accessTokenTag,
-    });
-    if (connection.channel === 'whatsapp' && connection.wabaId) {
-      const unsubscribeResult = await unsubscribeWaba(accessToken, connection.wabaId);
-      if (!unsubscribeResult.ok) {
-        logError('channels.meta_disconnect.unsubscribe_waba_failed', new Error(unsubscribeResult.error), { connectionId: connection.id }, 'warn');
+  // 02/12/2026 — una conexión creada a mano por un operador lleva el token de
+  // un usuario del sistema que suele servir a más números (de la misma cuenta
+  // de WhatsApp, o de recall). Revocarlo (DELETE /me/permissions) o
+  // desuscribir la cuenta entera los dejaría mudos a todos. Solo se marca la
+  // fila; el token se retira, si hace falta, desde Business Manager.
+  //
+  // 02/12/2026 — y en las normales, lo mismo en pequeño. Las dos llamadas a
+  // Meta actúan sobre algo MÁS GRANDE que la fila que se desconecta:
+  //
+  //   unsubscribeWaba   desuscribe la cuenta de WhatsApp entera, no el número:
+  //                     los demás números de esa cuenta (de este cliente, de
+  //                     su línea de recall o de otro cliente) dejarían de
+  //                     recibir mensajes.
+  //   revokeMetaAccess  DELETE /me/permissions retira TODOS los permisos que
+  //                     esa persona dio a la app. Con ellos caen su token y
+  //                     los tokens de página que salieron de él: desconectar
+  //                     un WhatsApp dejaba muda la página de Messenger, la
+  //                     cuenta de Instagram y la línea de recall del cliente.
+  //
+  // Por eso cada una se hace solo si nadie más depende de ella: la cuenta de
+  // WhatsApp, si ninguna otra conexión activa la usa; los permisos, si es la
+  // última conexión activa del cliente (no se sabe qué persona dio cada token,
+  // así que no se puede afinar más sin arriesgar). Si queda alguna, la fila se
+  // marca y basta: las rutas internas solo atienden conexiones activas.
+  if (!connection.isManual) {
+    const [otherOnWaba, otherOfClient] = await Promise.all([
+      connection.channel === 'whatsapp' && connection.wabaId
+        ? prisma.metaChannelConnection.findFirst({
+            where: { channel: 'whatsapp', wabaId: connection.wabaId, status: 'active', NOT: { id: connection.id } },
+            select: { id: true },
+          })
+        : null,
+      prisma.metaChannelConnection.findFirst({
+        // Las manuales no cuentan: van con un token de usuario del sistema,
+        // no con los permisos que dio la persona del cliente.
+        where: { clientId: resolved.clientId, status: 'active', isManual: false, NOT: { id: connection.id } },
+        select: { id: true },
+      }),
+    ]);
+    try {
+      const accessToken = decryptMetaToken({
+        ciphertext: connection.accessTokenCiphertext,
+        iv: connection.accessTokenIv,
+        tag: connection.accessTokenTag,
+      });
+      if (connection.channel === 'whatsapp' && connection.wabaId && !otherOnWaba) {
+        const unsubscribeResult = await unsubscribeWaba(accessToken, connection.wabaId);
+        if (!unsubscribeResult.ok) {
+          logError('channels.meta_disconnect.unsubscribe_waba_failed', new Error(unsubscribeResult.error), { connectionId: connection.id }, 'warn');
+        }
       }
+      if (!otherOfClient) {
+        revokedAtMeta = await revokeMetaAccess(accessToken);
+      }
+    } catch (err) {
+      logError('channels.meta_disconnect.revoke_failed', err, { connectionId: connection.id }, 'warn');
     }
-    revokedAtMeta = await revokeMetaAccess(accessToken);
-  } catch (err) {
-    logError('channels.meta_disconnect.revoke_failed', err, { connectionId: connection.id }, 'warn');
   }
 
   await prisma.metaChannelConnection.update({
