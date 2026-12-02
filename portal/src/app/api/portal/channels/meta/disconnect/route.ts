@@ -50,21 +50,28 @@ export async function POST(req: NextRequest) {
   }
 
   let revokedAtMeta = false;
-  try {
-    const accessToken = decryptMetaToken({
-      ciphertext: connection.accessTokenCiphertext,
-      iv: connection.accessTokenIv,
-      tag: connection.accessTokenTag,
-    });
-    if (connection.channel === 'whatsapp' && connection.wabaId) {
-      const unsubscribeResult = await unsubscribeWaba(accessToken, connection.wabaId);
-      if (!unsubscribeResult.ok) {
-        logError('channels.meta_disconnect.unsubscribe_waba_failed', new Error(unsubscribeResult.error), { connectionId: connection.id }, 'warn');
+  // 02/12/2026 — una conexión creada a mano por un operador lleva el token de
+  // un usuario del sistema que suele servir a más números (de la misma cuenta
+  // de WhatsApp, o de recall). Revocarlo (DELETE /me/permissions) o
+  // desuscribir la cuenta entera los dejaría mudos a todos. Solo se marca la
+  // fila; el token se retira, si hace falta, desde Business Manager.
+  if (!connection.isManual) {
+    try {
+      const accessToken = decryptMetaToken({
+        ciphertext: connection.accessTokenCiphertext,
+        iv: connection.accessTokenIv,
+        tag: connection.accessTokenTag,
+      });
+      if (connection.channel === 'whatsapp' && connection.wabaId) {
+        const unsubscribeResult = await unsubscribeWaba(accessToken, connection.wabaId);
+        if (!unsubscribeResult.ok) {
+          logError('channels.meta_disconnect.unsubscribe_waba_failed', new Error(unsubscribeResult.error), { connectionId: connection.id }, 'warn');
+        }
       }
+      revokedAtMeta = await revokeMetaAccess(accessToken);
+    } catch (err) {
+      logError('channels.meta_disconnect.revoke_failed', err, { connectionId: connection.id }, 'warn');
     }
-    revokedAtMeta = await revokeMetaAccess(accessToken);
-  } catch (err) {
-    logError('channels.meta_disconnect.revoke_failed', err, { connectionId: connection.id }, 'warn');
   }
 
   await prisma.metaChannelConnection.update({

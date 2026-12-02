@@ -41,6 +41,23 @@ const META_CHANNELS: readonly ChannelCode[] = ['whatsapp', 'messenger', 'instagr
 // most SMB clients have exactly one Facebook Page and a stateful
 // multi-step picker adds real complexity for a case this code has no
 // way to verify live against a real Meta App anyway).
+//
+// 02/12/2026 — DOS FLUJOS (`flow`), uno por botón de la tarjeta:
+//
+//   'whatsapp'  registro insertado (configId). Exige el número que manda el
+//               mensaje WA_EMBEDDED_SIGNUP y NO toca las páginas: esa
+//               configuración ya no pide los permisos de páginas, y volver a
+//               escribir las filas de Messenger con su token las estropearía.
+//   'pages'     variación General (pagesConfigId), token de usuario. No hay
+//               mensaje de sesión ni número: las páginas salen de
+//               me/accounts y se ignora cualquier `whatsapp` del cuerpo.
+//
+// Sin `flow` (la tarjeta anterior, aún cacheada en algún navegador) se hace lo
+// de siempre: el número si llega y además todas las páginas.
+//
+// Y en los dos casos, Messenger e Instagram guardan el token DE LA PÁGINA, no
+// el de usuario (ver pageAccessToken en meta-business.ts): enviar y suscribir
+// la página lo exigen. Hasta esta fecha se guardaba el de usuario.
 // =============================================================================
 
 // Los ids de Meta son numéricos. Se exige aquí porque wabaId acaba dentro de
@@ -50,6 +67,8 @@ const META_ID = z.string().regex(/^[0-9]{1,32}$/);
 const BodySchema = z.object({
   code: z.string().min(1, 'required'),
   whatsapp: z.object({ wabaId: META_ID, phoneNumberId: META_ID }).optional(),
+  // 02/12/2026 — qué botón abrió la ventana. Opcional por compatibilidad.
+  flow: z.enum(['whatsapp', 'pages']).optional(),
   // Fase 4 multi-instancia — a qué chatbot se conectan estas superficies.
   // Opcional: sin él, solo vale si el cliente tiene un chatbot.
   clientProductId: z.string().uuid().optional(),
@@ -96,6 +115,24 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'channel_not_in_plan' }, { status: 403 });
   }
 
+  // 02/12/2026 — cada flujo, solo con sus canales. Se comprueba antes de
+  // canjear el code: si se rechaza aquí, Meta no ha emitido ningún token.
+  const flow = body.data.flow ?? null;
+  if (flow === 'whatsapp' && !allowedChannels.includes('whatsapp')) {
+    return NextResponse.json({ error: 'channel_not_in_plan' }, { status: 403 });
+  }
+  if (flow === 'pages' && !allowedChannels.some((c) => c === 'messenger' || c === 'instagram')) {
+    return NextResponse.json({ error: 'channel_not_in_plan' }, { status: 403 });
+  }
+  // El registro insertado termina con un mensaje que dice qué número se
+  // eligió. Sin él no hay nada que conectar en este flujo — y antes acababa
+  // en un confuso «no se encontró ninguna página».
+  if (flow === 'whatsapp' && !body.data.whatsapp) {
+    return NextResponse.json({ error: 'whatsapp_signup_incomplete' }, { status: 400 });
+  }
+  const whatsappSignup = flow === 'pages' ? undefined : body.data.whatsapp;
+  const connectPages = flow !== 'whatsapp';
+
   const shortLived = await exchangeCodeForToken(body.data.code);
   if (!shortLived) {
     return NextResponse.json({ error: 'meta_api_error', detail: 'code_exchange_failed' }, { status: 502 });
@@ -127,8 +164,8 @@ export async function POST(req: NextRequest) {
   // comprobación que ya hacía recall (recall-meta.ts, phone_not_in_waba).
   // Si la tarifa no incluye WhatsApp, upsertSurface lo va a bloquear igual y
   // no hay nada que comprobar.
-  if (body.data.whatsapp && allowedChannels.includes('whatsapp')) {
-    const { wabaId, phoneNumberId } = body.data.whatsapp;
+  if (whatsappSignup && allowedChannels.includes('whatsapp')) {
+    const { wabaId, phoneNumberId } = whatsappSignup;
     const numbers = await getPhoneNumbersForWaba(accessToken, wabaId);
     if (!numbers.ok) {
       return NextResponse.json({ error: 'meta_api_error', detail: 'waba_not_accessible' }, { status: 502 });
@@ -165,12 +202,16 @@ export async function POST(req: NextRequest) {
     label: string,
     wabaId: string | null = null,
     subscribePageId: string | null = null,
+    // El token que se guarda y con el que se suscribe: el de usuario para
+    // WhatsApp, el de la página para Messenger e Instagram.
+    surfaceToken: string = accessToken,
+    surfaceExpiresAt: Date | null = tokenExpiresAt,
   ) {
     if (!allowedChannels.includes(channel)) {
       blocked.push(channel);
       return;
     }
-    const encrypted = encryptMetaToken(accessToken);
+    const encrypted = encryptMetaToken(surfaceToken);
     const connection = await prisma.metaChannelConnection.upsert({
       where: { clientId_channel_externalId: { clientId, channel, externalId } },
       update: {
@@ -186,7 +227,9 @@ export async function POST(req: NextRequest) {
         accessTokenTag: encrypted.tag,
         status: 'active',
         lastSyncError: null,
-        tokenExpiresAt,
+        tokenExpiresAt: surfaceExpiresAt,
+        // Si un operador la había conectado a mano, desde ahora es del cliente.
+        isManual: false,
         // A reconnect resets the warning: this is a fresh token with a
         // fresh clock, and the operator should be told again when THIS
         // one is about to die.
@@ -205,7 +248,7 @@ export async function POST(req: NextRequest) {
         accessTokenIv: encrypted.iv,
         accessTokenTag: encrypted.tag,
         status: 'active',
-        tokenExpiresAt,
+        tokenExpiresAt: surfaceExpiresAt,
       },
     });
 
@@ -217,7 +260,7 @@ export async function POST(req: NextRequest) {
     // client thinking they were rejected" posture as Telegram's
     // setWebhook — it's recorded as lastSyncError instead.
     if (channel === 'whatsapp' && wabaId) {
-      const subscribeResult = await subscribeWaba(accessToken, wabaId);
+      const subscribeResult = await subscribeWaba(surfaceToken, wabaId);
       if (!subscribeResult.ok) {
         await prisma.metaChannelConnection
           .update({ where: { id: connection.id }, data: { lastSyncError: subscribeResult.error.slice(0, 500) } })
@@ -231,7 +274,7 @@ export async function POST(req: NextRequest) {
       // "which number is this client sending from". Best-effort for the
       // same reason as the subscription above: the connection succeeded,
       // and a missing display name must not fail it.
-      const info = await getPhoneNumberInfo(accessToken, externalId);
+      const info = await getPhoneNumberInfo(surfaceToken, externalId);
       if (info.ok) {
         await prisma.metaChannelConnection
           .update({
@@ -259,7 +302,7 @@ export async function POST(req: NextRequest) {
     // this twice for the same page (once per surface) is harmless —
     // subscribed_apps is idempotent.
     if ((channel === 'messenger' || channel === 'instagram') && subscribePageId) {
-      const subscribeResult = await subscribePage(accessToken, subscribePageId);
+      const subscribeResult = await subscribePage(surfaceToken, subscribePageId);
       if (!subscribeResult.ok) {
         await prisma.metaChannelConnection
           .update({ where: { id: connection.id }, data: { lastSyncError: subscribeResult.error.slice(0, 500) } })
@@ -277,21 +320,40 @@ export async function POST(req: NextRequest) {
     });
   }
 
+  // El token de cada página, comprobado. Si Meta no lo dio, o debug_token lo
+  // da por inválido, se cae al de usuario como antes en vez de no conectar.
+  // Un token de página sacado de un token de usuario de larga duración no
+  // caduca (expires_at 0 → null); si debug_token no responde, se guarda la
+  // fecha del de usuario, que avisa antes de tiempo pero nunca tarde.
+  async function pageCredentials(pageAccessToken: string | null): Promise<{ token: string; expiresAt: Date | null }> {
+    if (!pageAccessToken) return { token: accessToken, expiresAt: tokenExpiresAt };
+    const inspectedPage = await inspectAccessToken(pageAccessToken);
+    if (inspectedPage && !inspectedPage.isValid) return { token: accessToken, expiresAt: tokenExpiresAt };
+    return { token: pageAccessToken, expiresAt: inspectedPage ? inspectedPage.expiresAt : tokenExpiresAt };
+  }
+
+  let pagesFound = 0;
   try {
-    if (body.data.whatsapp) {
+    if (whatsappSignup) {
       await upsertSurface(
         'whatsapp',
-        body.data.whatsapp.phoneNumberId,
-        `WhatsApp (${body.data.whatsapp.wabaId})`,
-        body.data.whatsapp.wabaId,
+        whatsappSignup.phoneNumberId,
+        `WhatsApp (${whatsappSignup.wabaId})`,
+        whatsappSignup.wabaId,
       );
     }
 
-    const pages = await fetchPagesWithInstagram(accessToken);
-    for (const page of pages) {
-      await upsertSurface('messenger', page.pageId, page.pageName, null, page.pageId);
-      if (page.instagramAccountId) {
-        await upsertSurface('instagram', page.instagramAccountId, page.pageName, null, page.pageId);
+    if (connectPages) {
+      const pages = await fetchPagesWithInstagram(accessToken);
+      pagesFound = pages.length;
+      for (const page of pages) {
+        const wantsPage =
+          allowedChannels.includes('messenger') || (page.instagramAccountId !== null && allowedChannels.includes('instagram'));
+        const creds = wantsPage ? await pageCredentials(page.pageAccessToken) : { token: accessToken, expiresAt: tokenExpiresAt };
+        await upsertSurface('messenger', page.pageId, page.pageName, null, page.pageId, creds.token, creds.expiresAt);
+        if (page.instagramAccountId) {
+          await upsertSurface('instagram', page.instagramAccountId, page.pageName, null, page.pageId, creds.token, creds.expiresAt);
+        }
       }
     }
   } catch (err) {
@@ -299,6 +361,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'internal_error' }, { status: 500 });
   }
 
+  // Con el botón de Messenger e Instagram, ninguna página es casi siempre que
+  // el cliente no marcó ninguna en la ventana de Meta: se le dice eso.
+  if (flow === 'pages' && pagesFound === 0) {
+    return NextResponse.json({ error: 'no_pages_found' }, { status: 409 });
+  }
   if (connected.length === 0) {
     return NextResponse.json({ error: 'no_surfaces_connected', blocked }, { status: 409 });
   }

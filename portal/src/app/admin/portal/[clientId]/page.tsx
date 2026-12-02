@@ -52,6 +52,7 @@ import { isStuck, stuckThresholdDays } from '@/lib/recall';
 import { loadRecallOwnerSettings, type RecallOwnerSettingsView } from '@/lib/recall-owner-settings';
 import { RecallOwnerSettingsCard } from '@/components/portal/RecallOwnerSettingsCard';
 import { RecallManualMetaConnectCard } from '@/components/admin/RecallManualMetaConnectCard';
+import { ChatbotManualWhatsappCard } from '@/components/admin/ChatbotManualWhatsappCard';
 import { RecallCallerLanguagesCard } from '@/components/admin/RecallCallerLanguagesCard';
 import { ReviewWebFeedPanel, type ReviewWebFeedRow } from '@/components/admin/ReviewWebFeedPanel';
 import { webFeedState } from '@/lib/review-feed-rules';
@@ -1199,7 +1200,7 @@ export default async function AdminClientDetailPage(props: PageProps) {
             <section className="card" aria-label="Canales del chatbot" data-testid="client-channels-section">
               <header className="mb-4">
                 <h2 className="text-lg font-semibold">Canales</h2>
-                <p className="mt-1 text-xs text-kairikos-muted">El cliente conecta y desconecta desde su portal. Aquí solo se cambian las webs permitidas del widget web.</p>
+                <p className="mt-1 text-xs text-kairikos-muted">El cliente conecta y desconecta desde su portal. Aquí se cambian las webs permitidas del widget web y se conecta a mano un WhatsApp que ya está en la API de Meta.</p>
               </header>
               <div className="mb-4">
                 <ChatbotPicker
@@ -1226,6 +1227,14 @@ export default async function AdminClientDetailPage(props: PageProps) {
                     clientProductId={webWidgetClientProductId}
                     embed={webWidgetEmbed}
                     history={webWidgetHistory}
+                  />
+                  {/* 02/12/2026 — números ya registrados en la Cloud API que el
+                      registro insertado de Meta no deja elegir. */}
+                  <ChatbotManualWhatsappCard
+                    key={`wa-manual-${chatbotSelection.selected?.clientProductId ?? 'unico'}`}
+                    clientId={resolvedClientId}
+                    clientProductId={chatbotSelection.selected?.clientProductId ?? null}
+                    whatsappAllowed={channelsAllowed.includes('whatsapp')}
                   />
                 </div>
               ) : null}

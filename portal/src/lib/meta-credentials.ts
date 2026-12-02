@@ -43,6 +43,8 @@ export interface MetaCredentialStatus {
   // Not secret — shown in full, never masked, same as appId.
   configId: string | null;
   coexistenceConfigId: string | null;
+  /** 02/12/2026 — Messenger e Instagram (variación General). */
+  pagesConfigId: string | null;
 }
 
 /** Masked status for the settings UI — never decrypts anything. */
@@ -55,6 +57,7 @@ export async function getMetaCredentialStatus(): Promise<MetaCredentialStatus> {
     savedAt: row.savedAt ? row.savedAt.toISOString() : null,
     configId: row.configId,
     coexistenceConfigId: row.coexistenceConfigId,
+    pagesConfigId: row.pagesConfigId,
   };
 }
 
@@ -114,7 +117,26 @@ export async function saveMetaCredential(appId: string, appSecret: string, actor
 }
 
 /**
- * Saves the two Embedded Signup Configuration ids — a separate action
+ * 02/12/2026 — los tres ids de configuración de Facebook Login for Business:
+ *
+ *   configId             WhatsApp del chatbot (registro insertado).
+ *   coexistenceConfigId  recall, opcional (null = el mismo configId).
+ *   pagesConfigId        Messenger e Instagram del chatbot (variación
+ *                        General, token de usuario), opcional (null = la
+ *                        tarjeta del cliente no ofrece ese botón).
+ *
+ * Hasta esa fecha configId servía para los tres canales del chatbot, y la
+ * ventana de registro insertado obligaba a dar de alta un número de WhatsApp
+ * antes de dejar elegir la página o la cuenta de Instagram.
+ */
+export interface MetaConfigIds {
+  configId: string;
+  coexistenceConfigId: string | null;
+  pagesConfigId: string | null;
+}
+
+/**
+ * Saves the Embedded Signup Configuration ids — a separate action
  * from saveMetaCredential on purpose: neither value is secret, so this
  * skips both the TOTP step-up gate and the verify-against-Meta call
  * that guard the app id/secret pair (there is no cheap way to validate
@@ -123,25 +145,25 @@ export async function saveMetaCredential(appId: string, appSecret: string, actor
  * to connect, not silently or expensively). Same posture as
  * saveTwilioRegulatoryIds.
  */
-export async function saveMetaConfigIds(
-  configId: string,
-  /** Opcional desde 2026-09-16: null = recall usa `configId`. */
-  coexistenceConfigId: string | null,
-  actor: CredentialActor,
-): Promise<void> {
+export async function saveMetaConfigIds(ids: MetaConfigIds, actor: CredentialActor): Promise<void> {
+  const { configId, coexistenceConfigId, pagesConfigId } = ids;
   const before = await getOrCreateCredentialRow();
 
   await prisma.$transaction([
     prisma.metaOperatorCredential.upsert({
       where: { id: SINGLETON_ID },
-      create: { id: SINGLETON_ID, configId, coexistenceConfigId },
-      update: { configId, coexistenceConfigId },
+      create: { id: SINGLETON_ID, configId, coexistenceConfigId, pagesConfigId },
+      update: { configId, coexistenceConfigId, pagesConfigId },
     }),
     prisma.metaCredentialAudit.create({
       data: {
         action: 'config_ids_saved',
-        before: { configId: before.configId, coexistenceConfigId: before.coexistenceConfigId },
-        after: { configId, coexistenceConfigId },
+        before: {
+          configId: before.configId,
+          coexistenceConfigId: before.coexistenceConfigId,
+          pagesConfigId: before.pagesConfigId,
+        },
+        after: { configId, coexistenceConfigId, pagesConfigId },
         actorOperatorId: actor.operatorId,
         actorEmail: actor.operatorEmail,
       },
@@ -163,6 +185,8 @@ export interface MetaCredentials {
   // isn't configured yet", same as before this existed.
   configId: string | null;
   coexistenceConfigId: string | null;
+  /** Solo de la base de datos: no tiene variable de entorno de respaldo. */
+  pagesConfigId: string | null;
 }
 
 interface CachedCredential extends MetaCredentials {
@@ -220,6 +244,10 @@ export async function resolveActiveMetaCredentials(): Promise<MetaCredentials | 
     ...pair,
     configId: row?.configId ?? process.env.META_CONFIG_ID ?? null,
     coexistenceConfigId: row?.coexistenceConfigId ?? process.env.META_COEXISTENCE_CONFIG_ID ?? null,
+    // Sin respaldo en el .env a propósito: una variable nueva son cuatro
+    // sitios (ver CLAUDE.md) para un valor que no es secreto y ya se guarda
+    // desde el admin.
+    pagesConfigId: row?.pagesConfigId?.trim() || null,
   };
   cached = { ...credentials, cachedAt: Date.now() };
   return credentials;

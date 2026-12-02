@@ -64,8 +64,28 @@ describe('POST /api/admin/portal/settings/meta/config-ids', () => {
       mockState.saveMetaConfigIds.mockClear();
       const res = await POST(makeRequest(body));
       expect(res.status).toBe(200);
-      expect(mockState.saveMetaConfigIds).toHaveBeenCalledWith('config_1', null, expect.anything());
+      expect(mockState.saveMetaConfigIds).toHaveBeenCalledWith(
+        { configId: 'config_1', coexistenceConfigId: null, pagesConfigId: null },
+        expect.anything(),
+      );
     }
+  });
+
+  // 02/12/2026 — tercer id: Messenger e Instagram (variación General).
+  it('guarda la configuración de Messenger e Instagram, recortada, junto a las otras dos', async () => {
+    const { POST } = await import('@/app/api/admin/portal/settings/meta/config-ids/route');
+    const res = await POST(makeRequest({ configId: '1060055623097597', pagesConfigId: ' 4629266477305190 ' }));
+    expect(res.status).toBe(200);
+    expect(await res.clone().json()).toEqual({
+      ok: true,
+      configId: '1060055623097597',
+      coexistenceConfigId: null,
+      pagesConfigId: '4629266477305190',
+    });
+    expect(mockState.saveMetaConfigIds).toHaveBeenCalledWith(
+      { configId: '1060055623097597', coexistenceConfigId: null, pagesConfigId: '4629266477305190' },
+      expect.anything(),
+    );
   });
 
   it('never requires TOTP step-up — accepts a plain admin session', async () => {
@@ -79,10 +99,14 @@ describe('POST /api/admin/portal/settings/meta/config-ids', () => {
     const res = await POST(makeRequest(VALID_BODY));
     expect(res.status).toBe(200);
     const body = await res.clone().json();
-    expect(body).toEqual({ ok: true, configId: VALID_BODY.configId, coexistenceConfigId: VALID_BODY.coexistenceConfigId });
+    expect(body).toEqual({
+      ok: true,
+      configId: VALID_BODY.configId,
+      coexistenceConfigId: VALID_BODY.coexistenceConfigId,
+      pagesConfigId: null,
+    });
     expect(mockState.saveMetaConfigIds).toHaveBeenCalledWith(
-      VALID_BODY.configId,
-      VALID_BODY.coexistenceConfigId,
+      { configId: VALID_BODY.configId, coexistenceConfigId: VALID_BODY.coexistenceConfigId, pagesConfigId: null },
       { operatorId: 'op_1', operatorEmail: 'lucia@kairikos.com' },
     );
   });

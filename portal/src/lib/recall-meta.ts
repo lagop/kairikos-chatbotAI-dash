@@ -189,6 +189,9 @@ export async function bindRecallMetaConnection(
         tokenExpiresAt,
         expiryWarnedAt: null,
         isCoexistence,
+        // 02/12/2026 — ver isManual en schema.prisma: al desconectar no se
+        // revoca un token de usuario del sistema que puede ser compartido.
+        isManual: input.mode === 'manual',
       },
       create: {
         clientId: input.clientId,
@@ -203,6 +206,7 @@ export async function bindRecallMetaConnection(
         status: 'active',
         tokenExpiresAt,
         isCoexistence,
+        isManual: input.mode === 'manual',
       },
     });
     connectionId = connection.id;

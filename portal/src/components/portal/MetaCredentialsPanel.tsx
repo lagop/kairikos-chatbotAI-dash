@@ -14,6 +14,11 @@ import { TotpStepUpModal } from './TotpStepUpModal';
 // credentials. Desde 2026-09-16 el segundo es opcional: Coexistence se abre
 // con extras.featureType, no con otra configuración (ver
 // recallSignupConfigId en meta-signup-extras.ts).
+//
+// 02/12/2026 — un tercer id, opcional: el de Messenger e Instagram
+// (variación General de Facebook Login for Business). Desde entonces el
+// primero es solo para WhatsApp: la ventana de registro insertado obligaba a
+// dar de alta un número antes de dejar elegir la página o Instagram.
 // =============================================================================
 
 export interface MetaCredentialStatus {
@@ -23,6 +28,7 @@ export interface MetaCredentialStatus {
   savedAt: string | null;
   configId: string | null;
   coexistenceConfigId: string | null;
+  pagesConfigId: string | null;
 }
 
 type ToastKind = 'success' | 'error';
@@ -40,7 +46,7 @@ const ERROR_LABEL: Record<string, string> = {
 };
 
 const CONFIG_ERROR_LABEL: Record<string, string> = {
-  invalid_body: 'Rellena los dos campos.',
+  invalid_body: 'Falta el Config ID de WhatsApp.',
   service_unavailable: 'No disponible en este momento.',
   unauthorized: 'Tu sesión expiró — vuelve a iniciar sesión.',
   internal_error: 'Algo falló en el servidor. Si persiste, contacta con el equipo técnico.',
@@ -82,6 +88,7 @@ export function MetaCredentialsPanel({ initialStatus }: { initialStatus: MetaCre
   const [stepUp, setStepUp] = useState<StepUpPending | null>(null);
   const [configId, setConfigId] = useState(initialStatus.configId ?? '');
   const [coexistenceConfigId, setCoexistenceConfigId] = useState(initialStatus.coexistenceConfigId ?? '');
+  const [pagesConfigId, setPagesConfigId] = useState(initialStatus.pagesConfigId ?? '');
   const [configBusy, setConfigBusy] = useState(false);
 
   const showToast = (next: ToastState) => {
@@ -160,12 +167,21 @@ export function MetaCredentialsPanel({ initialStatus }: { initialStatus: MetaCre
       const res = await fetch('/api/admin/portal/settings/meta/config-ids', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ configId, coexistenceConfigId: coexistenceConfigId.trim() || null }),
+        body: JSON.stringify({
+          configId,
+          coexistenceConfigId: coexistenceConfigId.trim() || null,
+          pagesConfigId: pagesConfigId.trim() || null,
+        }),
       });
       const body = await safeJson(res);
       if (res.ok) {
         showToast({ kind: 'success', message: 'Configuraciones guardadas.' });
-        setStatus((s) => ({ ...s, configId, coexistenceConfigId: coexistenceConfigId.trim() || null }));
+        setStatus((s) => ({
+          ...s,
+          configId,
+          coexistenceConfigId: coexistenceConfigId.trim() || null,
+          pagesConfigId: pagesConfigId.trim() || null,
+        }));
         router.refresh();
       } else {
         showToast({ kind: 'error', message: configErrorLabel(body.error as string) });
@@ -247,21 +263,21 @@ export function MetaCredentialsPanel({ initialStatus }: { initialStatus: MetaCre
           <h2 className="text-lg font-semibold">Configuraciones de Embedded Signup</h2>
           <p className="text-sm text-kairikos-muted" data-testid="meta-config-status">
             {status.configId
-              ? status.coexistenceConfigId
-                ? `${status.configId} · ${status.coexistenceConfigId}`
-                : status.configId
+              ? [status.configId, status.pagesConfigId, status.coexistenceConfigId].filter(Boolean).join(' · ')
               : 'Sin configurar'}
           </p>
         </div>
         <p className="text-sm text-kairikos-muted">
           No son secretos — son los <code>config_id</code> del popup de Meta. Están en tu app de Meta, en{' '}
-          <strong>Inicio de sesión con Facebook para empresas → Configuraciones</strong>. Recall usa la misma
-          configuración que el chatbot: Coexistence se activa con un parámetro del inicio de sesión, no con una
-          configuración aparte. Rellena el segundo campo solo si quieres que recall use otra.
+          <strong>Inicio de sesión con Facebook para empresas → Configuraciones</strong>. WhatsApp va con la de{' '}
+          <strong>registro insertado</strong>; Messenger e Instagram, con una de la variación <strong>General</strong>{' '}
+          (token de usuario), porque la de registro insertado obliga a dar de alta un número antes de llegar a la
+          página. Sin la segunda, el cliente solo ve el botón de WhatsApp. Recall usa la de WhatsApp: Coexistence se
+          activa con un parámetro del inicio de sesión, no con una configuración aparte.
         </p>
         <div className="space-y-2">
           <label className="label" htmlFor="meta-config-id">
-            Config ID (canales del chatbot)
+            Config ID (WhatsApp, registro insertado)
           </label>
           <input
             id="meta-config-id"
@@ -271,6 +287,21 @@ export function MetaCredentialsPanel({ initialStatus }: { initialStatus: MetaCre
             value={configId}
             onChange={(e) => setConfigId(e.target.value)}
             data-testid="meta-config-id-input"
+            autoComplete="off"
+          />
+        </div>
+        <div className="space-y-2">
+          <label className="label" htmlFor="meta-pages-config-id">
+            Config ID (Messenger e Instagram)
+          </label>
+          <input
+            id="meta-pages-config-id"
+            type="text"
+            className="input"
+            placeholder="Vacío = el cliente no ve el botón de Messenger e Instagram"
+            value={pagesConfigId}
+            onChange={(e) => setPagesConfigId(e.target.value)}
+            data-testid="meta-pages-config-id-input"
             autoComplete="off"
           />
         </div>

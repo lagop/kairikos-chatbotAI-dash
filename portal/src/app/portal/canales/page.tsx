@@ -191,6 +191,7 @@ export default async function PortalCanalesPage(
         clientProductId={chatbotParam}
         metaAppId={metaCreds?.appId ?? null}
         metaConfigId={metaCreds?.configId ?? null}
+        metaPagesConfigId={metaCreds?.pagesConfigId ?? null}
         connections={metaConnections}
         allowedChannels={allowedChannels}
       />

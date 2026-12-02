@@ -28,9 +28,13 @@ import { COEXISTENCE_SIGNUP_EXTRAS } from '@/lib/meta-signup-extras';
 // QUÉ NO HACE: no llama a ninguna ruta del portal, no canjea el code y no
 // crea ni toca ninguna conexión. Del code solo se enseña que llegó y su
 // longitud: canjeado por quien tenga el secreto de la app daría un token.
+//
+// 02/12/2026 — tercer modo, «Messenger e Instagram»: abre la configuración de
+// la variación General (pagesConfigId) SIN extras de registro insertado, igual
+// que el botón de Messenger e Instagram de la tarjeta del cliente.
 // =============================================================================
 
-type Mode = 'normal' | 'coexistence';
+type Mode = 'normal' | 'coexistence' | 'pages';
 
 interface LogEntry {
   at: string;
@@ -38,9 +42,17 @@ interface LogEntry {
   text: string;
 }
 
-const EXTRAS: Record<Mode, Record<string, unknown>> = {
+// null = FB.login sin extras: la variación General no es registro insertado.
+const EXTRAS: Record<Mode, Record<string, unknown> | null> = {
   normal: { setup: {} },
   coexistence: COEXISTENCE_SIGNUP_EXTRAS,
+  pages: null,
+};
+
+const MODE_LABEL: Record<Mode, string> = {
+  normal: 'WhatsApp (registro insertado)',
+  coexistence: 'Coexistence',
+  pages: 'Messenger e Instagram',
 };
 
 function describeCallback(response: FBLoginResponse): string {
@@ -56,10 +68,13 @@ function describeCallback(response: FBLoginResponse): string {
 export function MetaSignupDiagnosticPanel({
   appId,
   configId,
+  pagesConfigId,
   recallConfigId,
 }: {
   appId: string | null;
   configId: string | null;
+  /** La de Messenger e Instagram (variación General), o null. */
+  pagesConfigId: string | null;
   /** La que usará recall (ver recallSignupConfigId). */
   recallConfigId: string | null;
 }) {
@@ -96,7 +111,9 @@ export function MetaSignupDiagnosticPanel({
     };
   }, []);
 
-  const effectiveConfig = (mode: Mode) => overrideConfig.trim() || (mode === 'coexistence' ? recallConfigId : configId);
+  const effectiveConfig = (mode: Mode) =>
+    overrideConfig.trim() ||
+    (mode === 'coexistence' ? recallConfigId : mode === 'pages' ? pagesConfigId : configId);
 
   async function run(mode: Mode) {
     const config = effectiveConfig(mode);
@@ -107,7 +124,7 @@ export function MetaSignupDiagnosticPanel({
     setBusy(mode);
     push(
       'sistema',
-      `Abriendo ventana · modo ${mode === 'normal' ? 'normal' : 'Coexistence'} · SDK ${sdkVersion} · app ${appId} · config ${config} · extras ${JSON.stringify(EXTRAS[mode])}`,
+      `Abriendo ventana · modo ${MODE_LABEL[mode]} · SDK ${sdkVersion} · app ${appId} · config ${config} · extras ${JSON.stringify(EXTRAS[mode])}`,
     );
     try {
       await loadFacebookSdk(appId, sdkVersion);
@@ -171,7 +188,7 @@ export function MetaSignupDiagnosticPanel({
           config_id: config,
           response_type: 'code',
           override_default_response_type: true,
-          extras: EXTRAS[mode],
+          ...(EXTRAS[mode] ? { extras: EXTRAS[mode] } : {}),
         },
       );
     } catch (err) {
@@ -196,7 +213,11 @@ export function MetaSignupDiagnosticPanel({
         </p>
         <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-kairikos-muted">
           <li>
-            <strong>Fallan los dos modos</strong> → el problema es la app o la configuración.
+            <strong>Fallan WhatsApp y Coexistence</strong> → el problema es la app o la configuración de registro insertado.
+          </li>
+          <li>
+            <strong>Falla solo Messenger e Instagram</strong> → revisa la configuración General: activos Páginas e
+            Instagram y sus permisos.
           </li>
           <li>
             <strong>Solo falla Coexistence</strong> → Meta no permite Coexistence a esta app (requisito de Tech
@@ -205,14 +226,18 @@ export function MetaSignupDiagnosticPanel({
         </ul>
       </div>
 
-      <div className="grid gap-2 text-sm sm:grid-cols-3">
+      <div className="grid gap-2 text-sm sm:grid-cols-2 lg:grid-cols-4">
         <p>
           <span className="text-kairikos-muted">App ID: </span>
           <span className="font-mono">{appId ?? '—'}</span>
         </p>
         <p>
-          <span className="text-kairikos-muted">Config chatbot: </span>
+          <span className="text-kairikos-muted">Config WhatsApp: </span>
           <span className="font-mono">{configId ?? '—'}</span>
+        </p>
+        <p>
+          <span className="text-kairikos-muted">Config Messenger e Instagram: </span>
+          <span className="font-mono">{pagesConfigId ?? '—'}</span>
         </p>
         <p>
           <span className="text-kairikos-muted">Config recall: </span>
@@ -260,7 +285,16 @@ export function MetaSignupDiagnosticPanel({
           onClick={() => run('normal')}
           data-testid="meta-diagnostic-normal"
         >
-          {busy === 'normal' ? 'Ventana abierta…' : 'Probar modo normal'}
+          {busy === 'normal' ? 'Ventana abierta…' : 'Probar WhatsApp (registro insertado)'}
+        </button>
+        <button
+          type="button"
+          className="btn-primary"
+          disabled={busy !== null}
+          onClick={() => run('pages')}
+          data-testid="meta-diagnostic-pages"
+        >
+          {busy === 'pages' ? 'Ventana abierta…' : 'Probar Messenger e Instagram'}
         </button>
         <button
           type="button"

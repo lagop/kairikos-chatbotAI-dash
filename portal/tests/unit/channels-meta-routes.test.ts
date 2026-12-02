@@ -551,3 +551,136 @@ describe('POST /api/portal/channels/meta/disconnect', () => {
     expect(mockState.metaUpdate).toHaveBeenCalled();
   });
 });
+
+// =============================================================================
+// 02/12/2026 — dos flujos (dos botones, dos configuraciones de Meta) y token de
+// página para Messenger e Instagram.
+// =============================================================================
+describe('POST /api/portal/channels/meta/complete-signup — flujos separados', () => {
+  const WHATSAPP = { wabaId: '100200300', phoneNumberId: '400500600' };
+
+  it("flow 'whatsapp': conecta el número y NO toca las páginas", async () => {
+    mockState.fetchPagesWithInstagram.mockResolvedValue([
+      { pageId: 'page_1', pageName: 'Aurora', instagramAccountId: 'ig_1', pageAccessToken: 'pt' },
+    ]);
+    const { POST } = await import('@/app/api/portal/channels/meta/complete-signup/route');
+    const res = await POST(jsonRequest({ code: 'auth_code', flow: 'whatsapp', whatsapp: WHATSAPP }));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.connected.map((c: { channel: string }) => c.channel)).toEqual(['whatsapp']);
+    expect(mockState.fetchPagesWithInstagram).not.toHaveBeenCalled();
+    expect(mockState.subscribePage).not.toHaveBeenCalled();
+  });
+
+  it("flow 'whatsapp' sin el mensaje de sesión: 400 antes de canjear el code", async () => {
+    const { POST } = await import('@/app/api/portal/channels/meta/complete-signup/route');
+    const res = await POST(jsonRequest({ code: 'auth_code', flow: 'whatsapp' }));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'whatsapp_signup_incomplete' });
+    expect(mockState.exchangeCodeForToken).not.toHaveBeenCalled();
+    expect(mockState.metaUpsert).not.toHaveBeenCalled();
+  });
+
+  it("flow 'whatsapp' con una tarifa sin WhatsApp: 403 sin canjear el code", async () => {
+    mockState.getAllowedChannelsForClient.mockResolvedValue(['messenger', 'instagram']);
+    const { POST } = await import('@/app/api/portal/channels/meta/complete-signup/route');
+    const res = await POST(jsonRequest({ code: 'auth_code', flow: 'whatsapp', whatsapp: WHATSAPP }));
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: 'channel_not_in_plan' });
+    expect(mockState.exchangeCodeForToken).not.toHaveBeenCalled();
+  });
+
+  it("flow 'pages' con una tarifa solo de WhatsApp: 403 sin canjear el code", async () => {
+    mockState.getAllowedChannelsForClient.mockResolvedValue(['whatsapp']);
+    const { POST } = await import('@/app/api/portal/channels/meta/complete-signup/route');
+    const res = await POST(jsonRequest({ code: 'auth_code', flow: 'pages' }));
+    expect(res.status).toBe(403);
+    expect(mockState.exchangeCodeForToken).not.toHaveBeenCalled();
+  });
+
+  it("flow 'pages': conecta página e Instagram sin esperar número, e ignora un whatsapp en el cuerpo", async () => {
+    mockState.fetchPagesWithInstagram.mockResolvedValue([
+      { pageId: 'page_1', pageName: 'Aurora', instagramAccountId: 'ig_1', pageAccessToken: null },
+    ]);
+    const { POST } = await import('@/app/api/portal/channels/meta/complete-signup/route');
+    const res = await POST(jsonRequest({ code: 'auth_code', flow: 'pages', whatsapp: WHATSAPP }));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.connected.map((c: { channel: string }) => c.channel)).toEqual(['messenger', 'instagram']);
+    expect(mockState.getPhoneNumbersForWaba).not.toHaveBeenCalled();
+    expect(mockState.subscribeWaba).not.toHaveBeenCalled();
+  });
+
+  it("flow 'pages' sin ninguna página: no_pages_found, que dice al cliente qué hacer", async () => {
+    mockState.fetchPagesWithInstagram.mockResolvedValue([]);
+    const { POST } = await import('@/app/api/portal/channels/meta/complete-signup/route');
+    const res = await POST(jsonRequest({ code: 'auth_code', flow: 'pages' }));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: 'no_pages_found' });
+  });
+
+  it('Messenger e Instagram guardan y suscriben con el token DE LA PÁGINA, con su caducidad', async () => {
+    mockState.fetchPagesWithInstagram.mockResolvedValue([
+      { pageId: 'page_1', pageName: 'Aurora', instagramAccountId: 'ig_1', pageAccessToken: 'page_token_1' },
+    ]);
+    // Usuario: 60 días. Página: no caduca (expires_at 0 → null).
+    mockState.inspectAccessToken.mockImplementation(async (token: string) =>
+      token === 'page_token_1'
+        ? { isValid: true, expiresAt: null, type: 'PAGE', scopes: [] }
+        : { isValid: true, expiresAt: new Date(Date.now() + 60 * 86_400_000), type: 'USER', scopes: [] },
+    );
+    const { POST } = await import('@/app/api/portal/channels/meta/complete-signup/route');
+    const res = await POST(jsonRequest({ code: 'auth_code', flow: 'pages' }));
+    expect(res.status).toBe(200);
+    expect(mockState.encryptMetaToken).toHaveBeenCalledWith('page_token_1');
+    expect(mockState.encryptMetaToken).not.toHaveBeenCalledWith('long_lived');
+    expect(mockState.subscribePage).toHaveBeenCalledWith('page_token_1', 'page_1');
+    expect(mockState.subscribePage).not.toHaveBeenCalledWith('long_lived', expect.anything());
+    expect(mockState.metaUpsert).toHaveBeenCalledTimes(2);
+    for (const call of mockState.metaUpsert.mock.calls) {
+      expect(call[0].create.tokenExpiresAt).toBeNull();
+    }
+  });
+
+  it('si Meta da el token de página por inválido, cae al de usuario en vez de no conectar', async () => {
+    mockState.fetchPagesWithInstagram.mockResolvedValue([
+      { pageId: 'page_1', pageName: 'Aurora', instagramAccountId: null, pageAccessToken: 'page_token_bad' },
+    ]);
+    mockState.inspectAccessToken.mockImplementation(async (token: string) =>
+      token === 'page_token_bad' ? { isValid: false, expiresAt: null, type: 'PAGE', scopes: [] } : null,
+    );
+    const { POST } = await import('@/app/api/portal/channels/meta/complete-signup/route');
+    const res = await POST(jsonRequest({ code: 'auth_code', flow: 'pages' }));
+    expect(res.status).toBe(200);
+    expect(mockState.subscribePage).toHaveBeenCalledWith('long_lived', 'page_1');
+  });
+
+  it('una reconexión del cliente quita la marca de conexión manual', async () => {
+    const { POST } = await import('@/app/api/portal/channels/meta/complete-signup/route');
+    await POST(jsonRequest({ code: 'auth_code', flow: 'whatsapp', whatsapp: WHATSAPP }));
+    expect(mockState.metaUpsert.mock.calls[0][0].update.isManual).toBe(false);
+  });
+});
+
+describe('POST /api/portal/channels/meta/disconnect — conexión manual', () => {
+  it('no revoca el token de usuario del sistema ni desuscribe la cuenta: solo marca la fila', async () => {
+    mockState.metaFindUnique.mockResolvedValue({
+      id: 'conn_1',
+      clientId: 'client_1',
+      status: 'active',
+      channel: 'whatsapp',
+      externalId: '400500600',
+      wabaId: '100200300',
+      isManual: true,
+      accessTokenCiphertext: Buffer.from('c'),
+      accessTokenIv: Buffer.from('i'),
+      accessTokenTag: Buffer.from('t'),
+    });
+    const { POST } = await import('@/app/api/portal/channels/meta/disconnect/route');
+    const res = await POST(jsonRequest({ connectionId: '00000000-0000-0000-0000-000000000001' }));
+    expect(await res.json()).toEqual({ ok: true, status: 'revoked', revokedAtMeta: false });
+    expect(mockState.revokeMetaAccess).not.toHaveBeenCalled();
+    expect(mockState.unsubscribeWaba).not.toHaveBeenCalled();
+    expect(mockState.metaUpdate).toHaveBeenCalledWith({ where: { id: 'conn_1' }, data: { status: 'revoked' } });
+  });
+});

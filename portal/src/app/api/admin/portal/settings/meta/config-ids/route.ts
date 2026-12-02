@@ -16,6 +16,12 @@ const BodySchema = z.object({
     .string()
     .nullish()
     .transform((v) => (v && v.trim() ? v.trim() : null)),
+  // 02/12/2026 — opcional: Messenger e Instagram del chatbot (variación
+  // General de Facebook Login for Business). Vacío = sin botón para ellos.
+  pagesConfigId: z
+    .string()
+    .nullish()
+    .transform((v) => (v && v.trim() ? v.trim() : null)),
 });
 
 /**
@@ -37,19 +43,19 @@ export async function POST(req: NextRequest) {
   if (!body.success) {
     return NextResponse.json({ error: 'invalid_body', details: body.error.flatten() }, { status: 400 });
   }
-  const { configId, coexistenceConfigId } = body.data;
+  const { configId, coexistenceConfigId, pagesConfigId } = body.data;
 
   const { operatorId } = auth;
   try {
     const operator = await prisma.operator.findUnique({ where: { id: operatorId }, select: { email: true } });
-    await saveMetaConfigIds(configId, coexistenceConfigId, {
-      operatorId,
-      operatorEmail: operator?.email ?? null,
-    });
+    await saveMetaConfigIds(
+      { configId, coexistenceConfigId, pagesConfigId },
+      { operatorId, operatorEmail: operator?.email ?? null },
+    );
   } catch (err) {
     logError('meta_credentials.save_config_ids_failed', err, {});
     return NextResponse.json({ error: 'internal_error' }, { status: 500 });
   }
 
-  return NextResponse.json({ ok: true, configId, coexistenceConfigId });
+  return NextResponse.json({ ok: true, configId, coexistenceConfigId, pagesConfigId });
 }

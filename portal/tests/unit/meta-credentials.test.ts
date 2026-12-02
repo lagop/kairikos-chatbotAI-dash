@@ -37,6 +37,7 @@ const EMPTY_ROW = {
   appSecretLastFour: null,
   configId: null,
   coexistenceConfigId: null,
+  pagesConfigId: null,
   savedAt: null,
 };
 
@@ -75,6 +76,7 @@ describe('getMetaCredentialStatus', () => {
       savedAt: null,
       configId: null,
       coexistenceConfigId: null,
+      pagesConfigId: null,
     });
   });
 });
@@ -163,7 +165,7 @@ describe('resolveActiveMetaCredentials', () => {
 
     const result = await resolveActiveMetaCredentials();
 
-    expect(result).toEqual({ appId: 'app_env', appSecret: 'secret_env', configId: null, coexistenceConfigId: null });
+    expect(result).toEqual({ appId: 'app_env', appSecret: 'secret_env', configId: null, coexistenceConfigId: null, pagesConfigId: null });
   });
 
   it('decrypts and returns the DB-stored pair (real round-trip)', async () => {
@@ -181,7 +183,7 @@ describe('resolveActiveMetaCredentials', () => {
 
     const result = await resolveActiveMetaCredentials();
 
-    expect(result).toEqual({ appId: 'app_db', appSecret: 'real_app_secret', configId: null, coexistenceConfigId: null });
+    expect(result).toEqual({ appId: 'app_db', appSecret: 'real_app_secret', configId: null, coexistenceConfigId: null, pagesConfigId: null });
   });
 
   it('prefers the DB-stored pair over the env fallback when both exist', async () => {
@@ -195,7 +197,7 @@ describe('resolveActiveMetaCredentials', () => {
 
     const result = await resolveActiveMetaCredentials();
 
-    expect(result).toEqual({ appId: 'app_db', appSecret: 'db_secret', configId: null, coexistenceConfigId: null });
+    expect(result).toEqual({ appId: 'app_db', appSecret: 'db_secret', configId: null, coexistenceConfigId: null, pagesConfigId: null });
   });
 
   it('caches the resolved credentials for the TTL window — a second call within it does not re-query the DB', async () => {
@@ -255,7 +257,23 @@ describe('resolveActiveMetaCredentials', () => {
       appSecret: 'secret_env',
       configId: 'config_env',
       coexistenceConfigId: 'coexistence_env',
+      pagesConfigId: null,
     });
+  });
+
+  // 02/12/2026 — la de Messenger e Instagram sale solo de la base de datos:
+  // no tiene variable de entorno (serían cuatro sitios más, ver CLAUDE.md).
+  it('resuelve pagesConfigId desde la base de datos, y vacío o con espacios cuenta como ausente', async () => {
+    process.env.META_APP_ID = 'app_env';
+    process.env.META_APP_SECRET = 'secret_env';
+    upsert.mockResolvedValueOnce({ ...EMPTY_ROW, pagesConfigId: ' 4629266477305190 ' });
+    let mod = await import('@/lib/meta-credentials');
+    expect((await mod.resolveActiveMetaCredentials())?.pagesConfigId).toBe('4629266477305190');
+
+    vi.resetModules();
+    upsert.mockResolvedValueOnce({ ...EMPTY_ROW, pagesConfigId: '   ' });
+    mod = await import('@/lib/meta-credentials');
+    expect((await mod.resolveActiveMetaCredentials())?.pagesConfigId).toBeNull();
   });
 
   it('prefers DB-stored configId/coexistenceConfigId over the env fallback when both exist', async () => {
@@ -281,20 +299,20 @@ describe('saveMetaConfigIds', () => {
   it('upserts configId/coexistenceConfigId and audits config_ids_saved without touching the credential pair', async () => {
     upsert
       .mockResolvedValueOnce(EMPTY_ROW) // the before-read inside saveMetaConfigIds
-      .mockResolvedValueOnce({ ...EMPTY_ROW, configId: 'C1', coexistenceConfigId: 'CC1' }); // the write itself
+      .mockResolvedValueOnce({ ...EMPTY_ROW, configId: 'C1', coexistenceConfigId: 'CC1', pagesConfigId: 'P1' }); // the write itself
     const { saveMetaConfigIds } = await import('@/lib/meta-credentials');
 
-    await saveMetaConfigIds('C1', 'CC1', ACTOR);
+    await saveMetaConfigIds({ configId: 'C1', coexistenceConfigId: 'CC1', pagesConfigId: 'P1' }, ACTOR);
 
     expect(transaction).toHaveBeenCalledTimes(1);
     const writeCall = upsert.mock.calls[1][0];
-    expect(writeCall.update).toEqual({ configId: 'C1', coexistenceConfigId: 'CC1' });
+    expect(writeCall.update).toEqual({ configId: 'C1', coexistenceConfigId: 'CC1', pagesConfigId: 'P1' });
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
           action: 'config_ids_saved',
-          before: { configId: null, coexistenceConfigId: null },
-          after: { configId: 'C1', coexistenceConfigId: 'CC1' },
+          before: { configId: null, coexistenceConfigId: null, pagesConfigId: null },
+          after: { configId: 'C1', coexistenceConfigId: 'CC1', pagesConfigId: 'P1' },
         }),
       }),
     );
@@ -310,7 +328,7 @@ describe('saveMetaConfigIds', () => {
     await mod.resolveActiveMetaCredentials();
     const callsBeforeSave = upsert.mock.calls.length;
 
-    await mod.saveMetaConfigIds('C1', 'CC1', ACTOR);
+    await mod.saveMetaConfigIds({ configId: 'C1', coexistenceConfigId: 'CC1', pagesConfigId: null }, ACTOR);
     upsert.mockResolvedValueOnce({ ...EMPTY_ROW, configId: 'C1', coexistenceConfigId: 'CC1' });
     await mod.resolveActiveMetaCredentials();
     expect(upsert.mock.calls.length).toBeGreaterThan(callsBeforeSave);
