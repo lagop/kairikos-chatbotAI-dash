@@ -684,3 +684,81 @@ describe('POST /api/portal/channels/meta/disconnect — conexión manual', () =>
     expect(mockState.metaUpdate).toHaveBeenCalledWith({ where: { id: 'conn_1' }, data: { status: 'revoked' } });
   });
 });
+
+// =============================================================================
+// 02/12/2026 — desconectar una superficie no puede tumbar las demás:
+// unsubscribeWaba actúa sobre la cuenta de WhatsApp entera y
+// DELETE /me/permissions sobre todos los permisos de esa persona.
+// =============================================================================
+describe('POST /api/portal/channels/meta/disconnect — sin tumbar lo demás', () => {
+  const WHATSAPP_ROW = {
+    id: 'conn_1',
+    clientId: 'client_1',
+    status: 'active',
+    channel: 'whatsapp',
+    externalId: '400500600',
+    wabaId: '100200300',
+    isManual: false,
+    accessTokenCiphertext: Buffer.from('c'),
+    accessTokenIv: Buffer.from('i'),
+    accessTokenTag: Buffer.from('t'),
+  };
+  const req = () => jsonRequest({ connectionId: '00000000-0000-0000-0000-000000000001' });
+
+  function others({ onWaba, ofClient }: { onWaba: boolean; ofClient: boolean }) {
+    mockState.metaFindFirst.mockImplementation(async (args: { where: Record<string, unknown> }) => {
+      if ('wabaId' in args.where) return onWaba ? { id: 'conn_otro_numero' } : null;
+      return ofClient ? { id: 'conn_messenger' } : null;
+    });
+  }
+
+  it('con más conexiones activas del cliente, no revoca los permisos de la persona', async () => {
+    mockState.metaFindUnique.mockResolvedValue(WHATSAPP_ROW);
+    others({ onWaba: false, ofClient: true });
+    const { POST } = await import('@/app/api/portal/channels/meta/disconnect/route');
+    const res = await POST(req());
+    expect(await res.json()).toEqual({ ok: true, status: 'revoked', revokedAtMeta: false });
+    expect(mockState.revokeMetaAccess).not.toHaveBeenCalled();
+    // La cuenta de WhatsApp no la usa nadie más: esa sí se desuscribe.
+    expect(mockState.unsubscribeWaba).toHaveBeenCalledWith('long_lived', '100200300');
+    expect(mockState.metaUpdate).toHaveBeenCalledWith({ where: { id: 'conn_1' }, data: { status: 'revoked' } });
+  });
+
+  it('si otro número activo usa la misma cuenta de WhatsApp, no la desuscribe', async () => {
+    mockState.metaFindUnique.mockResolvedValue(WHATSAPP_ROW);
+    others({ onWaba: true, ofClient: false });
+    const { POST } = await import('@/app/api/portal/channels/meta/disconnect/route');
+    await POST(req());
+    expect(mockState.unsubscribeWaba).not.toHaveBeenCalled();
+    expect(mockState.revokeMetaAccess).toHaveBeenCalledTimes(1);
+  });
+
+  it('busca dependientes fuera de la propia fila, y no cuenta las conexiones manuales', async () => {
+    mockState.metaFindUnique.mockResolvedValue(WHATSAPP_ROW);
+    const { POST } = await import('@/app/api/portal/channels/meta/disconnect/route');
+    await POST(req());
+    const wheres = mockState.metaFindFirst.mock.calls.map((c) => c[0].where);
+    expect(wheres).toContainEqual({ channel: 'whatsapp', wabaId: '100200300', status: 'active', NOT: { id: 'conn_1' } });
+    expect(wheres).toContainEqual({ clientId: 'client_1', status: 'active', isManual: false, NOT: { id: 'conn_1' } });
+  });
+
+  it('desconectar Messenger con el WhatsApp aún activo no revoca nada ni toca ninguna cuenta', async () => {
+    mockState.metaFindUnique.mockResolvedValue({ ...WHATSAPP_ROW, channel: 'messenger', externalId: 'page_1', wabaId: null });
+    others({ onWaba: false, ofClient: true });
+    const { POST } = await import('@/app/api/portal/channels/meta/disconnect/route');
+    const res = await POST(req());
+    expect(res.status).toBe(200);
+    expect(mockState.revokeMetaAccess).not.toHaveBeenCalled();
+    expect(mockState.unsubscribeWaba).not.toHaveBeenCalled();
+  });
+
+  it('la última conexión del cliente sí revoca, como siempre', async () => {
+    mockState.metaFindUnique.mockResolvedValue(WHATSAPP_ROW);
+    others({ onWaba: false, ofClient: false });
+    const { POST } = await import('@/app/api/portal/channels/meta/disconnect/route');
+    const res = await POST(req());
+    expect(await res.json()).toEqual({ ok: true, status: 'revoked', revokedAtMeta: true });
+    expect(mockState.unsubscribeWaba).toHaveBeenCalledTimes(1);
+    expect(mockState.revokeMetaAccess).toHaveBeenCalledWith('long_lived');
+  });
+});
