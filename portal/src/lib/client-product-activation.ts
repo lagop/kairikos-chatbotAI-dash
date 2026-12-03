@@ -11,6 +11,8 @@ import { isMultiInstanceProduct } from './client-product-access';
 import { assignSiteToNewContract } from './client-site';
 import { ensureVillaRentalForContract, VILLAS_PRODUCT_CODE } from './villas/rental';
 import { ensureCarteraSiteForContract, CARTERA_PRODUCT_CODE } from './cartera/site';
+import { carryOverChatbotConfigOnActivation } from './chatbot-config-carryover';
+import { CHATBOT_PRODUCT_CODE } from './wizard-catalog';
 
 // =============================================================================
 // Activar un ClientProduct sin pasar por Stripe — un operador decide que
@@ -93,6 +95,17 @@ export async function activateClientProductForOperator(
       clientProductId: clientProduct.id,
       productCode: product.code,
     });
+    // 03/12/2026 — un chatbot que sustituye a otro cancelado del mismo
+    // negocio (cambio de escalón, o "Reactivar", que en multi-instancia crea
+    // fila nueva) hereda sus pasos, su conocimiento, su widget y sus canales.
+    // Después del sitio: es lo que la empareja con su predecesora. Ver
+    // lib/chatbot-config-carryover.ts.
+    if (product.code === CHATBOT_PRODUCT_CODE) {
+      await carryOverChatbotConfigOnActivation(tx, {
+        clientProductId: clientProduct.id,
+        actorId: actor.operatorId,
+      });
+    }
     await tx.clientProductAudit.create({
       data: {
         clientProductId: clientProduct.id,

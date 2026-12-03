@@ -294,12 +294,26 @@ export type OperatorInstanceResolution =
  * producto (el de otro cliente da not_found). Sin él: ninguno → null (la
  * vista por cliente de siempre), uno → ése, varios → ambiguous, para que la
  * ruta pida elegir en vez de revisar el equivocado.
+ *
+ * \`preferSoleLive\` (03/12/2026) — con varias y sin id, si exactamente UNA
+ * está viva (ni cancelada ni esperando un pago), ésa. Un cambio de escalón
+ * deja la vieja cancelada al lado de la nueva, y sin esto la revisión de pasos
+ * del operador respondía 409 'chatbot_not_specified' a un cliente que solo
+ * tiene un chatbot funcionando (pasó ese día, aprobando los pasos 3 y 4 tras
+ * pasar de Pro a Premium). La cancelada se sigue pudiendo revisar pasando su
+ * id. Es opcional y no el comportamiento por defecto porque hay llamantes —el
+ * hito que reporta n8n en /api/internal/activity— que hablan precisamente de
+ * la contratación que acaba de cancelarse, y para ellos "la viva" sería la
+ * equivocada.
  */
+const NOT_LIVE_STATUSES: ReadonlySet<string> = new Set(['cancelled', 'pending_payment']);
+
 export async function resolveInstanceForOperator(
   prisma: PrismaClient,
   clientId: string,
   productCode: string,
   rawClientProductId: string | null | undefined,
+  options: { preferSoleLive?: boolean } = {},
 ): Promise<OperatorInstanceResolution> {
   const rows = await prisma.clientProduct.findMany({
     where: {
@@ -307,9 +321,8 @@ export async function resolveInstanceForOperator(
       product: { code: productCode },
       ...(rawClientProductId ? { id: rawClientProductId } : {}),
     },
-    select: { id: true, product: { select: { tier: true } } },
+    select: { id: true, status: true, product: { select: { tier: true } } },
     orderBy: { subscribedAt: 'asc' },
-    take: 2,
   });
   if (rawClientProductId) {
     return rows.length === 1
@@ -318,5 +331,9 @@ export async function resolveInstanceForOperator(
   }
   if (rows.length === 0) return { ok: true, clientProductId: null, tier: null };
   if (rows.length === 1) return { ok: true, clientProductId: rows[0].id, tier: rows[0].product.tier };
+  if (options.preferSoleLive) {
+    const live = rows.filter((r) => !NOT_LIVE_STATUSES.has(r.status));
+    if (live.length === 1) return { ok: true, clientProductId: live[0].id, tier: live[0].product.tier };
+  }
   return { ok: false, reason: 'ambiguous' };
 }

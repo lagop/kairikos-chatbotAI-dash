@@ -72,6 +72,7 @@ export async function GET(req: NextRequest, props: { params: Promise<{ clientId:
     clientId,
     productCode,
     req.nextUrl.searchParams.get('clientProductId'),
+    { preferSoleLive: true },
   );
   if (!chatbot.ok) {
     return chatbot.reason === 'ambiguous'

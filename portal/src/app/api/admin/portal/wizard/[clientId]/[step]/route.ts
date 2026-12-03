@@ -113,6 +113,7 @@ export async function GET(
     clientId,
     productCode,
     req.nextUrl.searchParams.get('clientProductId'),
+    { preferSoleLive: true },
   );
   if (!chatbot.ok) {
     return chatbot.reason === 'ambiguous'
@@ -261,6 +262,7 @@ export async function PATCH(
     clientId,
     productCode,
     req.nextUrl.searchParams.get('clientProductId'),
+    { preferSoleLive: true },
   );
   if (!chatbot.ok) {
     return chatbot.reason === 'ambiguous'

@@ -101,7 +101,10 @@ export default async function AdminClientWizardPage(props: PageProps) {
   // decir cuál, se ofrece elegir: revisar el equivocado llevaría al operador
   // a aprobar pasos del bot de otro negocio.
   const chatbot = isDatabaseConfigured
-    ? await resolveInstanceForOperator(prisma, params.clientId, productCode, searchParams.clientProductId)
+    ? await resolveInstanceForOperator(prisma, params.clientId, productCode, searchParams.clientProductId, {
+        // Tras un cambio de escalón, la cancelada no debe obligar a elegir.
+        preferSoleLive: true,
+      })
     : ({ ok: true, clientProductId: null, tier: null } as const);
   if (!chatbot.ok && chatbot.reason === 'not_found') {
     notFound();

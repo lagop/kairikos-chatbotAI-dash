@@ -21,6 +21,13 @@ const clientSiteMock = vi.hoisted(() => ({
 }));
 vi.mock('@/lib/client-site', () => clientSiteMock);
 
+// 03/12/2026 — el traspaso de configuración entre chatbots tiene su propia
+// suite (chatbot-config-carryover.test.ts); aquí solo que la activación lo pide.
+const carryOverMock = vi.hoisted(() => ({
+  carryOverChatbotConfigOnActivation: vi.fn().mockResolvedValue({ moved: false, reason: 'no_predecessor' }),
+}));
+vi.mock('@/lib/chatbot-config-carryover', () => carryOverMock);
+
 // 25/10/2026 — la web comprada desde su borrador. Sus reglas tienen su propia
 // suite (web-self-serve.test.ts); aquí solo que la activación las llama.
 const webSelfServeMock = vi.hoisted(() => ({
@@ -528,6 +535,10 @@ describe('activateClientProductFromCheckout (WP-30)', () => {
         product: { code: 'chatbot', tier: 'standard' },
       });
       await activateClientProductFromCheckout(makeSession());
+      expect(carryOverMock.carryOverChatbotConfigOnActivation).toHaveBeenCalledWith(expect.anything(), {
+        clientProductId: 'cp_1',
+        actorId: 'stripe:checkout.session.completed',
+      });
       expect(mockState.ensureSeoProfile).not.toHaveBeenCalled();
       expect(mockState.ensureProspectingCampaign).not.toHaveBeenCalled();
       expect(mockState.ensureLeadQualificationProfile).not.toHaveBeenCalled();
