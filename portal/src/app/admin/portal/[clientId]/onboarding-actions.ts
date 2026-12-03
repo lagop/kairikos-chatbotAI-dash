@@ -100,6 +100,9 @@ export async function advanceOnboardingMilestone(
     clientId,
     productCode,
     typeof rawClientProductId === 'string' && rawClientProductId ? rawClientProductId : null,
+    // El alta en curso es la de la contratación viva, no la cancelada que dejó
+    // un cambio de escalón.
+    { preferSoleLive: true },
   );
   if (!resolution.ok || !resolution.clientProductId) return;
   const instance = { clientProductId: resolution.clientProductId };

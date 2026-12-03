@@ -124,7 +124,9 @@ export async function POST(req: NextRequest) {
   // lo hagan. Hoy ningún cliente tiene dos.
   //
   // Sin exigir estado activo: el vigilante de cambios de estado informa
-  // precisamente de contrataciones que pasan a pausada o cancelada.
+  // precisamente de contrataciones que pasan a pausada o cancelada. Por eso
+  // aquí NO va preferSoleLive: tras un cambio de escalón, el hito sin id
+  // puede ser justo de la cancelada, y atribuirlo a la viva sería inventarlo.
   const resolution = await resolveInstanceForOperator(
     prisma,
     parsed.value.clientId,
