@@ -85,6 +85,67 @@ pasos**. En modo solicitud, el segundo es del negocio.
 - **Un permiso en `Product.features`**, por ejemplo `booking: true` en Pro y
   Premium, o un complemento aparte. Está por decidir y depende del precio.
 
+## Otros calendarios además de Google
+
+Al motor le basta con dos operaciones por calendario: **qué está ocupado entre
+dos fechas** y **crear una cita**. Cada proveedor es un adaptador con esas dos
+funciones detrás de una interfaz común. El horario, los huecos, la segunda
+comprobación y los modos no cambian. Por eso Google se escribe ya como el
+primer adaptador, no como el único: si no, el segundo obliga a reescribir.
+
+| Calendario | Qué permite | Cómo se conecta | Lo que cuesta |
+|---|---|---|---|
+| **Microsoft 365 / Outlook** | Leer huecos y crear citas | OAuth con Microsoft Graph | Hay que registrar la app en Azure y verificar el editor. Algunas organizaciones exigen que su administrador lo apruebe. Es el segundo en importancia: muchas gestorías, despachos y clínicas usan Outlook |
+| **Apple iCloud** | Leer y crear | CalDAV | Apple no tiene OAuth. El negocio crea una «contraseña de aplicación» y nos la da. Se guarda cifrada con su propia clave y nunca entra en la auditoría, como las de WordPress. Es más incómodo para el cliente |
+| **CalDAV genérico** (Nextcloud, Zoho, Fastmail…) | Leer y crear | CalDAV | Si se hace iCloud, el resto sale casi gratis |
+| **Enlace iCal privado** (lo exporta casi cualquier calendario) | **Solo leer** | Pegar una URL, como en Villas | Es lo más fácil y universal, pero no puede crear la cita. Solo sirve en modo solicitud: el bot ofrece huecos reales y el negocio apunta la cita a mano |
+| **Herramientas de reservas** | Depende de cada una | Su propia API | Ver abajo |
+
+Herramientas de reservas por sector. **Antes de prometer ninguna, hay que
+comprobarlo contra su documentación actual**; esto es lo que se sabía el
+03/12/2026, sin haberlo verificado:
+
+- **Cal.com:** tiene una API pública con huecos disponibles y creación de
+  reservas. Es la más fácil de integrar.
+- **Calendly:** tiene API, pero históricamente no dejaba crear reservas desde
+  fuera, solo leer y mandar el enlace.
+- **Square Appointments, SimplyBook.me y Acuity:** tienen API pública. Su
+  alcance está sin comprobar.
+- **Doctoralia, TheFork, Booksy y Treatwell:** no tienen una API abierta
+  conocida; son acuerdos de partner. Con ellos solo vale la fase 0: el bot
+  manda al cliente al enlace de reservas del negocio.
+
+**El atajo de un intermediario.** Nylas o Cronofy dan una sola API que cubre
+Google, Microsoft, iCloud y Exchange, y ahorran escribir cada adaptador y parte
+del trámite de verificación. A cambio:
+- cobran por cuenta conectada al mes, un coste por unidad que hay que reflejar
+  en el precio (ver «Cuando un cliente quiere "dos de algo"» en `CLAUDE.md`);
+- son un encargado de tratamiento más en el contrato del art. 28, con datos de
+  salud en clínicas.
+
+Con el volumen actual no compensa. Es la salida si llegan a pedirse muchos
+proveedores.
+
+**Reutilizar el iCal de Villas, pero no tal cual.** `lib/villas/ical.ts` y
+`ical-sync.ts` ya leen enlaces iCal, con la URL filtrada por `safeFetch`. Pero
+el parser está hecho para noches de alquiler:
+- trabaja por días completos;
+- no interpreta zonas horarias (a propósito, para que una reserva no se corra
+  de día);
+- no expande `RRULE`.
+
+Para citas por horas hacen falta las tres cosas. Las reuniones semanales
+repetidas son justo lo que bloquea una agenda. Si se amplía, tiene que ser sin
+romper Villas: un parser aparte o una opción explícita, no cambiar el
+comportamiento por defecto.
+
+**Orden recomendado:**
+1. Google Calendar (fase A).
+2. Microsoft 365 (fase B). Entre los dos cubren la mayoría de pymes.
+3. Enlace iCal como lectura universal en modo solicitud: es barato y parte del
+   código existe.
+4. CalDAV/iCloud y Cal.com solo cuando algún cliente lo pida.
+
 ## Riesgos y bloqueos
 
 - **La verificación de Google es el bloqueo grande.** El permiso de Calendar es
