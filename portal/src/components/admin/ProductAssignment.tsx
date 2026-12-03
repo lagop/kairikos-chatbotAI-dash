@@ -66,6 +66,13 @@ function formatPrice(cents: number, currency: string): string {
   return new Intl.NumberFormat('es-ES', { style: 'currency', currency }).format(cents / 100);
 }
 
+// 03/12/2026 — productos con acción propia de cambio de escalón, que traspasa
+// la configuración a la contratación nueva (lib/chatbot-config-carryover.ts).
+// Hoy solo el chatbot: es el único cuyo traspaso existe. Repetido aquí y no
+// importado del lib, que es server-only.
+const TIER_CHANGE_CODES = new Set(['chatbot']);
+const TIER_CHANGEABLE_STATUSES = new Set(['active', 'paused', 'past_due']);
+
 const DATE_FORMAT = new Intl.DateTimeFormat('es-ES', { day: '2-digit', month: 'short', year: 'numeric' });
 
 export function ProductAssignment({ clientId, assigned, assignable }: ProductAssignmentProps) {
@@ -74,6 +81,12 @@ export function ProductAssignment({ clientId, assigned, assignable }: ProductAss
   const [busyId, setBusyId] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastState>(null);
   const [selectedProductId, setSelectedProductId] = useState<string>(assignable[0]?.id ?? '');
+  const [tierTarget, setTierTarget] = useState<Record<string, string>>({});
+
+  const tierOptionsFor = (row: ClientProductRow) =>
+    TIER_CHANGE_CODES.has(row.code) && TIER_CHANGEABLE_STATUSES.has(row.status)
+      ? assignable.filter((p) => p.code === row.code && p.id !== row.productId)
+      : [];
 
   const showToast = (next: ToastState) => {
     setToast(next);
@@ -119,6 +132,38 @@ export function ProductAssignment({ clientId, assigned, assignable }: ProductAss
       refresh();
     } catch (err) {
       showToast({ kind: 'error', message: `No se pudo reactivar: ${err instanceof Error ? err.message : 'error desconocido'}` });
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function changeTier(row: ClientProductRow) {
+    const productId = tierTarget[row.id] ?? tierOptionsFor(row)[0]?.id;
+    if (!productId) return;
+    const target = assignable.find((p) => p.id === productId);
+    if (
+      !window.confirm(
+        `Cambiar ${row.name} a ${target?.name ?? 'el escalón elegido'}. La contratación actual se da de baja y la nueva hereda sus pasos, su conocimiento, su widget y sus canales. Stripe no se toca.`,
+      )
+    ) {
+      return;
+    }
+    setBusyId(row.id);
+    try {
+      const res = await fetch(`/api/admin/portal/client-products/${row.id}/change-tier`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ productId }),
+      });
+      const detail = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(detail?.error ?? `HTTP ${res.status}`);
+      const billingWarning = detail?.oldSubscriptionStillBilling
+        ? ' Ojo: la suscripción de Stripe de la contratación anterior sigue cobrando; cámbiala allí.'
+        : '';
+      showToast({ kind: billingWarning ? 'error' : 'success', message: `Escalón cambiado a ${target?.name ?? 'el nuevo'}.${billingWarning}` });
+      refresh();
+    } catch (err) {
+      showToast({ kind: 'error', message: `No se pudo cambiar de escalón: ${err instanceof Error ? err.message : 'error desconocido'}` });
     } finally {
       setBusyId(null);
     }
@@ -204,6 +249,33 @@ export function ProductAssignment({ clientId, assigned, assignable }: ProductAss
                     {busyId === row.id ? 'Reactivando…' : 'Reactivar'}
                   </button>
                 ) : (
+                  <>
+                  {tierOptionsFor(row).length > 0 ? (
+                    <>
+                      <select
+                        className="input"
+                        aria-label={`Nuevo escalón para ${row.name}`}
+                        data-testid={`product-tier-select-${row.code}`}
+                        value={tierTarget[row.id] ?? tierOptionsFor(row)[0].id}
+                        onChange={(e) => setTierTarget((prev) => ({ ...prev, [row.id]: e.target.value }))}
+                      >
+                        {tierOptionsFor(row).map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        data-testid={`product-change-tier-${row.code}`}
+                        disabled={busyId === row.id || isPending}
+                        onClick={() => changeTier(row)}
+                      >
+                        Cambiar escalón
+                      </button>
+                    </>
+                  ) : null}
                   <button
                     type="button"
                     className="btn-ghost"
@@ -213,6 +285,7 @@ export function ProductAssignment({ clientId, assigned, assignable }: ProductAss
                   >
                     {busyId === row.id ? 'Retirando…' : 'Retirar'}
                   </button>
+                  </>
                 )}
               </div>
             </li>

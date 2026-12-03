@@ -298,6 +298,17 @@ operador) y hay un test que compara la constante con el predicado de la migraci�
 — separarlas hace reventar el insert, o deja la puerta abierta en silencio.
 Ver `docs/plan-multi-instancia-fase-1.md`.
 
+**Cambiar de escalón es una contratación nueva, y lo que colgaba de la vieja no la
+sigue solo.** Todo lo de un producto multi-instancia cuelga de su
+`client_product_id`, y el motor solo resuelve contrataciones activas: pasar un
+chatbot de Pro a Premium dejaba pasos, conocimiento, widget y canales en la
+cancelada, y Premium contestaba en vacío (03/12/2026, cuenta interna). Para el
+chatbot lo resuelve `lib/chatbot-config-carryover.ts`: al activarse, hereda de la
+cancelada **del mismo sitio** (nunca de una viva, nunca de otro negocio), y la ficha
+del cliente tiene «Cambiar escalón», que hace baja + alta + traspaso en una
+transacción. Otro producto con perfil propio (SEO, recall) necesita su propio
+traspaso antes de que un cambio de escalón no lo deje huérfano.
+
 ## Datos y persistencia
 
 **Toda fila que escribe un cliente tiene su tabla de auditoría** (`LeadAudit`,

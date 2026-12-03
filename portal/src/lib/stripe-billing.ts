@@ -10,6 +10,7 @@ import {
 } from './product-onboarding';
 import { isProductContracted, isMultiInstanceProduct } from './client-product-access';
 import { assignSiteToNewContract } from './client-site';
+import { carryOverChatbotConfigOnActivation } from './chatbot-config-carryover';
 import { createCustomCareOffer } from './custom-care';
 import { LEADS_INCLUDED_CHATBOT_TIERS } from './lead-entitlement';
 import { monthlyEquivalentCents, type BillingInterval } from './annual-billing';
@@ -689,6 +690,16 @@ export async function activateClientProductFromCheckout(session: Stripe.Checkout
       clientProductId: updated.id,
       productCode: cp.product.code,
     });
+    // 03/12/2026 — mismo traspaso que el alta de operador: comprar Premium
+    // tras dar de baja Pro (o volver a comprar el mismo escalón) trae la
+    // configuración del chatbot cancelado del mismo negocio. Ver
+    // lib/chatbot-config-carryover.ts.
+    if (cp.product.code === 'chatbot') {
+      await carryOverChatbotConfigOnActivation(tx, {
+        clientProductId: updated.id,
+        actorId: 'stripe:checkout.session.completed',
+      });
+    }
     await tx.clientProductAudit.create({
       data: {
         clientProductId: updated.id,

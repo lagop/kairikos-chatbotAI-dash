@@ -31,6 +31,13 @@ const clientSiteMock = vi.hoisted(() => ({
 }));
 vi.mock('@/lib/client-site', () => clientSiteMock);
 
+// 03/12/2026 — el traspaso de configuración entre chatbots tiene su propia
+// suite (chatbot-config-carryover.test.ts); aquí solo que la activación lo pide.
+const carryOverMock = vi.hoisted(() => ({
+  carryOverChatbotConfigOnActivation: vi.fn().mockResolvedValue({ moved: false, reason: 'no_predecessor' }),
+}));
+vi.mock('@/lib/chatbot-config-carryover', () => carryOverMock);
+
 const mockState = vi.hoisted(() => ({
   authenticateAdminRequest: vi.fn(),
   findUniqueClient: vi.fn(),
@@ -339,6 +346,10 @@ describe("POST /api/admin/portal/client-products — Fase 6, arranca el perfil d
     const { POST } = await import('@/app/api/admin/portal/client-products/route');
     await POST(makeRequest({ clientId: 'client_1', productId: '88888888-8888-8888-8888-888888888888' }));
 
+    expect(carryOverMock.carryOverChatbotConfigOnActivation).toHaveBeenCalledWith(expect.anything(), {
+      clientProductId: 'cp_1',
+      actorId: expect.any(String),
+    });
     expect(mockState.ensureSeoProfile).not.toHaveBeenCalled();
     expect(mockState.ensureProspectingCampaign).not.toHaveBeenCalled();
     expect(mockState.ensureLeadQualificationProfile).not.toHaveBeenCalled();
