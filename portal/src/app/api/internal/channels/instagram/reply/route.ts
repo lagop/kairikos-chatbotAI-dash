@@ -1,9 +1,9 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { prisma, isDatabaseConfigured } from '@/lib/prisma';
-import { resolveChatbotForChannel } from '@/lib/client-product-access';
 import { authenticateInternalRequest, internalAuthFailureResponse } from '@/lib/internal-auth';
-import { replyToIncomingMessage } from '@/lib/chatbot-conversation';
+import { replyOnMetaChannel } from '@/lib/meta-channel-inbound';
+import { replyResultToResponse } from '@/lib/meta-channel-responses';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -38,74 +38,13 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'bad_request', details: body.error.flatten() }, { status: 400 });
   }
 
-  const connection = await prisma.metaChannelConnection.findFirst({
-    where: { channel: 'instagram', externalId: body.data.igUserId },
-  });
-  if (!connection) {
-    return NextResponse.json({ error: 'not_found' }, { status: 404 });
-  }
-  if (connection.status !== 'active') {
-    return NextResponse.json({ error: 'disabled' }, { status: 403 });
-  }
-
-  // Fase 4 multi-instancia — contesta el chatbot al que sirve ESTE canal (el
-  // ancla de la fase 1). Ver resolveChatbotForChannel y
-  // ReplyToIncomingMessageInput.instance.
-  const instance = await resolveChatbotForChannel(prisma, connection.clientId, connection.clientProductId);
-  const result = await replyToIncomingMessage(prisma, {
-    clientId: connection.clientId,
-    instance,
-    tenantId: connection.tenantId,
+  const result = await replyOnMetaChannel(prisma, {
     channel: 'instagram',
-    key: { kind: 'inactivity', sessionPrefix: `instagram-${body.data.senderId}-` },
-    message: body.data.text,
+    externalId: body.data.igUserId,
+    senderId: body.data.senderId,
+    text: body.data.text,
   });
-
-  if ('skipped' in result) {
-    // Fase 3 — un traspaso a humano NO es un fallo: una persona tiene la
-    // conversación y va a contestar ella desde el portal. Se responde 200
-    // con reply nulo para que quien llama no envíe nada y, sobre todo, para
-    // que no lo reintente: un reintento contra un 503 volvería a mandar el
-    // mismo mensaje del cliente.
-    if (result.reason === 'human_handoff') {
-      return NextResponse.json({
-        ok: true,
-        conversationId: result.conversationId,
-        reply: null,
-        handledBy: 'human',
-      });
-    }
-    // El tope del mes, igual que el traspaso: 200 con reply nulo. NO 503,
-    // porque un 503 invita a reintentar y el tope seguirá agotado; el turno
-    // del cliente ya quedó guardado. Ver lib/chatbot-usage.ts.
-    if (result.reason === 'monthly_cap_reached') {
-      return NextResponse.json({
-        ok: true,
-        conversationId: result.conversationId,
-        reply: null,
-        reason: 'monthly_cap_reached',
-      });
-    }
-    // El turno del cliente sí quedó guardado; lo que falta es la clave de IA.
-    return NextResponse.json(
-      { error: 'service_unavailable', detail: 'ai_not_configured', conversationId: result.conversationId },
-      { status: 503 },
-    );
-  }
-  if (!result.ok) {
-    return NextResponse.json(
-      { error: 'reply_failed', detail: result.error, conversationId: result.conversationId },
-      { status: 502 },
-    );
-  }
-
-  return NextResponse.json({
-    ok: true,
-    conversationId: result.conversationId,
-    reply: result.reply,
-    escalate: result.escalate,
-    escalateReason: result.escalateReason,
-  });
+  return replyResultToResponse(result);
 }
 
 export function GET() {

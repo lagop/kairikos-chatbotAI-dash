@@ -2,9 +2,8 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { authenticateInternalRequest, internalAuthFailureResponse } from '@/lib/internal-auth';
-import { decryptMetaToken } from '@/lib/meta-business';
-import { sendMessage } from '@/lib/messenger-api';
-import { logError } from '@/lib/observability';
+import { sendOnMetaChannel } from '@/lib/meta-channel-inbound';
+import { sendResultToResponse } from '@/lib/meta-channel-responses';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -36,29 +35,13 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'bad_request', details: body.error.flatten() }, { status: 400 });
   }
 
-  const connection = await prisma.metaChannelConnection.findFirst({
-    where: { channel: 'messenger', externalId: body.data.pageId },
+  const result = await sendOnMetaChannel(prisma, {
+    channel: 'messenger',
+    externalId: body.data.pageId,
+    recipientId: body.data.recipientId,
+    text: body.data.text,
   });
-  if (!connection) {
-    return NextResponse.json({ error: 'not_found' }, { status: 404 });
-  }
-  if (connection.status !== 'active') {
-    return NextResponse.json({ error: 'disabled' }, { status: 403 });
-  }
-
-  const token = decryptMetaToken({
-    ciphertext: connection.accessTokenCiphertext,
-    iv: connection.accessTokenIv,
-    tag: connection.accessTokenTag,
-  });
-
-  const result = await sendMessage(token, body.data.pageId, body.data.recipientId, body.data.text);
-  if (!result.ok) {
-    logError('channels.messenger_send.failed', new Error(result.error), { connectionId: connection.id }, 'warn');
-    return NextResponse.json({ ok: false, error: result.error }, { status: 502 });
-  }
-
-  return NextResponse.json({ ok: true, messageId: result.data.message_id ?? null });
+  return sendResultToResponse(result);
 }
 
 export function GET() {

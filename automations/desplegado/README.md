@@ -9,6 +9,36 @@ Regla: cuando se cambie un flujo en n8n, se vuelve a exportar aquí. Si esta
 carpeta y la instancia se separan, esta carpeta miente y vuelve a empezar el
 problema.
 
+## Meta deja de pasar por n8n — 03/12/2026
+
+Los avisos de WhatsApp, Messenger e Instagram entran ahora directamente en el
+portal, en `/api/webhooks/meta` (lib `portal/src/lib/meta-webhook.ts`), que
+comprueba la firma con el App Secret y hace lo mismo que hacían
+`meta-whatsapp-inbound` y `meta-multi-tenant`. Esos dos flujos solo
+transportaban: el portal ya decidía y contestaba.
+
+Por qué: el 03/12, con el primer mensaje real de Messenger, apareció que
+`meta-multi-tenant` llevaba **desactivado desde el 25/11** (se quedó sin
+versión activa al actualizarse n8n a 2.32.7: `active = f`,
+`activeVersionId` vacío) y n8n contestaba a Meta «Active version not found».
+Se reactivó con `n8n publish:workflow --id=aGCDFOHwmq5k1X3O` para la prueba
+— sin reiniciar n8n, la ejecución siguiente ya la tomó — pero que un canal
+dependa de un flujo que puede apagarse solo, sin aviso, es justo lo que se
+quería quitar. De paso, el portal arregla tres cosas que los flujos no
+hacían: recorre todos los mensajes de un aviso (no solo el primero), lleva
+las notas de voz de WhatsApp a recall (el flujo solo reenviaba texto, así que
+la captura por voz nunca funcionó en producción) y descarta los ecos de
+Instagram.
+
+**Para pasar del todo** (pasos en la app de Meta, Webhooks): en los objetos
+`Whatsapp Business Account`, `Page` e `Instagram`, cambiar la URL de
+devolución de llamada a la que enseña Ajustes → Meta del portal, con el token
+de verificación que aparece ahí, y comprobar que siguen marcados los campos
+(`messages`; en Page también `messaging_postbacks`). Después, desactivar los
+dos flujos de Meta en n8n. Mientras Meta apunte a n8n, siguen funcionando como
+antes: las rutas internas a las que llaman usan el mismo código que la ruta
+nueva.
+
 ## n8n → portal: `PORTAL_API_URL` / `PORTAL_API_KEY` — RESUELTO el 22/09/2026
 
 **Hasta el 22/09/2026 n8n nunca pudo hablar con el portal.** `PORTAL_API_URL` y
@@ -73,8 +103,8 @@ canal, pero conviene mirar la tabla `TelegramConnection`.
 |---|---|---|
 | `webchat-multi-tenant.json` | activo, pero ya no en el camino del widget | **Fase 2a aplicada, superada por la 2b**: el widget habla ahora directo con `/api/public/channels/web/message` — este flujo queda como lo que era antes de la 2a (recibe y traduce), sin tráfico real |
 | `telegram-multi-tenant.json` | activo | **Fase 1 aplicada**: recibe de Telegram, el portal contesta (`/channels/telegram/reply`) y n8n envía (`/channels/telegram/send`) |
-| `meta-multi-tenant.json` | activo | Messenger e Instagram migrados al motor real; su rama de WhatsApp queda huérfana pero protegida por la verificación de firma |
-| `meta-whatsapp-inbound.json` | activo | Recibe de WhatsApp, verifica firma, reparte entre Recall y chatbot, y ya contesta con el motor real (`/channels/whatsapp/reply` + `/send`) |
+| `meta-multi-tenant.json` | activo (desactivado solo del 25/11 al 03/12; sustituido por `/api/webhooks/meta`, ver arriba) | Messenger e Instagram migrados al motor real; su rama de WhatsApp queda huérfana pero protegida por la verificación de firma |
+| `meta-whatsapp-inbound.json` | activo (sustituido por `/api/webhooks/meta`, ver arriba) | Recibe de WhatsApp, verifica firma, reparte entre Recall y chatbot, y ya contesta con el motor real (`/channels/whatsapp/reply` + `/send`) |
 | `wizard-abandoned.json` | activo | Barrido y aviso de asistente abandonado |
 | `config-review-overdue.json` | activo | Barrido y aviso de revisión pendiente del operador |
 | `t-0-onboarding-supabase.json` | activo | Onboarding del día 0. **Escribe en Supabase**, la base antigua: no toca este portal |

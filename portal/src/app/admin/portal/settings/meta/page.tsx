@@ -3,7 +3,9 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { getSession } from '@/lib/session';
 import { PageHeading } from '@/components/portal/PageHeading';
-import { getMetaCredentialStatus } from '@/lib/meta-credentials';
+import { getMetaCredentialStatus, resolveActiveMetaCredentials } from '@/lib/meta-credentials';
+import { deriveMetaWebhookVerifyToken, metaWebhookCallbackUrl } from '@/lib/meta-webhook';
+import { MetaWebhookSetup } from '@/components/admin/MetaWebhookSetup';
 import { MetaCredentialsPanel } from '@/components/portal/MetaCredentialsPanel';
 import { MetaSignupDiagnosticPanel } from '@/components/admin/MetaSignupDiagnosticPanel';
 import { recallSignupConfigId } from '@/lib/meta-signup-extras';
@@ -24,6 +26,9 @@ export default async function AdminMetaSettingsPage() {
   }
 
   const status = await getMetaCredentialStatus();
+  // El token se deriva del App Secret activo (BD o, de respaldo, .env).
+  const credentials = await resolveActiveMetaCredentials().catch(() => null);
+  const verifyToken = credentials?.appSecret ? deriveMetaWebhookVerifyToken(credentials.appSecret) : null;
 
   return (
     <div className="space-y-6">
@@ -38,6 +43,7 @@ export default async function AdminMetaSettingsPage() {
         }
       />
       <MetaCredentialsPanel initialStatus={status} />
+      <MetaWebhookSetup callbackUrl={metaWebhookCallbackUrl()} verifyToken={verifyToken} />
       <MetaSignupDiagnosticPanel
         appId={status.appId}
         configId={status.configId}

@@ -170,6 +170,14 @@ esta base de datos: todo entra por rutas `/api/internal/*` autenticadas con `POR
 en la cabecera `x-kairikos-internal-key`, y todo sale por webhooks salientes
 (`channel-webhook.ts`, con reintentos y backoff propios).
 
+> **Desde el 03/12/2026 los webhooks de Meta (WhatsApp, Messenger, Instagram) entran
+> directamente en el portal**, en `/api/webhooks/meta`, firmados con el App Secret
+> (`lib/meta-webhook.ts`); la URL y el token de verificación que hay que poner en Meta
+> salen en Ajustes → Meta. n8n solo transportaba, y el flujo de Messenger/Instagram
+> estuvo apagado una semana sin que nadie lo viera. Las rutas internas de esos canales
+> siguen existiendo para n8n mientras Meta apunte allí, pero comparten el código
+> (`meta-channel-inbound.ts`, `recall-whatsapp-inbound.ts`): no dupliques lógica en la ruta.
+
 > **Esta frase describía un objetivo, no la realidad, hasta el 20/09/2026.** Una auditoría de
 > la instancia real encontró que el turno del bot lo generaba n8n —prompt escrito a mano en un
 > nodo Code y llamada a OpenAI— y que el motor del portal (`/api/internal/channels/*/reply`,
