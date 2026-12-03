@@ -114,7 +114,20 @@ export async function exchangeCodeForToken(code: string): Promise<ExchangedMetaT
   const params = new URLSearchParams({ client_id: appId, client_secret: appSecret, code });
   try {
     const res = await fetch(`${graphUrl('/oauth/access_token')}?${params.toString()}`);
-    if (!res.ok) return null;
+    if (!res.ok) {
+      // 03/12/2026 — esto devolvía null sin más, y el primer alta real de
+      // Messenger e Instagram falló con un `code_exchange_failed` que no decía
+      // nada: hubo que canjear un code a mano para ver el 36008 (ver
+      // verifyBrowserUserToken). El mensaje de Meta no lleva secretos.
+      const body = (await res.json().catch(() => null)) as { error?: { message?: string; code?: number; error_subcode?: number } } | null;
+      logError(
+        'meta_business.exchange_code_rejected',
+        new Error(body?.error?.message ?? `HTTP ${res.status}`),
+        { route: 'lib/meta-business.ts', status: res.status, code: body?.error?.code ?? null, subcode: body?.error?.error_subcode ?? null },
+        'warn',
+      );
+      return null;
+    }
     const json = (await res.json()) as { access_token?: string; expires_in?: number };
     if (!json.access_token) return null;
     return { accessToken: json.access_token, expiresIn: json.expires_in ?? null };
@@ -170,6 +183,49 @@ export async function inspectAccessToken(token: string): Promise<InspectedMetaTo
   } catch (err) {
     logError('meta_business.debug_token', err, { route: 'lib/meta-business.ts' }, 'warn');
     return null;
+  }
+}
+
+/**
+ * 03/12/2026 — por qué Messenger e Instagram llegan con un TOKEN y no con un
+ * code.
+ *
+ * El primer alta real con la variación General (pagesConfigId, token de
+ * usuario) falló al canjear el code: Meta respondió #100, subcódigo 36008,
+ * «redirect_uri is identical to the one you used in the OAuth dialog». Con
+ * un token de usuario, el code que da el SDK de JavaScript queda atado al
+ * redirect_uri interno del propio SDK (staticxx.facebook.com/x/connect/
+ * xd_arbiter/…, distinto en cada ventana): desde el servidor no hay forma de
+ * repetirlo. Se probó sin redirect_uri y con uno vacío; las dos fallan igual.
+ * El registro insertado de WhatsApp no tiene este problema porque Meta lo
+ * trata aparte (su code se canjea sin redirect_uri).
+ *
+ * Así que ese flujo pide al SDK el token de usuario (FB.login sin
+ * response_type: 'code') y lo manda aquí. Un token que llega del navegador
+ * se comprueba antes de usarlo: debug_token con el token de la app, válido,
+ * de tipo USER y emitido para ESTA app. Sin lo último, cualquiera podría
+ * mandar un token de otra app para la que tenga permisos sobre una página.
+ * Comprobado contra Meta el 03/12 con la página de Kairikos: el token de
+ * usuario pasa esta comprobación y me/accounts devuelve el de la página.
+ */
+export function isBrowserUserTokenForApp(json: unknown, appId: string): boolean {
+  if (!json || typeof json !== 'object') return false;
+  const data = (json as { data?: unknown }).data;
+  if (!data || typeof data !== 'object') return false;
+  const d = data as { app_id?: unknown; is_valid?: unknown; type?: unknown };
+  return d.is_valid === true && d.type === 'USER' && String(d.app_id ?? '') === appId;
+}
+
+export async function verifyBrowserUserToken(token: string): Promise<boolean> {
+  try {
+    const { appId, appSecret } = await getAppCredentials();
+    const params = new URLSearchParams({ input_token: token, access_token: `${appId}|${appSecret}` });
+    const res = await fetch(`${graphUrl('/debug_token')}?${params.toString()}`);
+    if (!res.ok) return false;
+    return isBrowserUserTokenForApp(await res.json(), appId);
+  } catch (err) {
+    logError('meta_business.verify_browser_token', err, { route: 'lib/meta-business.ts' }, 'warn');
+    return false;
   }
 }
 

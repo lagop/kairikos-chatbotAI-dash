@@ -14,7 +14,9 @@
 const SDK_URL = 'https://connect.facebook.net/en_US/sdk.js';
 
 export interface FBLoginResponse {
-  authResponse?: { code?: string } | null;
+  /** `code` con response_type 'code' (registro insertado); `accessToken`
+   *  sin él (variación General, ver verifyBrowserUserToken). */
+  authResponse?: { code?: string; accessToken?: string } | null;
   status?: string;
 }
 
@@ -24,12 +26,14 @@ declare global {
       init: (opts: { appId: string; xfbml: boolean; version: string }) => void;
       login: (
         callback: (response: FBLoginResponse) => void,
-        opts: {
-          config_id: string;
-          response_type: 'code';
-          override_default_response_type: true;
-          extras?: Record<string, unknown>;
-        },
+        opts:
+          | {
+              config_id: string;
+              response_type: 'code';
+              override_default_response_type: true;
+              extras?: Record<string, unknown>;
+            }
+          | { config_id: string },
       ) => void;
     };
     fbAsyncInit?: () => void;

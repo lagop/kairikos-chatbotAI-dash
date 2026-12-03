@@ -10,6 +10,7 @@ import {
   exchangeCodeForToken,
   exchangeForLongLivedToken,
   inspectAccessToken,
+  verifyBrowserUserToken,
   fetchPagesWithInstagram,
   encryptMetaToken,
 } from '@/lib/meta-business';
@@ -51,6 +52,8 @@ const META_CHANNELS: readonly ChannelCode[] = ['whatsapp', 'messenger', 'instagr
 //   'pages'     variación General (pagesConfigId), token de usuario. No hay
 //               mensaje de sesión ni número: las páginas salen de
 //               me/accounts y se ignora cualquier `whatsapp` del cuerpo.
+//               03/12/2026 — llega con `accessToken`, no con `code`: el code
+//               de esta variación no se puede canjear (Meta, 36008).
 //
 // Sin `flow` (la tarjeta anterior, aún cacheada en algún navegador) se hace lo
 // de siempre: el número si llega y además todas las páginas.
@@ -64,15 +67,23 @@ const META_CHANNELS: readonly ChannelCode[] = ['whatsapp', 'messenger', 'instagr
 // una ruta de la Graph API (`/<wabaId>/phone_numbers`).
 const META_ID = z.string().regex(/^[0-9]{1,32}$/);
 
-const BodySchema = z.object({
-  code: z.string().min(1, 'required'),
-  whatsapp: z.object({ wabaId: META_ID, phoneNumberId: META_ID }).optional(),
-  // 02/12/2026 — qué botón abrió la ventana. Opcional por compatibilidad.
-  flow: z.enum(['whatsapp', 'pages']).optional(),
-  // Fase 4 multi-instancia — a qué chatbot se conectan estas superficies.
-  // Opcional: sin él, solo vale si el cliente tiene un chatbot.
-  clientProductId: z.string().uuid().optional(),
-});
+const BodySchema = z
+  .object({
+    code: z.string().min(1).optional(),
+    // 03/12/2026 — el flujo de páginas manda el token de usuario del SDK en
+    // vez de un code, porque ese code no se puede canjear desde el servidor
+    // (ver verifyBrowserUserToken en meta-business.ts). Solo ahí: el registro
+    // insertado sigue con su code.
+    accessToken: z.string().min(1).max(1024).optional(),
+    whatsapp: z.object({ wabaId: META_ID, phoneNumberId: META_ID }).optional(),
+    // 02/12/2026 — qué botón abrió la ventana. Opcional por compatibilidad.
+    flow: z.enum(['whatsapp', 'pages']).optional(),
+    // Fase 4 multi-instancia — a qué chatbot se conectan estas superficies.
+    // Opcional: sin él, solo vale si el cliente tiene un chatbot.
+    clientProductId: z.string().uuid().optional(),
+  })
+  .refine((b) => Boolean(b.code) !== Boolean(b.accessToken), { message: 'code_or_access_token' })
+  .refine((b) => !b.accessToken || b.flow === 'pages', { message: 'access_token_only_for_pages' });
 
 export async function POST(req: NextRequest) {
   const session = await getSession();
@@ -133,7 +144,17 @@ export async function POST(req: NextRequest) {
   const whatsappSignup = flow === 'pages' ? undefined : body.data.whatsapp;
   const connectPages = flow !== 'whatsapp';
 
-  const shortLived = await exchangeCodeForToken(body.data.code);
+  let shortLived: { accessToken: string; expiresIn: number | null } | null;
+  if (body.data.accessToken) {
+    // Viene del navegador: no se usa hasta comprobar que es un token de
+    // usuario válido emitido para esta app.
+    if (!(await verifyBrowserUserToken(body.data.accessToken))) {
+      return NextResponse.json({ error: 'invalid_user_token' }, { status: 400 });
+    }
+    shortLived = { accessToken: body.data.accessToken, expiresIn: null };
+  } else {
+    shortLived = await exchangeCodeForToken(body.data.code ?? '');
+  }
   if (!shortLived) {
     return NextResponse.json({ error: 'meta_api_error', detail: 'code_exchange_failed' }, { status: 502 });
   }

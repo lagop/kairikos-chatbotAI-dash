@@ -57,10 +57,14 @@ const MODE_LABEL: Record<Mode, string> = {
 
 function describeCallback(response: FBLoginResponse): string {
   const code = response.authResponse?.code;
+  const token = response.authResponse?.accessToken;
   return JSON.stringify({
     status: response.status ?? null,
     authResponse: response.authResponse
-      ? { code: code ? `recibido (${code.length} caracteres, no se muestra)` : null }
+      ? {
+          code: code ? `recibido (${code.length} caracteres, no se muestra)` : null,
+          accessToken: token ? `recibido (${token.length} caracteres, no se muestra)` : null,
+        }
       : null,
   });
 }
@@ -184,12 +188,17 @@ export function MetaSignupDiagnosticPanel({
           push('callback', describeCallback(response));
           setBusy(null);
         },
-        {
-          config_id: config,
-          response_type: 'code',
-          override_default_response_type: true,
-          ...(EXTRAS[mode] ? { extras: EXTRAS[mode] } : {}),
-        },
+        // 03/12/2026 — la General, sin response_type: 'code', como la tarjeta
+        // del cliente (su code no se puede canjear; ver
+        // verifyBrowserUserToken en meta-business.ts).
+        mode === 'pages'
+          ? { config_id: config }
+          : {
+              config_id: config,
+              response_type: 'code',
+              override_default_response_type: true,
+              ...(EXTRAS[mode] ? { extras: EXTRAS[mode] } : {}),
+            },
       );
     } catch (err) {
       clearTimeout(silence);
