@@ -30,6 +30,12 @@ import { metaConnectButtons, type MetaConnectFlow } from '@/lib/meta-connect-but
 // Instagram» abre la variación General (pagesConfigId), que no manda ese
 // mensaje, y el servidor saca las páginas de me/accounts. Los dos acaban en
 // complete-signup con `flow`, para que cada alta toque solo sus canales.
+//
+// 03/12/2026 — y la General no pide un code: el SDK devuelve directamente el
+// token de usuario, que el servidor comprueba (verifyBrowserUserToken). El
+// code de esa variación queda atado al redirect_uri interno del SDK y Meta
+// rechaza canjearlo desde el servidor (#100/36008); así falló la primera
+// conexión real, la de Kairikos.
 // =============================================================================
 
 type MetaChannel = 'whatsapp' | 'messenger' | 'instagram';
@@ -59,6 +65,7 @@ const ERROR_LABEL: Record<string, string> = {
     'Meta no nos dijo qué número elegiste. Vuelve a conectar y termina todos los pasos de la ventana de Meta.',
   no_pages_found:
     'No encontramos ninguna página de Facebook. En la ventana de Meta, marca la página (y su cuenta de Instagram) que quieres conectar.',
+  invalid_user_token: 'Meta no confirmó la autorización. Vuelve a conectar y termina todos los pasos de la ventana.',
   not_configured: 'La conexión con Meta no está disponible ahora mismo.',
   service_unavailable: 'No disponible en este momento — contacta con soporte.',
 };
@@ -131,8 +138,9 @@ export function MetaChannelCard({
         (response) => {
           void (async () => {
             try {
-              const code = response.authResponse?.code;
-              if (!code) {
+              const code = flow === 'whatsapp' ? response.authResponse?.code : undefined;
+              const accessToken = flow === 'pages' ? response.authResponse?.accessToken : undefined;
+              if (!code && !accessToken) {
                 setError('No se pudo completar la conexión — se cerró la ventana antes de terminar.');
                 return;
               }
@@ -141,6 +149,7 @@ export function MetaChannelCard({
                 headers: { 'content-type': 'application/json' },
                 body: JSON.stringify({
                   code,
+                  accessToken,
                   flow,
                   // Solo el registro insertado manda el número; la variación
                   // General no tiene ese paso.
@@ -163,11 +172,9 @@ export function MetaChannelCard({
             }
           })();
         },
-        {
-          config_id: configId,
-          response_type: 'code',
-          override_default_response_type: true,
-        },
+        flow === 'whatsapp'
+          ? { config_id: configId, response_type: 'code', override_default_response_type: true }
+          : { config_id: configId },
       );
     } catch (err) {
       setError(describeSdkLoadError(err));

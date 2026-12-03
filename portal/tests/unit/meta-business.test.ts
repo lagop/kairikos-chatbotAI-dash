@@ -40,6 +40,8 @@ import {
   revokeMetaAccess,
   encryptMetaToken,
   decryptMetaToken,
+  isBrowserUserTokenForApp,
+  verifyBrowserUserToken,
 } from '@/lib/meta-business';
 
 const ENV_KEYS = [
@@ -226,5 +228,62 @@ describe('encryptMetaToken / decryptMetaToken — round trip (real AES-256-GCM)'
     const plaintext = 'EAAG-example-long-lived-token';
     const encrypted = encryptMetaToken(plaintext);
     expect(decryptMetaToken(encrypted)).toBe(plaintext);
+  });
+});
+
+// =============================================================================
+// 03/12/2026 — el flujo de Messenger e Instagram manda el token de usuario
+// del SDK (su code no se puede canjear: Meta #100/36008).
+// =============================================================================
+describe('isBrowserUserTokenForApp', () => {
+  const ok = { data: { app_id: 'app_123', type: 'USER', is_valid: true } };
+  it('acepta un token de usuario válido de esta app', () => {
+    expect(isBrowserUserTokenForApp(ok, 'app_123')).toBe(true);
+  });
+  it('acepta app_id numérico', () => {
+    expect(isBrowserUserTokenForApp({ data: { ...ok.data, app_id: 2794474267589286 } }, '2794474267589286')).toBe(true);
+  });
+  it('rechaza un token de OTRA app', () => {
+    expect(isBrowserUserTokenForApp({ data: { ...ok.data, app_id: 'otra_app' } }, 'app_123')).toBe(false);
+  });
+  it('rechaza un token inválido o que no es de usuario', () => {
+    expect(isBrowserUserTokenForApp({ data: { ...ok.data, is_valid: false } }, 'app_123')).toBe(false);
+    expect(isBrowserUserTokenForApp({ data: { ...ok.data, type: 'PAGE' } }, 'app_123')).toBe(false);
+  });
+  it('rechaza respuestas sin data', () => {
+    expect(isBrowserUserTokenForApp({ error: { message: 'x' } }, 'app_123')).toBe(false);
+    expect(isBrowserUserTokenForApp(null, 'app_123')).toBe(false);
+  });
+});
+
+describe('verifyBrowserUserToken', () => {
+  it('pregunta a debug_token con el token de la app', async () => {
+    mockState.fetch.mockResolvedValue(jsonResponse({ data: { app_id: 'app_123', type: 'USER', is_valid: true } }));
+    expect(await verifyBrowserUserToken('tok_usuario')).toBe(true);
+    const url = String(mockState.fetch.mock.calls[0][0]);
+    expect(url).toContain('/debug_token');
+    expect(url).toContain('input_token=tok_usuario');
+    expect(url).toContain(`access_token=${encodeURIComponent('app_123|app_secret_123')}`);
+  });
+  it('false si Meta responde con error o la red falla, nunca lanza', async () => {
+    mockState.fetch.mockResolvedValue(jsonResponse({ error: {} }, false, 400));
+    expect(await verifyBrowserUserToken('tok')).toBe(false);
+    mockState.fetch.mockRejectedValue(new Error('ECONNRESET'));
+    expect(await verifyBrowserUserToken('tok')).toBe(false);
+  });
+});
+
+describe('exchangeCodeForToken — el rechazo de Meta se registra', () => {
+  it('registra el código y el subcódigo de Meta', async () => {
+    mockState.fetch.mockResolvedValue(
+      jsonResponse({ error: { message: 'Error validating verification code', code: 100, error_subcode: 36008 } }, false, 400),
+    );
+    expect(await exchangeCodeForToken('code')).toBeNull();
+    expect(mockState.logError).toHaveBeenCalledWith(
+      'meta_business.exchange_code_rejected',
+      expect.any(Error),
+      expect.objectContaining({ code: 100, subcode: 36008 }),
+      'warn',
+    );
   });
 });

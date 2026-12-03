@@ -16,6 +16,7 @@ const mockState = vi.hoisted(() => ({
   exchangeCodeForToken: vi.fn(),
   exchangeForLongLivedToken: vi.fn(),
   inspectAccessToken: vi.fn(),
+  verifyBrowserUserToken: vi.fn(),
   fetchPagesWithInstagram: vi.fn(),
   encryptMetaToken: vi.fn(),
   decryptMetaToken: vi.fn(),
@@ -69,6 +70,7 @@ vi.mock('@/lib/meta-business', () => ({
   exchangeCodeForToken: (...args: unknown[]) => mockState.exchangeCodeForToken(...args),
   exchangeForLongLivedToken: (...args: unknown[]) => mockState.exchangeForLongLivedToken(...args),
   inspectAccessToken: (...args: unknown[]) => mockState.inspectAccessToken(...args),
+  verifyBrowserUserToken: (...args: unknown[]) => mockState.verifyBrowserUserToken(...args),
   fetchPagesWithInstagram: (...args: unknown[]) => mockState.fetchPagesWithInstagram(...args),
   encryptMetaToken: (...args: unknown[]) => mockState.encryptMetaToken(...args),
   decryptMetaToken: (...args: unknown[]) => mockState.decryptMetaToken(...args),
@@ -123,6 +125,7 @@ beforeEach(() => {
   mockState.exchangeForLongLivedToken.mockReset().mockResolvedValue({ accessToken: 'long_lived', expiresIn: 5183944 });
   // null = debug_token no respondió: se cae al expires_in de siempre.
   mockState.inspectAccessToken.mockReset().mockResolvedValue(null);
+  mockState.verifyBrowserUserToken.mockReset().mockResolvedValue(true);
   mockState.fetchPagesWithInstagram.mockReset().mockResolvedValue([]);
   mockState.encryptMetaToken
     .mockReset()
@@ -760,5 +763,61 @@ describe('POST /api/portal/channels/meta/disconnect — sin tumbar lo demás', (
     expect(await res.json()).toEqual({ ok: true, status: 'revoked', revokedAtMeta: true });
     expect(mockState.unsubscribeWaba).toHaveBeenCalledTimes(1);
     expect(mockState.revokeMetaAccess).toHaveBeenCalledWith('long_lived');
+  });
+});
+
+// =============================================================================
+// 03/12/2026 — Messenger e Instagram llegan con el token de usuario del SDK,
+// no con un code (Meta no deja canjear el de la variación General: 36008).
+// =============================================================================
+describe('POST /api/portal/channels/meta/complete-signup — token de usuario', () => {
+  const PAGE = { pageId: 'page_1', pageName: 'Aurora', instagramAccountId: 'ig_1', pageAccessToken: 'pt' };
+
+  it("flow 'pages' con accessToken: lo comprueba, no canjea ningún code y conecta las páginas", async () => {
+    mockState.fetchPagesWithInstagram.mockResolvedValue([PAGE]);
+    const { POST } = await import('@/app/api/portal/channels/meta/complete-signup/route');
+    const res = await POST(jsonRequest({ accessToken: 'tok_usuario', flow: 'pages' }));
+    expect(res.status).toBe(200);
+    expect(mockState.verifyBrowserUserToken).toHaveBeenCalledWith('tok_usuario');
+    expect(mockState.exchangeCodeForToken).not.toHaveBeenCalled();
+    expect(mockState.exchangeForLongLivedToken).toHaveBeenCalledWith('tok_usuario');
+    const body = await res.json();
+    expect(body.connected.map((c: { channel: string }) => c.channel)).toEqual(['messenger', 'instagram']);
+  });
+
+  it('un token que no es de esta app (o no es válido): 400 y no se guarda nada', async () => {
+    mockState.verifyBrowserUserToken.mockResolvedValue(false);
+    const { POST } = await import('@/app/api/portal/channels/meta/complete-signup/route');
+    const res = await POST(jsonRequest({ accessToken: 'tok_ajeno', flow: 'pages' }));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'invalid_user_token' });
+    expect(mockState.exchangeForLongLivedToken).not.toHaveBeenCalled();
+    expect(mockState.metaUpsert).not.toHaveBeenCalled();
+  });
+
+  it('accessToken solo vale en el flujo de páginas', async () => {
+    const { POST } = await import('@/app/api/portal/channels/meta/complete-signup/route');
+    for (const flow of ['whatsapp', undefined]) {
+      const res = await POST(jsonRequest({ accessToken: 'tok', flow, whatsapp: { wabaId: '1', phoneNumberId: '2' } }));
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toBe('invalid_body');
+    }
+    expect(mockState.verifyBrowserUserToken).not.toHaveBeenCalled();
+  });
+
+  it('o code o accessToken: ni los dos ni ninguno', async () => {
+    const { POST } = await import('@/app/api/portal/channels/meta/complete-signup/route');
+    expect((await POST(jsonRequest({ code: 'c', accessToken: 't', flow: 'pages' }))).status).toBe(400);
+    expect((await POST(jsonRequest({ flow: 'pages' }))).status).toBe(400);
+    expect(mockState.exchangeCodeForToken).not.toHaveBeenCalled();
+    expect(mockState.verifyBrowserUserToken).not.toHaveBeenCalled();
+  });
+
+  it('con una tarifa solo de WhatsApp no comprueba ni usa el token', async () => {
+    mockState.getAllowedChannelsForClient.mockResolvedValue(['whatsapp']);
+    const { POST } = await import('@/app/api/portal/channels/meta/complete-signup/route');
+    const res = await POST(jsonRequest({ accessToken: 'tok', flow: 'pages' }));
+    expect(res.status).toBe(403);
+    expect(mockState.verifyBrowserUserToken).not.toHaveBeenCalled();
   });
 });
