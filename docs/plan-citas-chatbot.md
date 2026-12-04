@@ -1,11 +1,21 @@
 # Citas en el calendario del negocio desde el chatbot
 
-> **Estado: fase 0 construida, sin desplegar** (4 de diciembre de 2026); las
-> fases A–C siguen en análisis. Enlace por chatbot en `chatbot_booking_link`,
-> pantalla en el paso 12, permiso `Product.features.bookingLink` (de momento
-> solo Premium). Mientras no se despliegue, en producción el chatbot
-> **recoge** la petición de cita y se la pasa al negocio para que la confirme.
-> No consulta ni escribe en ninguna agenda.
+> **Estado: fases 0, A, B y C construidas, sin desplegar** (4 de diciembre de
+> 2026). Fase 0: enlace por chatbot en `chatbot_booking_link`,
+> pantalla en el paso 12, permiso `Product.features.bookingLink` (solo
+> Premium). Fase A: Google Calendar en modo solicitud (`chatbot_calendar_connection`,
+> `chatbot_booking`, permiso `Product.features.calendarBooking`, solo Premium);
+> la agenda nace apagada y sin cliente OAuth no se puede conectar, así que nada
+> cambia hasta que el negocio la enciende. Fase B: Outlook / Microsoft 365 como
+> segundo proveedor (`provider`) y modo `bookingMode` solicitud | directa por
+> agenda, detrás del mismo permiso. Fase C: avisos a la persona cuando el
+> negocio decide y recordatorios 2/24/48 h antes (`reminderHours`), por su
+> canal; WhatsApp fuera de las 24 h con plantillas propias, nunca por correo.
+> Además, la persona puede cancelar su cita desde el chat, en dos pasos
+> (`cancelar`, `chatbot-booking-cancel.ts`), o cambiarla de día (`cambiar`,
+> `chatbot-booking-reschedule.ts`). Mientras no se despliegue,
+> en producción el chatbot **recoge** la petición de cita y se la pasa al
+> negocio para que la confirme. No consulta ni escribe en ninguna agenda.
 >
 > Hasta ese mismo día, kairikos.com prometía lo contrario: que el chatbot
 > «agenda, confirma y recuerda citas» y que se conecta a Google Calendar o a
@@ -113,9 +123,11 @@ pasos**. En modo solicitud, el segundo es del negocio.
 | Fase | Qué hace | Coste estimado |
 |---|---|---|
 | **0. Enlace de reservas** | El negocio pega su enlace (Calendly, Cal.com, su perfil de Doctoralia…) en el paso 12, y el bot lo ofrece cuando alguien pide cita. El modelo solo marca la oferta; la URL la pega el servidor | **Construida el 04/12/2026, sin desplegar.** Sirve con cualquier herramienta |
-| **A. Google Calendar en modo solicitud** | Consulta huecos reales, propone 2–3 y deja la cita pendiente de que el negocio la confirme | 2–3 semanas, más la verificación de Google en paralelo |
-| **B. Reserva directa y Outlook / Microsoft 365** | Confirma sin intervención y añade el segundo proveedor | 1–2 semanas |
-| **C. Recordatorios** | Correo, o WhatsApp con plantillas aprobadas por Meta, mediante un cron nuevo. Hay que añadirlo a `scripts/scheduler.sh`, y la lógica de «¿toca ya?» va en TypeScript | 1 semana |
+| **A. Google Calendar en modo solicitud** | Consulta huecos reales, propone 2–3 y deja la cita pendiente de que el negocio la confirme. El modelo solo marca `cita`/`reservar`; la lista de huecos y el acuse los escribe el servidor | **Construida el 04/12/2026, sin desplegar ni probar contra Google** (falta el cliente OAuth y su verificación). Pantalla de solicitudes en `/portal/citas`, fuera del menú |
+| **B. Reserva directa y Outlook / Microsoft 365** | Confirma sin intervención y añade el segundo proveedor. La directa solo confirma si el evento llega al calendario; si no, se queda en solicitud | **Construida el 04/12/2026, sin desplegar ni probar contra Google ni Microsoft** (faltan los dos clientes OAuth y sus verificaciones). Nace en modo solicitud: la directa la elige el negocio en el paso 12 |
+| **C. Recordatorios** | Avisa a la persona por su canal cuando el negocio confirma, rechaza o cancela, y le recuerda la cita 2, 24 o 48 h antes. Cron `chatbot-bookings-tick` en `scripts/scheduler.sh`; el «¿toca ya?» es `reminderDecision`. Telegram siempre; WhatsApp con plantillas UTILITY propias fuera de las 24 h; Messenger e Instagram solo dentro de la ventana; la web no (avisa el negocio). Sin correo: no hay un correo de la persona con consentimiento para esto | **Construida el 04/12/2026, sin desplegar ni probar contra Meta ni Telegram** (las plantillas se someten solas al encender la agenda y Meta tiene que aprobarlas) |
+| **Cancelar desde el chat** | La persona cancela su cita escribiendo al bot. En dos pasos: el modelo marca `cancelar`, el portal enseña sus citas numeradas y solo cancela la que elija de ESA lista. Quién es la persona lo dice la plataforma (su número o chat; en la web, solo su conversación). Borra el evento y avisa al negocio por correo | **Construida el 04/12/2026, sin desplegar.** Solo con la agenda encendida |
+| **Cambiar de día desde el chat** | La persona pide otro día para su cita. Con una sola cita, el portal ofrece huecos con su servicio y su duración; con varias, primero la lista. La nueva se apunta con `replaces_booking_id`. La vieja se anula cuando la nueva queda confirmada: en reserva directa, al momento; en solicitud, cuando el negocio la confirma. Si el negocio la rechaza, la vieja sigue en pie | **Construida el 04/12/2026, sin desplegar.** Migración `20261204230000_citas_cambiar_dia`, después de las de A, B y C. No se puede mover a una hora que se solape con la cita vieja |
 
 **Recomendación:** empezar por la fase 0, que es honesta y se puede vender ya
 («el bot manda a tu herramienta de reservas»), y pedir a la vez la verificación

@@ -7,6 +7,11 @@ import { PageHeading } from '@/components/portal/PageHeading';
 import { WizardBlockProgress, type WizardBlockProgressStep } from '@/components/portal/WizardBlockProgress';
 import { StepForm, type WizardSavedState } from '@/components/portal/wizard-steps/StepForm';
 import { BookingLinkPanel } from '@/components/portal/wizard-steps/BookingLinkPanel';
+import {
+  CalendarBookingPanel,
+  type CalendarBookingPanelConnection,
+  type CalendarProviderKey,
+} from '@/components/portal/wizard-steps/CalendarBookingPanel';
 import type { PerfilPaso1 } from '@/lib/wizard-schemas';
 import { getProductCatalog } from '@/lib/catalogs';
 import { withChatbot } from '@/lib/wizard-url';
@@ -47,11 +52,16 @@ interface WizardStepShellProps {
    *  dejaría el bloque «Activación» sin completar a quien no lo use. Sin esta
    *  prop, el asistente es exactamente el de siempre. */
   bookingLink?: { url: string | null } | null;
+  /** Citas, fase A (04/12/2026) — solo cuando la tarifa incluye la agenda
+   *  (Product.features.calendarBooking). Se pinta en el mismo paso 12, debajo
+   *  del enlace. Sin esta prop, el paso 12 es el de la fase 0. */
+  calendar?: { oauthConfigured: Record<CalendarProviderKey, boolean>; connection: CalendarBookingPanelConnection | null } | null;
 }
 
 const AUTOSAVE_DEBOUNCE_MS = 800;
 
 const BOOKING_STEP_LABEL = 'Citas: enlace de reservas';
+const BOOKING_AND_CALENDAR_STEP_LABEL = 'Citas: enlace y agenda';
 
 export function WizardStepShell(props: WizardStepShellProps) {
   const router = useRouter();
@@ -76,14 +86,16 @@ export function WizardStepShell(props: WizardStepShellProps) {
   const visibleSteps = steps.filter((s) => s.visible && !s.v11Deferred);
   const currentIdx = visibleSteps.findIndex((s) => s.key === stepKey);
   // Citas, fase 0 — el paso 12 cuelga del último visible, fuera de la barra.
-  const isBookingStep = stepNumber === 12 && !!props.bookingLink;
+  const hasBookingStep = !!props.bookingLink || !!props.calendar;
+  const isBookingStep = stepNumber === 12 && hasBookingStep;
+  const bookingStepLabel = props.calendar ? BOOKING_AND_CALENDAR_STEP_LABEL : BOOKING_STEP_LABEL;
   const lastVisible = visibleSteps.length > 0 ? visibleSteps[visibleSteps.length - 1] : null;
   const prevStep = isBookingStep ? lastVisible : currentIdx > 0 ? visibleSteps[currentIdx - 1] : null;
   const nextStep =
     currentIdx >= 0 && currentIdx < visibleSteps.length - 1
       ? visibleSteps[currentIdx + 1]
-      : props.bookingLink && currentIdx >= 0 && currentIdx === visibleSteps.length - 1
-        ? { key: '12', label: BOOKING_STEP_LABEL }
+      : hasBookingStep && currentIdx >= 0 && currentIdx === visibleSteps.length - 1
+        ? { key: '12', label: bookingStepLabel }
         : null;
 
   const stepSaved = props.saved;
@@ -184,7 +196,7 @@ export function WizardStepShell(props: WizardStepShellProps) {
     <div className="space-y-6">
       <PageHeading
         eyebrow="Configuración del chatbot"
-        title={isBookingStep ? BOOKING_STEP_LABEL : stepLabel}
+        title={isBookingStep ? bookingStepLabel : stepLabel}
         description={isBookingStep ? 'Opcional' : `Paso ${stepNumber} de ${visibleSteps.length}`}
         actions={
           !isBookingStep && visibleForTier && isDatabaseConfigured && !isSubmitted ? (
@@ -241,11 +253,23 @@ export function WizardStepShell(props: WizardStepShellProps) {
       ) : null}
 
       {isBookingStep ? (
-        <BookingLinkPanel
-          clientProductId={clientProductId}
-          initialUrl={props.bookingLink?.url ?? null}
-          isDatabaseConfigured={isDatabaseConfigured}
-        />
+        <div className="space-y-6">
+          {props.bookingLink ? (
+            <BookingLinkPanel
+              clientProductId={clientProductId}
+              initialUrl={props.bookingLink.url}
+              isDatabaseConfigured={isDatabaseConfigured}
+            />
+          ) : null}
+          {props.calendar ? (
+            <CalendarBookingPanel
+              clientProductId={clientProductId}
+              oauthConfigured={props.calendar.oauthConfigured}
+              connection={props.calendar.connection}
+              isDatabaseConfigured={isDatabaseConfigured}
+            />
+          ) : null}
+        </div>
       ) : props.v11Deferred ? (
         <div className="card space-y-4">
           <div className="rounded-xl border border-kairikos-accent/20 bg-kairikos-accent/5 p-6 text-center">

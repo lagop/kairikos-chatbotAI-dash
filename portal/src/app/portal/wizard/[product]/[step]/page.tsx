@@ -26,6 +26,8 @@ import { getCrossProductSeed } from '@/lib/cross-product-seed';
 import { WizardStepShell } from '@/components/portal/WizardStepShell';
 import { getDevMockClientById } from '@/lib/portal-data';
 import { getBookingLinkSettings } from '@/lib/chatbot-booking-link';
+import { getCalendarPanelState } from '@/lib/chatbot-calendar';
+import { calendarOAuthAvailability } from '@/lib/calendar-provider';
 
 // =============================================================================
 // WP-16 — product-scoped wizard step page. Adapted from the pre-WP-16
@@ -216,15 +218,19 @@ export default async function WizardStepPage(props: PageProps) {
 
   // Citas, fase 0 (04/12/2026) — si la tarifa de ESTE chatbot incluye el
   // enlace de reservas. Nunca lanza: si falla, el asistente es el de siempre.
-  const [client, savedRows, booking] = await Promise.all([
+  // Citas, fase A — y si incluye la agenda (también nunca lanza).
+  const [client, savedRows, booking, calendarPanel, calendarOAuth] = await Promise.all([
     prisma.chatbotClient.findUnique({
       where: { id: resolved.clientId },
       select: { tier: true },
     }),
     readLatestStepsForClient(prisma, resolved.clientId, CHATBOT_PRODUCT_CODE, chatbot.clientProductId),
     getBookingLinkSettings(prisma, chatbot.clientProductId),
+    getCalendarPanelState(prisma, chatbot.clientProductId),
+    calendarOAuthAvailability().catch(() => ({ google: false, microsoft: false })),
   ]);
   const bookingLink = booking.allowed ? { url: booking.url } : null;
+  const calendar = calendarPanel.allowed ? { oauthConfigured: calendarOAuth, connection: calendarPanel.connection } : null;
 
   // La tarifa de ESTE chatbot decide qué pasos se ven.
   const tier = normalizeTier(chatbot.tier ?? client?.tier ?? null);
@@ -264,6 +270,7 @@ export default async function WizardStepPage(props: PageProps) {
         clientProductId={incomingChatbotId}
         steps={steps}
         bookingLink={bookingLink}
+        calendar={calendar}
       />
     );
   }
@@ -344,6 +351,7 @@ export default async function WizardStepPage(props: PageProps) {
       steps={steps}
       perfilPaso1={perfilPaso1}
       bookingLink={bookingLink}
+      calendar={calendar}
     />
   );
 }
