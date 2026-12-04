@@ -21,17 +21,18 @@ vi.mock('@/lib/observability', () => ({ logError: vi.fn() }));
 import {
   CALENDAR_SCOPES,
   buildCalendarAuthorizationUrl,
-  buildTentativeEventBody,
+  buildEventBody,
   deleteEvent,
-  encryptCalendarRefreshToken,
   getCalendarAccessToken,
-  insertTentativeEvent,
+  googleCalendarProvider,
+  insertEvent,
   isCalendarOAuthConfigured,
   missingCalendarScopes,
   parseCalendarList,
   parseFreeBusy,
   queryBusy,
 } from '@/lib/google-calendar';
+import { encryptCalendarRefreshToken } from '@/lib/calendar-common';
 
 const KEY = 'a'.repeat(64);
 const fetchMock = vi.fn();
@@ -114,15 +115,16 @@ describe('parseCalendarList', () => {
   });
 });
 
-describe('buildTentativeEventBody', () => {
+describe('buildEventBody', () => {
   it('provisional, ocupando el hueco y marcado como nuestro', () => {
-    const body = buildTentativeEventBody({
+    const body = buildEventBody({
       summary: 'Solicitud de cita · Limpieza',
       description: 'desc',
       start: new Date('2026-12-09T09:00:00Z'),
       end: new Date('2026-12-09T09:30:00Z'),
       timezone: 'Atlantic/Canary',
       bookingId: 'bk_1',
+      confirmed: false,
     });
     expect(body).toMatchObject({
       status: 'tentative',
@@ -131,6 +133,34 @@ describe('buildTentativeEventBody', () => {
       end: { dateTime: '2026-12-09T09:30:00.000Z', timeZone: 'Atlantic/Canary' },
       extendedProperties: { private: { kairikosBookingId: 'bk_1' } },
     });
+  });
+});
+
+describe('buildEventBody — reserva directa (fase B)', () => {
+  it('confirmado desde el principio', () => {
+    expect(
+      buildEventBody({
+        summary: 'Cita',
+        description: 'd',
+        start: new Date('2026-12-09T09:00:00Z'),
+        end: new Date('2026-12-09T09:30:00Z'),
+        timezone: 'Atlantic/Canary',
+        bookingId: 'bk_1',
+        confirmed: true,
+      }),
+    ).toMatchObject({ status: 'confirmed', transparency: 'opaque' });
+  });
+});
+
+describe('googleCalendarProvider', () => {
+  it('el correo de la cuenta es el id del calendario principal', async () => {
+    const calendars = [
+      { id: 'equipo', name: 'Equipo', primary: false, timeZone: null },
+      { id: 'yo@clinica.example', name: 'yo', primary: true, timeZone: null },
+    ];
+    expect(await googleCalendarProvider.accountEmail('tok', calendars)).toBe('yo@clinica.example');
+    expect(await googleCalendarProvider.accountEmail('tok', [])).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
 
@@ -218,15 +248,16 @@ describe('red: free/busy y eventos', () => {
     expect(await queryBusy('tok', 'primary', new Date(), new Date())).toEqual({ ok: false, error: 'freebusy_failed' });
   });
 
-  it('insertTentativeEvent devuelve el id del evento y escapa el calendario en la URL', async () => {
+  it('insertEvent devuelve el id del evento y escapa el calendario en la URL', async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse(200, { id: 'ev_1' }));
-    const r = await insertTentativeEvent('tok', 'yo@clinica.example', {
+    const r = await insertEvent('tok', 'yo@clinica.example', {
       summary: 's',
       description: 'd',
       start: new Date('2026-12-09T09:00:00Z'),
       end: new Date('2026-12-09T09:30:00Z'),
       timezone: 'Atlantic/Canary',
       bookingId: 'bk_1',
+      confirmed: false,
     });
     expect(r).toEqual({ ok: true, eventId: 'ev_1' });
     expect(fetchMock.mock.calls[0][0]).toContain('/calendars/yo%40clinica.example/events');

@@ -668,3 +668,20 @@ describe('citas, fase A — agenda conectada', () => {
     });
   });
 });
+
+describe('citas, fase B — reserva directa en el prompt', () => {
+  const CALENDAR = { services: ['Revisión'], today: 'lunes, 7 de diciembre de 2026 (2026-12-07)' };
+
+  it('sin modo, o en solicitud, la regla es la de la fase A tal cual', () => {
+    expect(calendarBookingRule(9, { ...CALENDAR, mode: 'solicitud' }, false)).toBe(calendarBookingRule(9, CALENDAR, false));
+    expect(calendarBookingRule(9, CALENDAR, false)).toContain('queda como solicitud y la confirma el negocio');
+  });
+
+  it('en directa, el modelo tampoco afirma la reserva: la dice el sistema, y solo si lo está', () => {
+    const rule = calendarBookingRule(9, { ...CALENDAR, mode: 'directa' }, false);
+    expect(rule).toContain('el sistema añade debajo si la cita queda reservada');
+    expect(rule).toContain('ni digas tú que la cita está reservada o confirmada');
+    expect(rule).not.toContain('la confirma el negocio');
+    expect(rule).toContain('NUNCA escribas días ni horas como disponibles');
+  });
+});

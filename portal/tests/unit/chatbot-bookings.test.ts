@@ -14,24 +14,33 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { BusinessHours } from '@/lib/recall-hours';
 
 const g = vi.hoisted(() => ({
-  getCalendarAccessToken: vi.fn(),
+  getCalendarAccess: vi.fn(),
+  calendarProvider: vi.fn(),
   queryBusy: vi.fn(),
-  insertTentativeEvent: vi.fn(),
+  insertEvent: vi.fn(),
   confirmEvent: vi.fn(),
   deleteEvent: vi.fn(),
-  markCalendarTokenRejected: vi.fn(),
   sendBookingRequestEmail: vi.fn(),
 }));
 
-vi.mock('@/lib/google-calendar', () => ({
-  getCalendarAccessToken: (...a: unknown[]) => g.getCalendarAccessToken(...a),
-  queryBusy: (...a: unknown[]) => g.queryBusy(...a),
-  insertTentativeEvent: (...a: unknown[]) => g.insertTentativeEvent(...a),
-  confirmEvent: (...a: unknown[]) => g.confirmEvent(...a),
-  deleteEvent: (...a: unknown[]) => g.deleteEvent(...a),
+// Fase B — el proveedor es un objeto: se comprueba cuál se pidió
+// (calendarProvider) y qué se le llamó, sea Google o Microsoft.
+vi.mock('@/lib/calendar-provider', () => ({
+  calendarProvider: (name: string) => {
+    g.calendarProvider(name);
+    return {
+      name,
+      queryBusy: (...a: unknown[]) => g.queryBusy(...a),
+      insertEvent: (...a: unknown[]) => g.insertEvent(...a),
+      confirmEvent: (...a: unknown[]) => g.confirmEvent(...a),
+      deleteEvent: (...a: unknown[]) => g.deleteEvent(...a),
+    };
+  },
 }));
+// getCalendarAccess (marca el token rechazado y guarda el rotado) tiene sus
+// tests en chatbot-calendar.test.ts; aquí solo importa qué devuelve.
 vi.mock('@/lib/chatbot-calendar', () => ({
-  markCalendarTokenRejected: (...a: unknown[]) => g.markCalendarTokenRejected(...a),
+  getCalendarAccess: (...a: unknown[]) => g.getCalendarAccess(...a),
 }));
 vi.mock('@/lib/booking-request-email', () => ({
   sendBookingRequestEmail: (...a: unknown[]) => g.sendBookingRequestEmail(...a),
@@ -80,7 +89,9 @@ function ctx(overrides: Partial<CalendarTurnContext['calendar']> = {}): Calendar
       connectionId: 'conn_1',
       clientProductId: 'cp_1',
       clientId: 'c1',
+      provider: 'google',
       calendarId: 'primary',
+      bookingMode: 'solicitud',
       defaultDurationMinutes: 30,
       leadMinutes: 120,
       bufferMinutes: 0,
@@ -124,9 +135,9 @@ const prisma = {
 beforeEach(() => {
   for (const fn of Object.values(g)) fn.mockReset();
   for (const fn of Object.values(db)) fn.mockReset();
-  g.getCalendarAccessToken.mockResolvedValue({ ok: true, accessToken: 'tok' });
+  g.getCalendarAccess.mockResolvedValue({ ok: true, accessToken: 'tok' });
   g.queryBusy.mockResolvedValue({ ok: true, busy: [] });
-  g.insertTentativeEvent.mockResolvedValue({ ok: true, eventId: 'ev_1' });
+  g.insertEvent.mockResolvedValue({ ok: true, eventId: 'ev_1' });
   g.confirmEvent.mockResolvedValue({ ok: true });
   g.deleteEvent.mockResolvedValue({ ok: true });
   g.sendBookingRequestEmail.mockResolvedValue({ ok: true, messageId: 'm1' });
@@ -351,11 +362,24 @@ describe('offerCalendarSlots', () => {
     expect(await offerCalendarSlots(prisma, ctx(), request)).toEqual({ ok: false, text: CALENDAR_UNAVAILABLE_TEXT });
   });
 
-  it('un token rechazado marca la conexión para reconectar', async () => {
-    g.getCalendarAccessToken.mockResolvedValue({ ok: false, error: 'invalid_grant', tokenRejected: true });
+  it('sin acceso a la agenda no se consulta nada', async () => {
+    g.getCalendarAccess.mockResolvedValue({ ok: false, error: 'invalid_grant', tokenRejected: true });
     expect(await offerCalendarSlots(prisma, ctx(), request)).toEqual({ ok: false, text: CALENDAR_UNAVAILABLE_TEXT });
-    expect(g.markCalendarTokenRejected).toHaveBeenCalledTimes(1);
+    expect(g.getCalendarAccess).toHaveBeenCalledWith(prisma, expect.objectContaining({ connectionId: 'conn_1', provider: 'google' }));
     expect(g.queryBusy).not.toHaveBeenCalled();
+  });
+
+  it('pregunta al proveedor de ESTA agenda (fase B: Outlook)', async () => {
+    const r = await offerCalendarSlots(prisma, ctx({ provider: 'microsoft', calendarId: 'AAMkAD' }), request);
+    expect(r.ok).toBe(true);
+    expect(g.calendarProvider).toHaveBeenCalledWith('microsoft');
+    expect(g.queryBusy.mock.calls[0][1]).toBe('AAMkAD');
+  });
+
+  it('en reserva directa la instrucción no habla de solicitud', async () => {
+    const r = await offerCalendarSlots(prisma, ctx({ bookingMode: 'directa' }), request);
+    expect(r.text).toContain('Dime el número del que prefieras y te la reservo.');
+    expect(r.text).not.toContain('solicitud');
   });
 
   it('agenda llena: no hay huecos', async () => {
@@ -390,6 +414,7 @@ describe('requestCalendarBooking', () => {
       ok: true,
       bookingId: 'bk_1',
       created: true,
+      status: 'solicitada',
       text: expect.stringContaining('He apuntado tu solicitud de cita para hoy a las 12:00'),
     });
     expect(db.create.mock.calls[0][0].data).toMatchObject({
@@ -402,6 +427,7 @@ describe('requestCalendarBooking', () => {
       startsAt: d('2026-12-07T12:00:00Z'),
       endsAt: d('2026-12-07T12:30:00Z'),
       timezone: TZ,
+      calendarProvider: 'google',
     });
     expect(db.auditCreate.mock.calls[0][0].data).toMatchObject({
       bookingId: 'bk_1',
@@ -409,9 +435,10 @@ describe('requestCalendarBooking', () => {
       toStatus: 'solicitada',
       actorId: 'bot:whatsapp',
     });
-    expect(g.insertTentativeEvent.mock.calls[0][2]).toMatchObject({
+    expect(g.insertEvent.mock.calls[0][2]).toMatchObject({
       summary: 'Solicitud de cita · Limpieza · Ana',
       bookingId: 'bk_1',
+      confirmed: false,
     });
     expect(db.update).toHaveBeenCalledWith({ where: { id: 'bk_1' }, data: { externalEventId: 'ev_1' } });
     await vi.waitFor(() => expect(g.sendBookingRequestEmail).toHaveBeenCalledTimes(1));
@@ -419,16 +446,17 @@ describe('requestCalendarBooking', () => {
       to: 'duena@clinica.example',
       label: 'hoy a las 12:00',
       calendarEventCreated: true,
+      confirmed: false,
     });
   });
 
   it('repetir «el 2» no la apunta dos veces', async () => {
-    db.findFirst.mockResolvedValue({ id: 'bk_prev' });
+    db.findFirst.mockResolvedValue({ id: 'bk_prev', status: 'solicitada' });
     const r = await requestCalendarBooking(prisma, ctx(), input);
     expect(r).toMatchObject({ ok: true, bookingId: 'bk_prev', created: false });
     expect(r.text).toContain('Ya tengo apuntada');
     expect(db.create).not.toHaveBeenCalled();
-    expect(g.insertTentativeEvent).not.toHaveBeenCalled();
+    expect(g.insertEvent).not.toHaveBeenCalled();
   });
 
   it('un número fuera de la lista no apunta nada', async () => {
@@ -449,7 +477,7 @@ describe('requestCalendarBooking', () => {
   });
 
   it('si Google no acepta el evento, la solicitud queda igual y el correo lo dice', async () => {
-    g.insertTentativeEvent.mockResolvedValue({ ok: false, error: 'event_insert_http_403' });
+    g.insertEvent.mockResolvedValue({ ok: false, error: 'event_insert_http_403' });
     const r = await requestCalendarBooking(prisma, ctx(), input);
     expect(r).toMatchObject({ ok: true, created: true });
     expect(db.update).not.toHaveBeenCalled();
@@ -473,12 +501,93 @@ describe('requestCalendarBooking', () => {
   });
 });
 
+describe('requestCalendarBooking — reserva directa (fase B)', () => {
+  const offer: BookingOffer = {
+    service: 'Limpieza',
+    durationMinutes: 30,
+    createdAt: NOW.toISOString(),
+    slots: [{ start: '2026-12-07T12:00:00.000Z', end: '2026-12-07T12:30:00.000Z', label: 'hoy a las 12:00' }],
+  };
+  const input = {
+    offer,
+    choice: 1,
+    customerName: 'Ana',
+    conversationId: 'conv_1',
+    channel: 'whatsapp',
+    byForm: false,
+    businessName: 'Clínica Orly',
+  };
+  const direct = () => ctx({ bookingMode: 'directa' });
+
+  it('con el evento en la agenda: confirmada, auditada como del bot y dicho así', async () => {
+    const r = await requestCalendarBooking(prisma, direct(), input);
+    expect(r).toEqual({
+      ok: true,
+      bookingId: 'bk_1',
+      created: true,
+      status: 'confirmada',
+      text: 'Listo: tu cita queda confirmada para hoy a las 12:00.',
+    });
+    // Nace solicitada (la fila existe aunque el calendario falle) y pasa a
+    // confirmada SOLO después de que el evento esté creado.
+    expect(db.create.mock.calls[0][0].data.status).toBe('solicitada');
+    expect(g.insertEvent.mock.calls[0][2]).toMatchObject({ summary: 'Cita · Limpieza · Ana', confirmed: true });
+    expect(db.update).toHaveBeenCalledWith({
+      where: { id: 'bk_1' },
+      data: { externalEventId: 'ev_1', status: 'confirmada', decidedAt: NOW },
+    });
+    expect(db.auditCreate.mock.calls.map((c) => c[0].data)).toEqual([
+      expect.objectContaining({ action: 'created', toStatus: 'solicitada', actorId: 'bot:whatsapp' }),
+      expect.objectContaining({ action: 'confirmed', fromStatus: 'solicitada', toStatus: 'confirmada', actorId: 'bot:whatsapp' }),
+    ]);
+    await vi.waitFor(() => expect(g.sendBookingRequestEmail).toHaveBeenCalledTimes(1));
+    expect(g.sendBookingRequestEmail.mock.calls[0][0]).toMatchObject({ confirmed: true, directModeFellBack: false });
+  });
+
+  it('si el evento no llega a la agenda, se queda en solicitud y la persona lo lee así', async () => {
+    g.insertEvent.mockResolvedValue({ ok: false, error: 'event_insert_http_500' });
+    const r = await requestCalendarBooking(prisma, direct(), input);
+    expect(r).toMatchObject({ ok: true, status: 'solicitada' });
+    expect(r.text).toContain('Todavía no está confirmada');
+    expect(r.text).not.toContain('queda confirmada');
+    expect(db.update).not.toHaveBeenCalled();
+    expect(db.auditCreate).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(g.sendBookingRequestEmail).toHaveBeenCalledTimes(1));
+    expect(g.sendBookingRequestEmail.mock.calls[0][0]).toMatchObject({ confirmed: false, directModeFellBack: true });
+  });
+
+  it('en el chat web pide el contacto «por si el negocio necesita contactarte»', async () => {
+    const r = await requestCalendarBooking(prisma, direct(), { ...input, byForm: true });
+    expect(r.text).toContain('queda confirmada');
+    expect(r.text).toContain('formulario');
+  });
+
+  it('repetir «el 1» sobre una confirmada dice que ya está confirmada', async () => {
+    db.findFirst.mockResolvedValue({ id: 'bk_prev', status: 'confirmada' });
+    const r = await requestCalendarBooking(prisma, direct(), input);
+    expect(r).toEqual({
+      ok: true,
+      bookingId: 'bk_prev',
+      created: false,
+      status: 'confirmada',
+      text: 'Ya tienes la cita confirmada para hoy a las 12:00.',
+    });
+  });
+
+  it('el evento va al proveedor de la agenda y la cita lo recuerda', async () => {
+    await requestCalendarBooking(prisma, ctx({ provider: 'microsoft', calendarId: 'AAMkAD', bookingMode: 'directa' }), input);
+    expect(g.calendarProvider).toHaveBeenCalledWith('microsoft');
+    expect(db.create.mock.calls[0][0].data).toMatchObject({ calendarProvider: 'microsoft', calendarId: 'AAMkAD' });
+  });
+});
+
 describe('decideBooking', () => {
   const booking = {
     id: 'bk_1',
     clientId: 'c1',
     clientProductId: 'cp_1',
     status: 'solicitada',
+    calendarProvider: 'google',
     calendarId: 'primary',
     externalEventId: 'ev_1',
     serviceName: 'Limpieza',
@@ -488,6 +597,7 @@ describe('decideBooking', () => {
     id: 'conn_1',
     clientProductId: 'cp_1',
     clientId: 'c1',
+    provider: 'google',
     status: 'active',
     refreshTokenCiphertext: Buffer.alloc(1),
     refreshTokenIv: Buffer.alloc(1),
@@ -537,16 +647,27 @@ describe('decideBooking', () => {
     });
   });
 
-  it('si Google falla, la decisión vale igual y se avisa de que no se sincronizó', async () => {
-    g.getCalendarAccessToken.mockResolvedValue({ ok: false, error: 'invalid_grant', tokenRejected: true });
+  it('si el calendario falla, la decisión vale igual y se avisa de que no se sincronizó', async () => {
+    g.getCalendarAccess.mockResolvedValue({ ok: false, error: 'invalid_grant', tokenRejected: true });
     const r = await decideBooking(prisma, { clientId: 'c1', bookingId: 'bk_1', decision: 'confirm' });
     expect(r).toEqual({ ok: true, status: 'confirmada', calendarSynced: false });
     expect(db.update).toHaveBeenCalled();
-    expect(g.markCalendarTokenRejected).toHaveBeenCalledWith(prisma, {
-      connectionId: 'conn_1',
-      clientProductId: 'cp_1',
-      clientId: 'c1',
-    });
+    expect(g.getCalendarAccess).toHaveBeenCalledWith(prisma, expect.objectContaining({ connectionId: 'conn_1', provider: 'google' }));
+  });
+
+  it('si el negocio se pasó al otro proveedor, el evento viejo no se toca con el token nuevo', async () => {
+    db.connectionFindUnique.mockResolvedValue({ ...connection, provider: 'microsoft' });
+    const r = await decideBooking(prisma, { clientId: 'c1', bookingId: 'bk_1', decision: 'reject' });
+    expect(r).toEqual({ ok: true, status: 'rechazada', calendarSynced: false });
+    expect(g.getCalendarAccess).not.toHaveBeenCalled();
+    expect(g.deleteEvent).not.toHaveBeenCalled();
+  });
+
+  it('cancelar una reservada directamente borra su evento', async () => {
+    db.findUnique.mockResolvedValue({ ...booking, status: 'confirmada' });
+    const r = await decideBooking(prisma, { clientId: 'c1', bookingId: 'bk_1', decision: 'cancel' });
+    expect(r).toEqual({ ok: true, status: 'cancelada', calendarSynced: true });
+    expect(g.deleteEvent).toHaveBeenCalledWith('tok', 'primary', 'ev_1');
   });
 
   it('sin evento en Google no hay nada que sincronizar', async () => {

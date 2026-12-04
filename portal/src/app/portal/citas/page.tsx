@@ -32,7 +32,7 @@ export const metadata: Metadata = {
 const HEADING = {
   eyebrow: 'Chatbot',
   title: 'Citas',
-  description: 'Las solicitudes de cita que ha apuntado tu chatbot. Confírmalas o recházalas.',
+  description: 'Las citas que ha apuntado tu chatbot. Confirma o rechaza las solicitudes; cancela las que no puedas atender.',
 };
 
 export default async function BookingRequestsPage() {
@@ -51,7 +51,7 @@ export default async function BookingRequestsPage() {
     return (
       <div className="space-y-6">
         <PageHeading {...HEADING} />
-        <EmptyState title="Necesitas el chatbot" description="Las citas las apunta el chatbot desde tu agenda de Google." />
+        <EmptyState title="Necesitas el chatbot" description="Las citas las apunta el chatbot en tu agenda (Google Calendar u Outlook)." />
       </div>
     );
   }
@@ -62,7 +62,7 @@ export default async function BookingRequestsPage() {
       <PageHeading {...HEADING} />
       {bookings.length === 0 ? (
         <EmptyState
-          title="Todavía no hay solicitudes"
+          title="Todavía no hay citas"
           description="Cuando el chatbot apunte una cita de tu agenda, aparecerá aquí y te llegará un correo."
         />
       ) : (

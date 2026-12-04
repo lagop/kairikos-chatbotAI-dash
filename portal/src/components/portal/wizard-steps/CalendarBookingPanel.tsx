@@ -5,9 +5,13 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { withChatbot } from '@/lib/wizard-url';
 
 // =============================================================================
-// Citas, fase A (04/12/2026) — la agenda de Google en el paso 12 del asistente,
-// debajo del enlace de reservas de la fase 0. Ver lib/chatbot-calendar.ts,
+// Citas, fase A (04/12/2026) — la agenda en el paso 12 del asistente, debajo
+// del enlace de reservas de la fase 0. Ver lib/chatbot-calendar.ts,
 // lib/chatbot-bookings.ts y docs/plan-citas-chatbot.md.
+//
+// Fase B: Google Calendar u Outlook / Microsoft 365 (un botón por proveedor
+// configurado en Integraciones) y el modo de reserva: solicitud (la confirma
+// el negocio, por defecto) o directa (queda confirmada al momento).
 //
 // Mismo criterio que BookingLinkPanel: se guarda al momento, sin revisión, y
 // el texto dice lo que NO hace con la misma claridad que lo que hace. La
@@ -18,7 +22,11 @@ import { withChatbot } from '@/lib/wizard-url';
 // componente, no importar el lib. La validación de verdad es la de la ruta.
 // =============================================================================
 
+export type CalendarProviderKey = 'google' | 'microsoft';
+
 export interface CalendarBookingPanelConnection {
+  provider: CalendarProviderKey;
+  bookingMode: 'solicitud' | 'directa';
   enabled: boolean;
   calendarId: string;
   calendarName: string | null;
@@ -27,13 +35,13 @@ export interface CalendarBookingPanelConnection {
   bufferMinutes: number;
   horizonDays: number;
   status: string;
-  googleAccountEmail: string | null;
+  accountEmail: string | null;
   connectedAt: string;
 }
 
 interface Props {
   clientProductId: string | null;
-  oauthConfigured: boolean;
+  oauthConfigured: Record<CalendarProviderKey, boolean>;
   connection: CalendarBookingPanelConnection | null;
   isDatabaseConfigured: boolean;
 }
@@ -45,15 +53,21 @@ const LIMITS = {
   horizonDays: { min: 1, max: 60 },
 } as const;
 
+const PROVIDER_LABELS: Record<CalendarProviderKey, string> = {
+  google: 'Google Calendar',
+  microsoft: 'Outlook / Microsoft 365',
+};
+
 const CONNECT_ERRORS: Record<string, string> = {
-  denied: 'Has cancelado la conexión en Google. No se ha cambiado nada.',
+  denied: 'Has cancelado la conexión. No se ha cambiado nada.',
   csrf: 'La conexión ha caducado. Vuelve a intentarlo.',
   forbidden: 'No se ha podido comprobar tu sesión. Entra de nuevo y vuelve a intentarlo.',
   not_in_plan: 'Tu tarifa no incluye la agenda.',
-  not_configured: 'La conexión con Google Calendar todavía no está disponible.',
-  token_exchange_failed: 'Google no ha completado la conexión. Vuelve a intentarlo.',
+  not_configured: 'Esa conexión todavía no está disponible.',
+  unknown_provider: 'Esa conexión no existe.',
+  token_exchange_failed: 'No se ha completado la conexión. Vuelve a intentarlo.',
   missing_scopes:
-    'Hacen falta los tres permisos que pide Google (ver la disponibilidad, crear eventos y elegir el calendario). Vuelve a conectar y déjalos marcados.',
+    'Hacen falta todos los permisos que se piden (ver la disponibilidad y crear eventos en tu calendario). Vuelve a conectar y déjalos marcados.',
   save_failed: 'No se ha podido guardar la conexión. Vuelve a intentarlo.',
   not_available_in_dev_mode: 'El asistente está en modo de demostración.',
 };
@@ -80,13 +94,16 @@ export function CalendarBookingPanel({ clientProductId, oauthConfigured, connect
     leadMinutes: connection?.leadMinutes ?? 120,
     bufferMinutes: connection?.bufferMinutes ?? 0,
     horizonDays: connection?.horizonDays ?? 14,
+    bookingMode: connection?.bookingMode ?? ('solicitud' as 'solicitud' | 'directa'),
   }));
 
   const connected = connection !== null;
   const healthy = connection?.status === 'active';
+  const providerLabel = connection ? PROVIDER_LABELS[connection.provider] : '';
+  const anyConfigured = oauthConfigured.google || oauthConfigured.microsoft;
 
-  // La lista de calendarios sale de Google: se pide al abrir, no al pintar la
-  // página, para que una Google lenta no retrase todo el asistente.
+  // La lista de calendarios sale del proveedor: se pide al abrir, no al pintar
+  // la página, para que un proveedor lento no retrase todo el asistente.
   useEffect(() => {
     if (!healthy || !isDatabaseConfigured) return;
     let cancelled = false;
@@ -118,7 +135,7 @@ export function CalendarBookingPanel({ clientProductId, oauthConfigured, connect
       if (!res.ok) {
         const text =
           json.error === 'reconnect_required'
-            ? 'Google ha retirado el acceso. Vuelve a conectar la agenda antes de encenderla.'
+            ? 'Se ha retirado el acceso a la agenda. Vuelve a conectarla antes de encenderla.'
             : json.error === 'not_in_plan'
               ? 'Tu tarifa no incluye la agenda.'
               : json.error === 'invalid_body' || json.error === 'invalid'
@@ -146,9 +163,11 @@ export function CalendarBookingPanel({ clientProductId, oauthConfigured, connect
     if (ok) {
       setMessage({
         kind: 'ok',
-        text: form.enabled
-          ? 'Guardado. El chatbot ya ofrece huecos de tu agenda a quien pide cita.'
-          : 'Guardado. La agenda está apagada: el chatbot no la usa.',
+        text: !form.enabled
+          ? 'Guardado. La agenda está apagada: el chatbot no la usa.'
+          : form.bookingMode === 'directa'
+            ? 'Guardado. El chatbot ya ofrece huecos de tu agenda y reserva directamente.'
+            : 'Guardado. El chatbot ya ofrece huecos de tu agenda a quien pide cita.',
       });
     }
   }
@@ -161,7 +180,8 @@ export function CalendarBookingPanel({ clientProductId, oauthConfigured, connect
   }
 
   const disabled = busy || isPending;
-  const connectHref = withChatbot('/api/portal/chatbot/calendar/oauth/start', clientProductId);
+  const connectHref = (provider: CalendarProviderKey) =>
+    withChatbot(`/api/portal/chatbot/calendar/oauth/start?provider=${provider}`, clientProductId);
 
   const numberField = (key: NumberKey, label: string, hint: string) => (
     <label className="block space-y-1.5">
@@ -185,23 +205,24 @@ export function CalendarBookingPanel({ clientProductId, oauthConfigured, connect
   return (
     <div className="card space-y-5" data-testid="calendar-booking-panel">
       <div className="space-y-2 text-sm text-kairikos-muted">
-        <h3 className="text-base font-semibold text-kairikos-text">Agenda de Google Calendar</h3>
+        <h3 className="text-base font-semibold text-kairikos-text">Tu agenda: Google Calendar u Outlook</h3>
         <p>
-          Con la agenda conectada y encendida, cuando alguien pide cita el chatbot mira qué tienes ocupado en tu Google
-          Calendar y le ofrece hasta tres huecos libres dentro de tu horario (paso 5). Cuando elige uno, lo apunta en tu
-          calendario como <strong className="text-kairikos-text">evento provisional</strong> y te avisa por correo.
+          Con la agenda conectada y encendida, cuando alguien pide cita el chatbot mira qué tienes ocupado en tu
+          calendario y le ofrece hasta tres huecos libres dentro de tu horario (paso 5). Cuando elige uno, según el modo
+          que elijas, lo apunta como <strong className="text-kairikos-text">solicitud</strong> (un evento provisional
+          que confirmas tú) o lo <strong className="text-kairikos-text">reserva directamente</strong>, y te avisa por
+          correo.
         </p>
         <p className="font-medium text-kairikos-text">Lo que no hace:</p>
         <ul className="list-disc space-y-1 pl-5">
-          <li>No confirma la cita: queda como solicitud hasta que tú la confirmas o la rechazas en Citas.</li>
-          <li>No avisa al cliente cuando la confirmas: escríbele o llámale tú (su contacto está en la conversación).</li>
+          <li>No avisa al cliente si confirmas, rechazas o cancelas: escríbele o llámale tú (su contacto está en la conversación).</li>
           <li>No conoce tus festivos ni tus vacaciones: bloquéalos en el propio calendario y no los ofrecerá.</li>
-          <li>No lee tus eventos: solo ve cuándo estás ocupado, sin títulos ni invitados.</li>
+          <li>Solo mira cuándo estás ocupado: no lee los títulos ni los invitados de tus eventos.</li>
           <li>La lista de huecos y el aviso de que queda apuntada salen en español, aunque el cliente escriba en otro idioma.</li>
         </ul>
         {connected ? (
           <p>
-            Ver y decidir las solicitudes:{' '}
+            Ver, confirmar o cancelar las citas:{' '}
             <a className="font-medium text-kairikos-accent underline" href="/portal/citas">
               Citas
             </a>
@@ -221,14 +242,25 @@ export function CalendarBookingPanel({ clientProductId, oauthConfigured, connect
       ) : null}
 
       {!connected ? (
-        oauthConfigured ? (
-          <a className="btn-primary inline-block w-full text-center sm:w-auto" href={connectHref} data-testid="calendar-connect">
-            Conectar Google Calendar
-          </a>
+        anyConfigured ? (
+          <div className="flex flex-col gap-3 sm:flex-row">
+            {(['google', 'microsoft'] as const)
+              .filter((p) => oauthConfigured[p])
+              .map((p) => (
+                <a
+                  key={p}
+                  className="btn-primary inline-block w-full text-center sm:w-auto"
+                  href={connectHref(p)}
+                  data-testid={`calendar-connect-${p}`}
+                >
+                  Conectar {PROVIDER_LABELS[p]}
+                </a>
+              ))}
+          </div>
         ) : (
           <p className="rounded-xl border border-kairikos-accent/20 bg-kairikos-accent/5 p-4 text-sm text-kairikos-muted">
-            Todavía no está disponible: estamos terminando la conexión con Google. Mientras tanto, puedes usar el enlace de
-            reservas de arriba.
+            Todavía no está disponible: estamos terminando la conexión con los calendarios. Mientras tanto, puedes usar el
+            enlace de reservas de arriba.
           </p>
         )
       ) : (
@@ -240,16 +272,17 @@ export function CalendarBookingPanel({ clientProductId, oauthConfigured, connect
           }}
         >
           <p className="text-sm text-kairikos-muted">
-            Conectada{connection.googleAccountEmail ? ` con ${connection.googleAccountEmail}` : ''}.
+            {providerLabel} conectado{connection.accountEmail ? ` con ${connection.accountEmail}` : ''}. Para pasarte al
+            otro calendario, desconecta y conecta el nuevo.
           </p>
           {!healthy ? (
             <div className="space-y-2 rounded-xl border border-kairikos-danger/30 bg-kairikos-danger/5 p-4 text-sm">
               <p className="text-kairikos-text">
-                Google ha retirado el acceso a la agenda (o ha caducado). El chatbot ha dejado de ofrecer huecos hasta que
-                la vuelvas a conectar.
+                {providerLabel} ha retirado el acceso a la agenda (o ha caducado). El chatbot ha dejado de ofrecer huecos
+                hasta que la vuelvas a conectar.
               </p>
-              {oauthConfigured ? (
-                <a className="btn-primary inline-block" href={connectHref}>
+              {oauthConfigured[connection.provider] ? (
+                <a className="btn-primary inline-block" href={connectHref(connection.provider)}>
                   Volver a conectar
                 </a>
               ) : null}
@@ -277,7 +310,7 @@ export function CalendarBookingPanel({ clientProductId, oauthConfigured, connect
               )}
             </select>
             <span className="block text-xs text-kairikos-muted">
-              Donde se mira lo ocupado y donde se apuntan las solicitudes.
+              Donde se mira lo ocupado y donde se apuntan las citas.
             </span>
           </label>
 
@@ -291,6 +324,45 @@ export function CalendarBookingPanel({ clientProductId, oauthConfigured, connect
             {numberField('bufferMinutes', 'Margen entre citas (minutos)', 'Tiempo libre antes y después de lo ocupado.')}
             {numberField('horizonDays', 'Hasta cuántos días vista', 'Cuánto hacia delante se buscan huecos.')}
           </div>
+
+          <fieldset className="space-y-2">
+            <legend className="text-sm font-medium text-kairikos-text">Cuando el cliente elige un hueco</legend>
+            <label className="flex items-start gap-3 text-sm">
+              <input
+                type="radio"
+                name="calendar-booking-mode"
+                className="mt-1"
+                checked={form.bookingMode === 'solicitud'}
+                onChange={() => setForm((f) => ({ ...f, bookingMode: 'solicitud' }))}
+                disabled={disabled}
+                data-testid="calendar-mode-solicitud"
+              />
+              <span>
+                <span className="font-medium text-kairikos-text">Lo apunta como solicitud y la confirmo yo</span>
+                <span className="block text-kairikos-muted">
+                  Queda como evento provisional. El cliente sabe que está pendiente hasta que la confirmes en Citas.
+                </span>
+              </span>
+            </label>
+            <label className="flex items-start gap-3 text-sm">
+              <input
+                type="radio"
+                name="calendar-booking-mode"
+                className="mt-1"
+                checked={form.bookingMode === 'directa'}
+                onChange={() => setForm((f) => ({ ...f, bookingMode: 'directa' }))}
+                disabled={disabled}
+                data-testid="calendar-mode-directa"
+              />
+              <span>
+                <span className="font-medium text-kairikos-text">Reserva directamente</span>
+                <span className="block text-kairikos-muted">
+                  La cita queda confirmada en tu calendario y se lo dice al cliente en el momento. Si no se puede apuntar
+                  en el calendario, se queda como solicitud y te lo avisamos. Puedes cancelarla en Citas.
+                </span>
+              </span>
+            </label>
+          </fieldset>
 
           <label className="flex items-start gap-3 text-sm">
             <input

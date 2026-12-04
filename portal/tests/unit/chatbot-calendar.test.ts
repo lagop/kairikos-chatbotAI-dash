@@ -7,20 +7,31 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const g = vi.hoisted(() => ({ revokeCalendarToken: vi.fn() }));
-vi.mock('@/lib/google-calendar', () => ({
-  CALENDAR_SCOPES: [
-    'https://www.googleapis.com/auth/calendar.events',
-    'https://www.googleapis.com/auth/calendar.freebusy',
-    'https://www.googleapis.com/auth/calendar.calendarlist.readonly',
-  ],
-  encryptCalendarRefreshToken: () => ({ ciphertext: Buffer.from('CT'), iv: Buffer.from('IV'), tag: Buffer.from('TAG') }),
-  revokeCalendarToken: (...a: unknown[]) => g.revokeCalendarToken(...a),
+const g = vi.hoisted(() => ({ revokeToken: vi.fn(), getAccessToken: vi.fn(), calendarProvider: vi.fn() }));
+vi.mock('@/lib/calendar-provider', () => ({
+  calendarProvider: (name: string) => {
+    g.calendarProvider(name);
+    return {
+      name,
+      revokeToken: (...a: unknown[]) => g.revokeToken(...a),
+      getAccessToken: (...a: unknown[]) => g.getAccessToken(...a),
+    };
+  },
+}));
+// El cifrado real necesita la clave; aquí se sustituye por uno que deja ver
+// el texto para poder comprobar que el token nuevo es el que se guarda.
+vi.mock('@/lib/calendar-common', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/calendar-common')>()),
+  encryptCalendarRefreshToken: (plain: string) =>
+    plain === '1//secreto'
+      ? { ciphertext: Buffer.from('CT'), iv: Buffer.from('IV'), tag: Buffer.from('TAG') }
+      : { ciphertext: Buffer.from(`CT:${plain}`), iv: Buffer.from('IV2'), tag: Buffer.from('TAG2') },
 }));
 vi.mock('@/lib/observability', () => ({ logError: vi.fn() }));
 
 import {
   disconnectCalendar,
+  getCalendarAccess,
   getCalendarPanelState,
   isCalendarBookingInPlan,
   loadCalendarForBot,
@@ -55,11 +66,13 @@ const ROW = {
   id: 'conn_1',
   clientProductId: 'cp_1',
   clientId: 'c1',
+  provider: 'google',
+  bookingMode: 'solicitud',
   enabled: true,
   status: 'active',
   calendarId: 'primary',
   calendarName: 'Mi agenda',
-  googleAccountEmail: 'yo@clinica.example',
+  accountEmail: 'yo@clinica.example',
   defaultDurationMinutes: 30,
   leadMinutes: 120,
   bufferMinutes: 0,
@@ -74,7 +87,9 @@ const PREMIUM_CP = { status: 'active', product: { code: 'chatbot', features: { c
 
 beforeEach(() => {
   for (const fn of Object.values(db)) fn.mockReset().mockResolvedValue({});
-  g.revokeCalendarToken.mockReset().mockResolvedValue(true);
+  g.revokeToken.mockReset().mockResolvedValue(true);
+  g.getAccessToken.mockReset().mockResolvedValue({ ok: true, accessToken: 'tok' });
+  g.calendarProvider.mockReset();
 });
 
 describe('isCalendarBookingInPlan', () => {
@@ -95,9 +110,18 @@ describe('loadCalendarForBot', () => {
       connectionId: 'conn_1',
       clientProductId: 'cp_1',
       clientId: 'c1',
+      provider: 'google',
       calendarId: 'primary',
       defaultDurationMinutes: 30,
+      bookingMode: 'solicitud',
     });
+  });
+
+  it('fase B: el proveedor y el modo salen de la fila; lo desconocido cae en lo prudente', async () => {
+    db.connFindUnique.mockResolvedValue({ ...ROW, provider: 'microsoft', bookingMode: 'directa', clientProduct: PREMIUM_CP });
+    expect(await loadCalendarForBot(prisma, 'cp_1')).toMatchObject({ provider: 'microsoft', bookingMode: 'directa' });
+    db.connFindUnique.mockResolvedValue({ ...ROW, provider: 'yahoo', bookingMode: 'DIRECTA', clientProduct: PREMIUM_CP });
+    expect(await loadCalendarForBot(prisma, 'cp_1')).toMatchObject({ provider: 'google', bookingMode: 'solicitud' });
   });
 
   it.each([
@@ -129,12 +153,57 @@ describe('markCalendarTokenRejected', () => {
   });
 });
 
+describe('getCalendarAccess (fase B)', () => {
+  const CONN = { ...ROW, connectionId: 'conn_1' };
+
+  it('pide el token al proveedor de la conexión', async () => {
+    expect(await getCalendarAccess(prisma, { ...CONN, provider: 'microsoft' })).toEqual({ ok: true, accessToken: 'tok' });
+    expect(g.calendarProvider).toHaveBeenCalledWith('microsoft');
+    expect(db.connUpdate).not.toHaveBeenCalled();
+  });
+
+  it('guarda cifrado el refresh token que rota Microsoft', async () => {
+    g.getAccessToken.mockResolvedValue({ ok: true, accessToken: 'tok', rotatedRefreshToken: 'M.R3_nuevo' });
+    const r = await getCalendarAccess(prisma, { ...CONN, provider: 'microsoft' });
+    expect(r).toEqual({ ok: true, accessToken: 'tok' });
+    expect(db.connUpdate).toHaveBeenCalledWith({
+      where: { id: 'conn_1' },
+      data: { refreshTokenCiphertext: Buffer.from('CT:M.R3_nuevo'), refreshTokenIv: Buffer.from('IV2'), refreshTokenTag: Buffer.from('TAG2') },
+    });
+  });
+
+  it('si guardar el rotado falla, el turno sigue con el access token', async () => {
+    g.getAccessToken.mockResolvedValue({ ok: true, accessToken: 'tok', rotatedRefreshToken: 'M.R3_nuevo' });
+    db.connUpdate.mockRejectedValue(new Error('db down'));
+    expect(await getCalendarAccess(prisma, CONN)).toEqual({ ok: true, accessToken: 'tok' });
+  });
+
+  it('un token rechazado marca la conexión para reconectar', async () => {
+    g.getAccessToken.mockResolvedValue({ ok: false, error: 'invalid_grant', tokenRejected: true });
+    expect(await getCalendarAccess(prisma, CONN)).toEqual({ ok: false, error: 'invalid_grant', tokenRejected: true });
+    expect(db.connUpdate).toHaveBeenCalledWith({ where: { id: 'conn_1' }, data: { status: 'error', lastError: 'invalid_grant' } });
+  });
+
+  it('un fallo pasajero NO marca nada', async () => {
+    g.getAccessToken.mockResolvedValue({ ok: false, error: 'token_http_500' });
+    expect(await getCalendarAccess(prisma, CONN)).toEqual({ ok: false, error: 'token_http_500' });
+    expect(db.connUpdate).not.toHaveBeenCalled();
+  });
+});
+
 describe('getCalendarPanelState', () => {
   it('en Premium enseña la conexión sin el token', async () => {
     db.cpFindUnique.mockResolvedValue({ ...PREMIUM_CP, chatbotCalendarConnection: ROW });
     const state = await getCalendarPanelState(prisma, 'cp_1');
     expect(state.allowed).toBe(true);
-    expect(state.connection).toMatchObject({ enabled: true, calendarId: 'primary', status: 'active', connectedAt: '2026-12-04T10:00:00.000Z' });
+    expect(state.connection).toMatchObject({
+      provider: 'google',
+      bookingMode: 'solicitud',
+      enabled: true,
+      calendarId: 'primary',
+      status: 'active',
+      connectedAt: '2026-12-04T10:00:00.000Z',
+    });
     expect(JSON.stringify(state)).not.toContain('refreshToken');
   });
 
@@ -148,11 +217,12 @@ describe('saveCalendarConnection', () => {
   const input = {
     clientId: 'c1',
     clientProductId: 'cp_1',
+    provider: 'google' as const,
     refreshToken: '1//secreto',
     scopes: ['https://www.googleapis.com/auth/calendar.events', 'openid'],
     calendarId: 'primary',
     calendarName: 'Mi agenda',
-    googleAccountEmail: 'yo@clinica.example',
+    accountEmail: 'yo@clinica.example',
   };
 
   it('nace apagada, cifrada, y la auditoría no lleva el token', async () => {
@@ -164,22 +234,37 @@ describe('saveCalendarConnection', () => {
     expect(JSON.stringify(upsert)).not.toContain('1//secreto');
 
     const audit = db.auditCreate.mock.calls[0][0].data;
-    expect(audit).toMatchObject({
-      action: 'connected',
-      after: { reconnected: false, scopes: ['https://www.googleapis.com/auth/calendar.events'] },
-    });
+    expect(upsert.create.provider).toBe('google');
+    expect(audit).toMatchObject({ action: 'connected', after: { provider: 'google', reconnected: false } });
     expect(JSON.stringify(audit)).not.toContain('1//secreto');
     expect(JSON.stringify(audit)).not.toContain('CT');
   });
 
   it('reconectar cambia el token y conserva los ajustes del negocio', async () => {
-    db.connFindUnique.mockResolvedValue({ id: 'conn_1', calendarId: 'equipo' });
+    db.connFindUnique.mockResolvedValue({ id: 'conn_1', calendarId: 'equipo', provider: 'google' });
     await saveCalendarConnection(prisma, input);
     const upsert = db.connUpsert.mock.calls[0][0];
     expect(upsert.update).toMatchObject({ status: 'active', lastError: null });
     expect(upsert.update).not.toHaveProperty('calendarId');
     expect(upsert.update).not.toHaveProperty('enabled');
     expect(db.auditCreate.mock.calls[0][0].data.after).toMatchObject({ reconnected: true, calendarId: 'equipo' });
+  });
+
+  it('fase B: pasarse a Outlook cambia de calendario y APAGA la agenda hasta que el negocio la revise', async () => {
+    db.connFindUnique.mockResolvedValue({ id: 'conn_1', calendarId: 'yo@clinica.example', provider: 'google' });
+    await saveCalendarConnection(prisma, { ...input, provider: 'microsoft', calendarId: 'AAMkAD', calendarName: 'Calendario' });
+    const upsert = db.connUpsert.mock.calls[0][0];
+    expect(upsert.update).toMatchObject({
+      provider: 'microsoft',
+      calendarId: 'AAMkAD',
+      calendarName: 'Calendario',
+      enabled: false,
+      status: 'active',
+    });
+    expect(db.auditCreate.mock.calls[0][0].data).toMatchObject({
+      before: { provider: 'google', calendarId: 'yo@clinica.example' },
+      after: { provider: 'microsoft', calendarId: 'AAMkAD', switchedProvider: true },
+    });
   });
 });
 
@@ -190,6 +275,8 @@ describe('ajustes', () => {
     expect(validCalendarSettings({ horizonDays: 365 })).toBe(false);
     expect(validCalendarSettings({ leadMinutes: 1.5 })).toBe(false);
     expect(validCalendarSettings({ calendarId: '' })).toBe(false);
+    expect(validCalendarSettings({ bookingMode: 'directa' })).toBe(true);
+    expect(validCalendarSettings({ bookingMode: 'automatica' as never })).toBe(false);
   });
 
   it('guarda solo lo que cambia y lo audita con antes y después', async () => {
@@ -206,6 +293,13 @@ describe('ajustes', () => {
       before: { enabled: true, leadMinutes: 120 },
       after: { enabled: false, leadMinutes: 60 },
     });
+  });
+
+  it('fase B: el modo de reserva se guarda y se audita como cualquier ajuste', async () => {
+    db.connFindUnique.mockResolvedValue(ROW);
+    await saveCalendarSettings(prisma, { clientId: 'c1', clientProductId: 'cp_1', settings: { bookingMode: 'directa' } });
+    expect(db.connUpdate).toHaveBeenCalledWith({ where: { id: 'conn_1' }, data: { bookingMode: 'directa' } });
+    expect(db.auditCreate.mock.calls[0][0].data).toMatchObject({ before: { bookingMode: 'solicitud' }, after: { bookingMode: 'directa' } });
   });
 
   it('sin cambios no escribe nada', async () => {
@@ -239,16 +333,17 @@ describe('disconnectCalendar', () => {
   it('revoca, borra la fila y audita sin el token', async () => {
     db.connFindUnique.mockResolvedValue(ROW);
     expect(await disconnectCalendar(prisma, { clientId: 'c1', clientProductId: 'cp_1' })).toEqual({ ok: true });
-    expect(g.revokeCalendarToken).toHaveBeenCalledTimes(1);
+    expect(g.revokeToken).toHaveBeenCalledTimes(1);
+    expect(g.calendarProvider).toHaveBeenCalledWith('google');
     expect(db.connDelete).toHaveBeenCalledWith({ where: { id: 'conn_1' } });
     const audit = db.auditCreate.mock.calls[0][0].data;
-    expect(audit).toMatchObject({ action: 'disconnected', after: { revokedAtGoogle: true } });
+    expect(audit).toMatchObject({ action: 'disconnected', after: { revokedAtProvider: true } });
     expect(JSON.stringify(audit)).not.toContain('CT');
   });
 
-  it('si Google no revoca, se desconecta igual', async () => {
-    db.connFindUnique.mockResolvedValue(ROW);
-    g.revokeCalendarToken.mockResolvedValue(false);
+  it('si el proveedor no revoca (Microsoft nunca puede), se desconecta igual', async () => {
+    db.connFindUnique.mockResolvedValue({ ...ROW, provider: 'microsoft' });
+    g.revokeToken.mockResolvedValue(false);
     expect(await disconnectCalendar(prisma, { clientId: 'c1', clientProductId: 'cp_1' })).toEqual({ ok: true });
     expect(db.connDelete).toHaveBeenCalled();
   });

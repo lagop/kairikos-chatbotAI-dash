@@ -1083,3 +1083,34 @@ describe('replyToIncomingMessage — agenda conectada (citas, fase A)', () => {
     expect(mockState.generateBotReply.mock.calls[0][0]).toHaveProperty('calendarBooking');
   });
 });
+
+describe('replyToIncomingMessage — reserva directa (citas, fase B)', () => {
+  const INSTANCE = { clientProductId: 'cp_clinica', tier: 'premium', clientSiteId: 'site_clinica' };
+  const CONFIG = {
+    configVersion: 'v1',
+    tier: 'premium',
+    horario: { timezone: 'Atlantic/Canary', horario: [{ dias: ['lunes'], hora_inicio: '09:00', hora_fin: '14:00' }] },
+    servicios: { servicios: [{ nombre: 'Revisión' }] },
+  };
+  const CALENDAR = {
+    connectionId: 'conn_1', clientProductId: 'cp_clinica', clientId: 'c1', provider: 'microsoft', calendarId: 'AAMkAD',
+    defaultDurationMinutes: 30, leadMinutes: 120, bufferMinutes: 0, horizonDays: 14,
+    refreshTokenCiphertext: Buffer.alloc(1), refreshTokenIv: Buffer.alloc(1), refreshTokenTag: Buffer.alloc(1),
+  };
+
+  beforeEach(() => {
+    mockState.buildChatbotContext.mockResolvedValue({
+      businessName: 'Clínica Orly', welcomeMessage: 'Hola', farewellMessage: null, suggestedPrompts: [], config: CONFIG,
+    });
+  });
+
+  it('en directa el modelo recibe el modo; en solicitud, ni la clave', async () => {
+    mockState.loadCalendarForBot.mockResolvedValue({ ...CALENDAR, bookingMode: 'directa' });
+    await replyToIncomingMessage(prismaMock, { ...BASE, instance: INSTANCE });
+    expect(mockState.generateBotReply.mock.calls[0][0].calendarBooking).toMatchObject({ mode: 'directa' });
+
+    mockState.loadCalendarForBot.mockResolvedValue({ ...CALENDAR, bookingMode: 'solicitud' });
+    await replyToIncomingMessage(prismaMock, { ...BASE, instance: INSTANCE });
+    expect(mockState.generateBotReply.mock.calls[1][0].calendarBooking).not.toHaveProperty('mode');
+  });
+});

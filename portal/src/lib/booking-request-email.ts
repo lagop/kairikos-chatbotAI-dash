@@ -14,6 +14,11 @@ import { notifyFromAddress } from './email-sender';
 //
 // Lleva lo mínimo: cuándo, qué servicio, el nombre si lo dio y el enlace. El
 // contacto de la persona está en la conversación, no en el correo.
+//
+// Fase B — con reserva directa la cita llega ya confirmada y el correo es un
+// aviso, no una petición. Y si la reserva directa no pudo apuntar el evento
+// (el calendario falló), se quedó en solicitud: el correo lo explica, porque
+// el negocio eligió «directa» y no espera tener que confirmar nada.
 // =============================================================================
 
 const FROM_ADDRESS = notifyFromAddress();
@@ -45,8 +50,12 @@ export interface SendBookingRequestEmailInput {
   customerName: string | null;
   channel: string;
   conversationId: string;
-  /** false si Google no aceptó el evento provisional: hay que apuntarla a mano. */
+  /** false si el calendario no aceptó el evento: hay que apuntarla a mano. */
   calendarEventCreated: boolean;
+  /** Reserva directa con el evento en la agenda: ya está confirmada. */
+  confirmed?: boolean;
+  /** Reserva directa que se quedó en solicitud porque el evento no se creó. */
+  directModeFellBack?: boolean;
 }
 
 export type SendBookingRequestEmailResult =
@@ -65,22 +74,32 @@ export function buildBookingRequestEmail(vars: Omit<SendBookingRequestEmailInput
   const who = vars.customerName ? ` de ${vars.customerName}` : '';
   const what = vars.service ? ` (${vars.service})` : '';
 
-  const subject = `Nueva solicitud de cita: ${vars.label}`;
-  const calendarLine = vars.calendarEventCreated
-    ? 'Está en tu Google Calendar como evento provisional hasta que la confirmes.'
-    : 'Ojo: no se pudo apuntar en tu Google Calendar. Apúntala a mano si la confirmas.';
-  const contactLine =
-    'El chatbot NO le avisa cuando la confirmas: escríbele o llámale tú. Su contacto está en la conversación.';
+  const confirmed = vars.confirmed === true;
+  const subject = confirmed ? `Nueva cita confirmada: ${vars.label}` : `Nueva solicitud de cita: ${vars.label}`;
+  const intro = confirmed
+    ? `El chatbot ha reservado una cita${who} por ${channel}: ${vars.label}${what}. Ya está confirmada.`
+    : `El chatbot ha apuntado una solicitud de cita${who} por ${channel}: ${vars.label}${what}.`;
+  const calendarLine = confirmed
+    ? 'Ya está en tu calendario. Si no puedes atenderla, cancélala en el portal y avisa tú a la persona.'
+    : vars.directModeFellBack
+      ? 'Tienes activada la reserva directa, pero no se pudo apuntar en tu calendario, así que se ha quedado como solicitud: la persona sabe que está pendiente. Confírmala en el portal y apúntala a mano.'
+      : vars.calendarEventCreated
+        ? 'Está en tu calendario como evento provisional hasta que la confirmes.'
+        : 'Ojo: no se pudo apuntar en tu calendario. Apúntala a mano si la confirmas.';
+  const contactLine = confirmed
+    ? 'El chatbot NO le avisa si la cancelas: escríbele o llámale tú. Su contacto está en la conversación.'
+    : 'El chatbot NO le avisa cuando la confirmas: escríbele o llámale tú. Su contacto está en la conversación.';
+  const actionLabel = confirmed ? 'Ver o cancelar' : 'Confirmar o rechazar';
 
   const lines = [
     `Hola ${vars.businessName},`,
     '',
-    `El chatbot ha apuntado una solicitud de cita${who} por ${channel}: ${vars.label}${what}.`,
+    intro,
     '',
     calendarLine,
     contactLine,
     '',
-    `Confirmar o rechazar: ${citasUrl}`,
+    `${actionLabel}: ${citasUrl}`,
     `Ver la conversación: ${conversationUrl}`,
     '',
     '— Kairikos',
@@ -88,9 +107,9 @@ export function buildBookingRequestEmail(vars: Omit<SendBookingRequestEmailInput
 
   const html = [
     `<p>Hola ${escapeHtml(vars.businessName)},</p>`,
-    `<p>El chatbot ha apuntado una solicitud de cita${escapeHtml(who)} por ${escapeHtml(channel)}: <strong>${escapeHtml(vars.label)}</strong>${escapeHtml(what)}.</p>`,
+    `<p>${escapeHtml(intro)}</p>`,
     `<p>${escapeHtml(calendarLine)}<br>${escapeHtml(contactLine)}</p>`,
-    `<p><a href="${escapeHtml(citasUrl)}">Confirmar o rechazar en el portal</a> · <a href="${escapeHtml(conversationUrl)}">Ver la conversación</a></p>`,
+    `<p><a href="${escapeHtml(citasUrl)}">${actionLabel} en el portal</a> · <a href="${escapeHtml(conversationUrl)}">Ver la conversación</a></p>`,
     '<p>— Kairikos</p>',
   ].join('\n');
 

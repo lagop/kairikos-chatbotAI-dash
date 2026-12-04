@@ -6,7 +6,7 @@ import Link from 'next/link';
 // =============================================================================
 // Citas, fase A (04/12/2026) — la lista de solicitudes con sus botones. La
 // decisión la valida la ruta (/api/portal/chatbot/bookings/:id), que también
-// cambia el evento en Google; aquí solo se pinta lo que contesta.
+// cambia el evento en el calendario; aquí solo se pinta lo que contesta.
 //
 // Las transiciones permitidas se repiten inline (viven en un lib server-only,
 // chatbot-bookings.ts): pendiente → confirmar / rechazar; confirmada → cancelar.
@@ -86,7 +86,7 @@ export function BookingRequestsList({ initial }: { initial: BookingRequestRow[] 
           ? { kind: 'ok', text: `Hecho. ${reminder}` }
           : {
               kind: 'error',
-              text: `Guardado, pero no se ha podido cambiar el evento en tu Google Calendar: hazlo a mano. ${reminder}`,
+              text: `Guardado, pero no se ha podido cambiar el evento en tu calendario: hazlo a mano. ${reminder}`,
             },
       }));
     } catch {
@@ -113,7 +113,7 @@ export function BookingRequestsList({ initial }: { initial: BookingRequestRow[] 
               {[row.serviceName, row.customerName, row.channel ? CHANNEL_LABEL[row.channel] ?? row.channel : null]
                 .filter(Boolean)
                 .join(' · ') || 'Sin servicio ni nombre'}
-              {!row.hasCalendarEvent && row.status === 'solicitada' ? ' · No está en tu Google Calendar' : ''}
+              {!row.hasCalendarEvent && row.status !== 'rechazada' && row.status !== 'cancelada' ? ' · No está en tu calendario' : ''}
             </p>
             {row.conversationId ? (
               <Link href={`/portal/conversations/${row.conversationId}`} className="text-sm text-kairikos-accent2 hover:underline">

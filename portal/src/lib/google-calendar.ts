@@ -1,26 +1,41 @@
 import 'server-only';
-import { encryptBuffer, decryptBuffer, parseHexKey, type EncryptedBuffer } from './operator-crypto';
 import { logError } from './observability';
 import { resolveIntegrationClientId, resolveIntegrationSecret } from './integration-credentials';
 import type { BusyInterval } from './booking-slots';
+import type { EncryptedBuffer } from './operator-crypto';
+import {
+  decryptCalendarRefreshToken,
+  hasCalendarEncryptionKey,
+  portalBaseUrl,
+  storedTokenParts,
+  timedFetch,
+  type CalendarAccessToken,
+  type CalendarEventInput,
+  type CalendarListEntry,
+  type CalendarProviderApi,
+  type CalendarResult,
+  type CalendarTokens,
+  type StoredCalendarToken,
+} from './calendar-common';
 
 // =============================================================================
 // Citas, fase A (04/12/2026) — el Google Calendar del negocio, para que el
-// chatbot ofrezca huecos libres de verdad y apunte las solicitudes de cita.
-// Plan en docs/plan-citas-chatbot.md.
+// chatbot ofrezca huecos libres de verdad y apunte las citas. Plan en
+// docs/plan-citas-chatbot.md. Desde la fase B es uno de los dos proveedores
+// (el otro, microsoft-calendar.ts) detrás de CalendarProviderApi.
 //
 // Cuarta copia del patrón de Google del portal (google-business.ts,
 // google-search-console.ts, google-analytics.ts): un cliente OAuth propio para
 // este propósito y el refresh token cifrado en Postgres con su propia clave,
-// CALENDAR_TOKEN_ENCRYPTION_KEY.
+// CALENDAR_TOKEN_ENCRYPTION_KEY (calendar-common.ts).
 //
 // Diferencia a propósito con las otras tres: el par del cliente OAuth SOLO se
 // lee de Ajustes → Integraciones ('google_calendar'), sin variable de entorno
 // de respaldo. Cada variable nueva son cuatro sitios (deploy.yml incluido) y
 // el respaldo por entorno no lo usa nadie desde que existe la pantalla.
 //
-// Permisos pedidos, los mínimos para la fase A:
-//   - calendar.events: crear el evento provisional, confirmarlo, borrarlo;
+// Permisos pedidos, los mínimos:
+//   - calendar.events: crear el evento, confirmarlo, borrarlo;
 //   - calendar.freebusy: saber qué está ocupado SIN leer los eventos (ni
 //     títulos ni asistentes: solo inicio y fin);
 //   - calendar.calendarlist.readonly: dejar elegir en qué calendario.
@@ -53,13 +68,6 @@ export const CALENDAR_SCOPES = [
   'https://www.googleapis.com/auth/calendar.calendarlist.readonly',
 ] as const;
 
-export const CALENDAR_OAUTH_STATE_COOKIE = 'chatbot_calendar_oauth_state';
-export const CALENDAR_OAUTH_COOKIE_PATH = '/api/portal/chatbot/calendar/oauth';
-
-/** Un tope por petición: el widget web contesta en la misma petición HTTP y
- *  no puede quedarse colgado esperando a Google. */
-const REQUEST_TIMEOUT_MS = 6_000;
-
 async function resolveClientCredentials(): Promise<{ clientId: string | null; clientSecret: string | null }> {
   try {
     const [clientId, clientSecret] = await Promise.all([
@@ -73,29 +81,16 @@ async function resolveClientCredentials(): Promise<{ clientId: string | null; cl
   }
 }
 
-/** ¿Se puede conectar una agenda? Cliente OAuth guardado y clave de cifrado
- *  puesta. Si no, el paso 12 lo dice en vez de enseñar un botón roto. */
+/** ¿Se puede conectar una agenda de Google? Cliente OAuth guardado y clave de
+ *  cifrado puesta. Si no, el paso 12 lo dice en vez de enseñar un botón roto. */
 export async function isCalendarOAuthConfigured(): Promise<boolean> {
-  if (!process.env.CALENDAR_TOKEN_ENCRYPTION_KEY) return false;
+  if (!hasCalendarEncryptionKey()) return false;
   const { clientId, clientSecret } = await resolveClientCredentials();
   return Boolean(clientId && clientSecret);
 }
 
-function getTokenEncryptionKey(): Buffer {
-  return parseHexKey('CALENDAR_TOKEN_ENCRYPTION_KEY', process.env.CALENDAR_TOKEN_ENCRYPTION_KEY);
-}
-
-export function encryptCalendarRefreshToken(plaintext: string): EncryptedBuffer {
-  return encryptBuffer(plaintext, getTokenEncryptionKey());
-}
-
-function decryptCalendarRefreshToken(parts: EncryptedBuffer): string {
-  return decryptBuffer(parts, getTokenEncryptionKey());
-}
-
 function getRedirectUri(): string {
-  const base = process.env.NEXT_PUBLIC_PORTAL_URL || 'http://localhost:3000';
-  return `${base.replace(/\/$/, '')}/api/portal/chatbot/calendar/oauth/callback`;
+  return `${portalBaseUrl()}/api/portal/chatbot/calendar/oauth/callback`;
 }
 
 export async function buildCalendarAuthorizationUrl(state: string): Promise<string | null> {
@@ -113,16 +108,6 @@ export async function buildCalendarAuthorizationUrl(state: string): Promise<stri
     state,
   });
   return `${AUTH_URL}?${params.toString()}`;
-}
-
-async function timedFetch(url: string, init: RequestInit = {}): Promise<Response> {
-  return fetch(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
-}
-
-export interface CalendarTokens {
-  accessToken: string;
-  refreshToken: string | null;
-  scopes: string[];
 }
 
 export async function exchangeCalendarCode(code: string): Promise<CalendarTokens | null> {
@@ -175,25 +160,12 @@ export async function revokeCalendarToken(parts: EncryptedBuffer): Promise<boole
   }
 }
 
-export type CalendarResult<T> =
-  | ({ ok: true } & T)
-  | { ok: false; error: string; tokenRejected?: true };
-
-export interface StoredCalendarToken {
-  refreshTokenCiphertext: Buffer | Uint8Array;
-  refreshTokenIv: Buffer | Uint8Array;
-  refreshTokenTag: Buffer | Uint8Array;
-}
-
-/** Un access token nuevo a partir del refresh token guardado. */
-export async function getCalendarAccessToken(stored: StoredCalendarToken): Promise<CalendarResult<{ accessToken: string }>> {
+/** Un access token nuevo a partir del refresh token guardado. Google no rota
+ *  el refresh token: nunca hay `rotatedRefreshToken`. */
+export async function getCalendarAccessToken(stored: StoredCalendarToken): Promise<CalendarResult<CalendarAccessToken>> {
   let refreshToken: string;
   try {
-    refreshToken = decryptCalendarRefreshToken({
-      ciphertext: Buffer.from(stored.refreshTokenCiphertext),
-      iv: Buffer.from(stored.refreshTokenIv),
-      tag: Buffer.from(stored.refreshTokenTag),
-    });
+    refreshToken = decryptCalendarRefreshToken(storedTokenParts(stored));
   } catch (err) {
     logError('google_calendar.decrypt_refresh_token', err, {}, 'warn');
     return { ok: false, error: 'decrypt_failed' };
@@ -231,15 +203,6 @@ function authHeaders(accessToken: string): Record<string, string> {
 // Calendarios
 // ---------------------------------------------------------------------------
 
-export interface CalendarListEntry {
-  id: string;
-  name: string;
-  primary: boolean;
-  timeZone: string | null;
-}
-
-/** Pura: la respuesta de calendarList.list, solo los calendarios en los que
- *  se puede escribir (owner/writer). Tolerante con lo que falte. */
 export function parseCalendarList(json: unknown): CalendarListEntry[] {
   const items = (json as { items?: unknown })?.items;
   if (!Array.isArray(items)) return [];
@@ -336,32 +299,22 @@ export async function queryBusy(
 // Eventos
 // ---------------------------------------------------------------------------
 
-export interface CalendarEventInput {
-  summary: string;
-  description: string;
-  start: Date;
-  end: Date;
-  timezone: string;
-  /** Va en extendedProperties.private: así se reconoce el evento como
-   *  nuestro sin depender del título, que el negocio puede cambiar. */
-  bookingId: string;
-}
-
-/** Pura: el cuerpo de events.insert. Provisional (`tentative`) y ocupando
- *  (`opaque`), para que el propio hueco deje de salir libre. */
-export function buildTentativeEventBody(input: CalendarEventInput): Record<string, unknown> {
+/** Pura: el cuerpo de events.insert. Provisional (`tentative`) en modo
+ *  solicitud, confirmado en reserva directa; ocupando (`opaque`) siempre,
+ *  para que el propio hueco deje de salir libre. */
+export function buildEventBody(input: CalendarEventInput): Record<string, unknown> {
   return {
     summary: input.summary,
     description: input.description,
     start: { dateTime: input.start.toISOString(), timeZone: input.timezone },
     end: { dateTime: input.end.toISOString(), timeZone: input.timezone },
-    status: 'tentative',
+    status: input.confirmed ? 'confirmed' : 'tentative',
     transparency: 'opaque',
     extendedProperties: { private: { kairikosBookingId: input.bookingId } },
   };
 }
 
-export async function insertTentativeEvent(
+export async function insertEvent(
   accessToken: string,
   calendarId: string,
   input: CalendarEventInput,
@@ -370,7 +323,7 @@ export async function insertTentativeEvent(
     const res = await timedFetch(`${API}/calendars/${encodeURIComponent(calendarId)}/events`, {
       method: 'POST',
       headers: authHeaders(accessToken),
-      body: JSON.stringify(buildTentativeEventBody(input)),
+      body: JSON.stringify(buildEventBody(input)),
     });
     if (!res.ok) return { ok: false, error: `event_insert_http_${res.status}` };
     const json = (await res.json()) as { id?: unknown };
@@ -420,3 +373,24 @@ export async function deleteEvent(
     return { ok: false, error: 'event_delete_failed' };
   }
 }
+
+export const googleCalendarProvider: CalendarProviderApi = {
+  name: 'google',
+  label: 'Google Calendar',
+  isConfigured: isCalendarOAuthConfigured,
+  buildAuthorizationUrl: buildCalendarAuthorizationUrl,
+  exchangeCode: exchangeCalendarCode,
+  missingScopes: missingCalendarScopes,
+  // En Google, el id del calendario principal ES el correo de la cuenta.
+  accountEmail: async (_accessToken, calendars) => {
+    const primary = calendars.find((c) => c.primary);
+    return primary && primary.id.includes('@') ? primary.id : null;
+  },
+  getAccessToken: getCalendarAccessToken,
+  listWritableCalendars,
+  queryBusy,
+  insertEvent,
+  confirmEvent,
+  deleteEvent,
+  revokeToken: revokeCalendarToken,
+};

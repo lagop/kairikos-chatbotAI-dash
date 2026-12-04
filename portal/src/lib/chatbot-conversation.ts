@@ -384,7 +384,14 @@ export async function replyToIncomingMessage(
     ...(input.contactCapture ? { contactCapture: input.contactCapture } : {}),
     ...(bookingLink ? { bookingLink } : {}),
     ...(calendarTurn
-      ? { calendarBooking: { services: services.map((s) => s.name), today: bookingTodayLine(now, calendarTurn.timezone) } }
+      ? {
+          calendarBooking: {
+            services: services.map((s) => s.name),
+            today: bookingTodayLine(now, calendarTurn.timezone),
+            // Fase B — solo si es directa: la solicitud es la regla de la fase A.
+            ...(calendarTurn.calendar.bookingMode === 'directa' ? { mode: 'directa' as const } : {}),
+          },
+        }
       : {}),
   });
 

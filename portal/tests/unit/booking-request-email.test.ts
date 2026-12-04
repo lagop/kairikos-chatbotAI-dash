@@ -33,9 +33,9 @@ describe('buildBookingRequestEmail', () => {
     expect(html).not.toContain('<Orly>');
   });
 
-  it('si Google no aceptó el evento, pide apuntarla a mano', () => {
+  it('si el calendario no aceptó el evento, pide apuntarla a mano', () => {
     const { text } = buildBookingRequestEmail({ ...VARS, calendarEventCreated: false, customerName: null, service: null });
-    expect(text).toContain('no se pudo apuntar en tu Google Calendar');
+    expect(text).toContain('no se pudo apuntar en tu calendario');
     expect(text).toContain('solicitud de cita por WhatsApp: martes, 9 de diciembre a las 10:00.');
   });
 });
@@ -49,5 +49,24 @@ describe('sendBookingRequestEmail', () => {
     expect(await sendBookingRequestEmail({ ...VARS, to: 'duena@clinica.example' })).toEqual({
       ok: true, skipped: true, messageId: null, reason: 'no_api_key',
     });
+  });
+});
+
+describe('fase B — reserva directa', () => {
+  it('confirmada: es un aviso, no una petición, y recuerda que no avisa si se cancela', () => {
+    const { subject, text } = buildBookingRequestEmail({ ...VARS, confirmed: true });
+    expect(subject).toBe('Nueva cita confirmada: martes, 9 de diciembre a las 10:00');
+    expect(text).toContain('Ya está confirmada.');
+    expect(text).toContain('Ya está en tu calendario');
+    expect(text).toContain('NO le avisa si la cancelas');
+    expect(text).toContain('Ver o cancelar:');
+    expect(text).not.toContain('Confirmar o rechazar');
+  });
+
+  it('directa que se quedó en solicitud: explica por qué hay que confirmarla', () => {
+    const { subject, text } = buildBookingRequestEmail({ ...VARS, calendarEventCreated: false, directModeFellBack: true });
+    expect(subject).toBe('Nueva solicitud de cita: martes, 9 de diciembre a las 10:00');
+    expect(text).toContain('Tienes activada la reserva directa, pero no se pudo apuntar en tu calendario');
+    expect(text).toContain('Confirmar o rechazar:');
   });
 });

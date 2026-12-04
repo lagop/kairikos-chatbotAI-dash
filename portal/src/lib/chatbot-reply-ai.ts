@@ -93,6 +93,8 @@ export interface CalendarBookingPromptInput {
   services: string[];
   /** bookingTodayLine: «jueves, 4 de diciembre de 2026 (2026-12-04)». */
   today: string;
+  /** Fase B. Sin él, 'solicitud' (la regla de la fase A, sin cambiar un byte). */
+  mode?: 'solicitud' | 'directa';
 }
 
 /** Lo que pide el modelo cuando alguien quiere cita (citas, fase A). */
@@ -330,8 +332,15 @@ export function calendarBookingRule(number: number, calendar: CalendarBookingPro
   return [
     `${number}. Citas: este negocio tiene su agenda conectada y el sistema conoce los huecos libres reales; tú no. Hoy es ${calendar.today}.`,
     `   - Cuando alguien quiera pedir o reservar una cita, o pregunte si hay hueco, pon \`cita\` con el servicio (\`servicio\`, copiado tal cual de esta lista: ${services}; null si no está claro), el día desde el que busca si lo dice (\`desde\`, AAAA-MM-DD) y si prefiere mañana o tarde (\`franja\`: "manana", "tarde" o null). Escribe solo una frase corta de introducción: el sistema añade debajo de tu mensaje los huecos libres, numerados.`,
-    '   - Cuando la persona elija uno de los huecos numerados que el sistema le ofreció en un mensaje anterior, pon `reservar` con su número (`hueco`) y su nombre (`nombre`) solo si lo ha dicho ella' + (byForm ? ' (no se lo pidas)' : '') + '; escribe solo una frase corta: el sistema añade debajo que queda apuntada como solicitud.',
-    '   - NUNCA escribas días ni horas como disponibles, ni inventes huecos, ni digas que la cita está reservada o confirmada: queda como solicitud y la confirma el negocio. Si no quiere ninguno de los huecos, sigue las demás reglas.',
+    // Fase B — en reserva directa, quien dice si quedó confirmada es el
+    // sistema (solo si el evento llegó a la agenda); el modelo no lo afirma
+    // nunca, porque puede quedarse en solicitud.
+    calendar.mode === 'directa'
+      ? '   - Cuando la persona elija uno de los huecos numerados que el sistema le ofreció en un mensaje anterior, pon `reservar` con su número (`hueco`) y su nombre (`nombre`) solo si lo ha dicho ella' + (byForm ? ' (no se lo pidas)' : '') + '; escribe solo una frase corta: el sistema añade debajo si la cita queda reservada.'
+      : '   - Cuando la persona elija uno de los huecos numerados que el sistema le ofreció en un mensaje anterior, pon `reservar` con su número (`hueco`) y su nombre (`nombre`) solo si lo ha dicho ella' + (byForm ? ' (no se lo pidas)' : '') + '; escribe solo una frase corta: el sistema añade debajo que queda apuntada como solicitud.',
+    calendar.mode === 'directa'
+      ? '   - NUNCA escribas días ni horas como disponibles, ni inventes huecos, ni digas tú que la cita está reservada o confirmada: eso lo dice el sistema debajo de tu mensaje, y solo cuando lo está. Si no quiere ninguno de los huecos, sigue las demás reglas.'
+      : '   - NUNCA escribas días ni horas como disponibles, ni inventes huecos, ni digas que la cita está reservada o confirmada: queda como solicitud y la confirma el negocio. Si no quiere ninguno de los huecos, sigue las demás reglas.',
   ].join('\n');
 }
 

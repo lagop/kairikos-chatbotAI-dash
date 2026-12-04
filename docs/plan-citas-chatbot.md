@@ -1,12 +1,14 @@
 # Citas en el calendario del negocio desde el chatbot
 
-> **Estado: fases 0 y A construidas, sin desplegar** (4 de diciembre de 2026);
-> B y C siguen en análisis. Fase 0: enlace por chatbot en `chatbot_booking_link`,
+> **Estado: fases 0, A y B construidas, sin desplegar** (4 de diciembre de 2026);
+> C sigue en análisis. Fase 0: enlace por chatbot en `chatbot_booking_link`,
 > pantalla en el paso 12, permiso `Product.features.bookingLink` (solo
 > Premium). Fase A: Google Calendar en modo solicitud (`chatbot_calendar_connection`,
 > `chatbot_booking`, permiso `Product.features.calendarBooking`, solo Premium);
-> la agenda nace apagada y sin cliente OAuth de Google no se puede conectar, así
-> que nada cambia hasta que el negocio la enciende. Mientras no se despliegue,
+> la agenda nace apagada y sin cliente OAuth no se puede conectar, así que nada
+> cambia hasta que el negocio la enciende. Fase B: Outlook / Microsoft 365 como
+> segundo proveedor (`provider`) y modo `bookingMode` solicitud | directa por
+> agenda, detrás del mismo permiso. Mientras no se despliegue,
 > en producción el chatbot **recoge** la petición de cita y se la pasa al
 > negocio para que la confirme. No consulta ni escribe en ninguna agenda.
 >
@@ -117,7 +119,7 @@ pasos**. En modo solicitud, el segundo es del negocio.
 |---|---|---|
 | **0. Enlace de reservas** | El negocio pega su enlace (Calendly, Cal.com, su perfil de Doctoralia…) en el paso 12, y el bot lo ofrece cuando alguien pide cita. El modelo solo marca la oferta; la URL la pega el servidor | **Construida el 04/12/2026, sin desplegar.** Sirve con cualquier herramienta |
 | **A. Google Calendar en modo solicitud** | Consulta huecos reales, propone 2–3 y deja la cita pendiente de que el negocio la confirme. El modelo solo marca `cita`/`reservar`; la lista de huecos y el acuse los escribe el servidor | **Construida el 04/12/2026, sin desplegar ni probar contra Google** (falta el cliente OAuth y su verificación). Pantalla de solicitudes en `/portal/citas`, fuera del menú |
-| **B. Reserva directa y Outlook / Microsoft 365** | Confirma sin intervención y añade el segundo proveedor | 1–2 semanas |
+| **B. Reserva directa y Outlook / Microsoft 365** | Confirma sin intervención y añade el segundo proveedor. La directa solo confirma si el evento llega al calendario; si no, se queda en solicitud | **Construida el 04/12/2026, sin desplegar ni probar contra Google ni Microsoft** (faltan los dos clientes OAuth y sus verificaciones). Nace en modo solicitud: la directa la elige el negocio en el paso 12 |
 | **C. Recordatorios** | Correo, o WhatsApp con plantillas aprobadas por Meta, mediante un cron nuevo. Hay que añadirlo a `scripts/scheduler.sh`, y la lógica de «¿toca ya?» va en TypeScript | 1 semana |
 
 **Recomendación:** empezar por la fase 0, que es honesta y se puede vender ya

@@ -10,6 +10,7 @@ import { BookingLinkPanel } from '@/components/portal/wizard-steps/BookingLinkPa
 import {
   CalendarBookingPanel,
   type CalendarBookingPanelConnection,
+  type CalendarProviderKey,
 } from '@/components/portal/wizard-steps/CalendarBookingPanel';
 import type { PerfilPaso1 } from '@/lib/wizard-schemas';
 import { getProductCatalog } from '@/lib/catalogs';
@@ -54,7 +55,7 @@ interface WizardStepShellProps {
   /** Citas, fase A (04/12/2026) — solo cuando la tarifa incluye la agenda
    *  (Product.features.calendarBooking). Se pinta en el mismo paso 12, debajo
    *  del enlace. Sin esta prop, el paso 12 es el de la fase 0. */
-  calendar?: { oauthConfigured: boolean; connection: CalendarBookingPanelConnection | null } | null;
+  calendar?: { oauthConfigured: Record<CalendarProviderKey, boolean>; connection: CalendarBookingPanelConnection | null } | null;
 }
 
 const AUTOSAVE_DEBOUNCE_MS = 800;

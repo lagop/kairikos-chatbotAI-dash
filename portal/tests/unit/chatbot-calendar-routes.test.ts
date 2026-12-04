@@ -19,11 +19,15 @@ const m = vi.hoisted(() => ({
   saveCalendarSettings: vi.fn(),
   disconnectCalendar: vi.fn(),
   saveCalendarConnection: vi.fn(),
-  isCalendarOAuthConfigured: vi.fn(),
-  buildCalendarAuthorizationUrl: vi.fn(),
-  exchangeCalendarCode: vi.fn(),
+  calendarOAuthAvailability: vi.fn(),
+  calendarProvider: vi.fn(),
+  isConfigured: vi.fn(),
+  buildAuthorizationUrl: vi.fn(),
+  exchangeCode: vi.fn(),
+  missingScopes: vi.fn(),
+  accountEmail: vi.fn(),
   listWritableCalendars: vi.fn(),
-  getCalendarAccessToken: vi.fn(),
+  getCalendarAccess: vi.fn(),
   decideBooking: vi.fn(),
   connFindUnique: vi.fn(),
 }));
@@ -43,14 +47,24 @@ vi.mock('@/lib/chatbot-calendar', async (importOriginal) => ({
   saveCalendarSettings: (...a: unknown[]) => m.saveCalendarSettings(...a),
   disconnectCalendar: (...a: unknown[]) => m.disconnectCalendar(...a),
   saveCalendarConnection: (...a: unknown[]) => m.saveCalendarConnection(...a),
+  getCalendarAccess: (...a: unknown[]) => m.getCalendarAccess(...a),
 }));
-vi.mock('@/lib/google-calendar', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/lib/google-calendar')>()),
-  isCalendarOAuthConfigured: (...a: unknown[]) => m.isCalendarOAuthConfigured(...a),
-  buildCalendarAuthorizationUrl: (...a: unknown[]) => m.buildCalendarAuthorizationUrl(...a),
-  exchangeCalendarCode: (...a: unknown[]) => m.exchangeCalendarCode(...a),
-  listWritableCalendars: (...a: unknown[]) => m.listWritableCalendars(...a),
-  getCalendarAccessToken: (...a: unknown[]) => m.getCalendarAccessToken(...a),
+// Fase B — las rutas solo hablan con el registro de proveedores. El proveedor
+// falso registra para cuál se pidió (calendarProvider) y lo que se le llamó.
+vi.mock('@/lib/calendar-provider', () => ({
+  calendarOAuthAvailability: (...a: unknown[]) => m.calendarOAuthAvailability(...a),
+  calendarProvider: (name: string) => {
+    m.calendarProvider(name);
+    return {
+      name,
+      isConfigured: (...a: unknown[]) => m.isConfigured(...a),
+      buildAuthorizationUrl: (...a: unknown[]) => m.buildAuthorizationUrl(...a),
+      exchangeCode: (...a: unknown[]) => m.exchangeCode(...a),
+      missingScopes: (...a: unknown[]) => m.missingScopes(...a),
+      accountEmail: (...a: unknown[]) => m.accountEmail(...a),
+      listWritableCalendars: (...a: unknown[]) => m.listWritableCalendars(...a),
+    };
+  },
 }));
 vi.mock('@/lib/chatbot-bookings', () => ({
   decideBooking: (...a: unknown[]) => m.decideBooking(...a),
@@ -60,12 +74,17 @@ vi.mock('@/lib/chatbot-bookings', () => ({
 import * as calendarRoute from '@/app/api/portal/chatbot/calendar/route';
 import * as startRoute from '@/app/api/portal/chatbot/calendar/oauth/start/route';
 import * as callbackRoute from '@/app/api/portal/chatbot/calendar/oauth/callback/route';
+import * as msCallbackRoute from '@/app/api/portal/chatbot/calendar/oauth/microsoft/callback/route';
 import * as decideRoute from '@/app/api/portal/chatbot/bookings/[id]/route';
 import { encodeOAuthState } from '@/lib/seo-oauth-state';
-import { CALENDAR_OAUTH_STATE_COOKIE, CALENDAR_SCOPES } from '@/lib/google-calendar';
+import { CALENDAR_OAUTH_STATE_COOKIE } from '@/lib/calendar-common';
+
+const SCOPES = ['s1', 's2', 's3'];
 
 const ORIGIN = 'https://portal.example';
 const CONNECTION = {
+  provider: 'google',
+  bookingMode: 'solicitud',
   enabled: false,
   calendarId: 'primary',
   calendarName: null,
@@ -74,7 +93,7 @@ const CONNECTION = {
   bufferMinutes: 0,
   horizonDays: 14,
   status: 'active',
-  googleAccountEmail: 'yo@clinica.example',
+  accountEmail: 'yo@clinica.example',
   connectedAt: '2026-12-04T10:00:00.000Z',
 };
 
@@ -93,8 +112,11 @@ beforeEach(() => {
   m.getCalendarPanelState.mockResolvedValue({ allowed: true, connection: CONNECTION });
   m.saveCalendarSettings.mockResolvedValue({ ok: true, changed: true });
   m.disconnectCalendar.mockResolvedValue({ ok: true });
-  m.isCalendarOAuthConfigured.mockResolvedValue(true);
-  m.buildCalendarAuthorizationUrl.mockResolvedValue('https://accounts.google.com/o/oauth2/v2/auth?x=1');
+  m.calendarOAuthAvailability.mockResolvedValue({ google: true, microsoft: false });
+  m.isConfigured.mockResolvedValue(true);
+  m.buildAuthorizationUrl.mockResolvedValue('https://accounts.google.com/o/oauth2/v2/auth?x=1');
+  m.missingScopes.mockImplementation((granted: string[]) => SCOPES.filter((sc) => !granted.includes(sc)));
+  m.accountEmail.mockResolvedValue('yo@clinica.example');
   m.listWritableCalendars.mockResolvedValue({
     ok: true,
     calendars: [{ id: 'yo@clinica.example', name: 'yo@clinica.example', primary: true, timeZone: null }],
@@ -113,11 +135,19 @@ describe('/api/portal/chatbot/calendar', () => {
   });
 
   it('GET: estado del panel y calendarios, sin token en la respuesta', async () => {
-    m.connFindUnique.mockResolvedValue({ refreshTokenCiphertext: Buffer.from('CT') });
-    m.getCalendarAccessToken.mockResolvedValue({ ok: true, accessToken: 'tok' });
+    m.connFindUnique.mockResolvedValue({ id: 'conn_1', provider: 'microsoft', refreshTokenCiphertext: Buffer.from('CT') });
+    m.getCalendarAccess.mockResolvedValue({ ok: true, accessToken: 'tok' });
     const res = await calendarRoute.GET(jsonReq('/api/portal/chatbot/calendar', 'GET'));
     const body = await res.json();
-    expect(body).toMatchObject({ allowed: true, oauthConfigured: true, calendars: [{ id: 'yo@clinica.example', primary: true }] });
+    expect(body).toMatchObject({
+      allowed: true,
+      oauthConfigured: { google: true, microsoft: false },
+      calendars: [{ id: 'yo@clinica.example', primary: true }],
+    });
+    // Los calendarios se piden al proveedor de la conexión, con el acceso
+    // que guarda el token rotado.
+    expect(m.calendarProvider).toHaveBeenCalledWith('microsoft');
+    expect(m.getCalendarAccess).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ connectionId: 'conn_1' }));
     expect(JSON.stringify(body)).not.toContain('refreshToken');
     expect(JSON.stringify(body)).not.toContain('tok');
   });
@@ -130,6 +160,12 @@ describe('/api/portal/chatbot/calendar', () => {
       clientProductId: 'cp1',
       settings: { enabled: true, leadMinutes: 60 },
     });
+  });
+
+  it('PATCH: el modo de reserva (fase B) solo admite solicitud o directa', async () => {
+    expect((await calendarRoute.PATCH(jsonReq('/api/portal/chatbot/calendar', 'PATCH', { bookingMode: 'directa' }))).status).toBe(200);
+    expect(m.saveCalendarSettings.mock.calls[0][1].settings).toEqual({ bookingMode: 'directa' });
+    expect((await calendarRoute.PATCH(jsonReq('/api/portal/chatbot/calendar', 'PATCH', { bookingMode: 'auto' }))).status).toBe(400);
   });
 
   it('PATCH: rechaza campos de más (un clientId incluido) y valores fuera de rango', async () => {
@@ -164,12 +200,17 @@ describe('/api/portal/chatbot/calendar', () => {
 // ---------------------------------------------------------------------------
 
 describe('OAuth: start', () => {
-  const start = () => startRoute.GET(new NextRequest(`${ORIGIN}/api/portal/chatbot/calendar/oauth/start?clientProductId=cp1`));
+  const start = (provider?: string) =>
+    startRoute.GET(
+      new NextRequest(`${ORIGIN}/api/portal/chatbot/calendar/oauth/start?clientProductId=cp1${provider ? `&provider=${provider}` : ''}`),
+    );
 
   it('redirige a Google con el nonce y deja el chatbot en la cookie httpOnly', async () => {
     const res = await start();
     expect(res.headers.get('location')).toBe('https://accounts.google.com/o/oauth2/v2/auth?x=1');
-    const nonce = m.buildCalendarAuthorizationUrl.mock.calls[0][0] as string;
+    // Sin ?provider, Google (como en la fase A).
+    expect(m.calendarProvider).toHaveBeenCalledWith('google');
+    const nonce = m.buildAuthorizationUrl.mock.calls[0][0] as string;
     expect(nonce).toMatch(/^[0-9a-f]{64}$/);
     const cookie = res.cookies.get(CALENDAR_OAUTH_STATE_COOKIE);
     expect(cookie?.httpOnly).toBe(true);
@@ -182,8 +223,17 @@ describe('OAuth: start', () => {
       `${ORIGIN}/portal/wizard/chatbot/12?calendar_error=not_in_plan&clientProductId=cp1`,
     );
     m.getCalendarPanelState.mockResolvedValue({ allowed: true, connection: null });
-    m.isCalendarOAuthConfigured.mockResolvedValue(false);
+    m.isConfigured.mockResolvedValue(false);
     expect((await start()).headers.get('location')).toContain('calendar_error=not_configured');
+  });
+
+  it('fase B: ?provider=microsoft va a Microsoft; un proveedor desconocido no va a ninguno', async () => {
+    m.buildAuthorizationUrl.mockResolvedValue('https://login.microsoftonline.com/common/oauth2/v2.0/authorize?x=1');
+    expect((await start('microsoft')).headers.get('location')).toContain('login.microsoftonline.com');
+    expect(m.calendarProvider).toHaveBeenCalledWith('microsoft');
+    m.calendarProvider.mockClear();
+    expect((await start('yahoo')).headers.get('location')).toContain('calendar_error=unknown_provider');
+    expect(m.calendarProvider).not.toHaveBeenCalled();
   });
 
   it('sin sesión, al login', async () => {
@@ -194,8 +244,8 @@ describe('OAuth: start', () => {
 
 describe('OAuth: callback', () => {
   const NONCE = 'n'.repeat(64);
-  function callback(query: string, cookieCp: string | null = 'cp1') {
-    return callbackRoute.GET(
+  function callback(query: string, cookieCp: string | null = 'cp1', route = callbackRoute) {
+    return route.GET(
       new NextRequest(`${ORIGIN}/api/portal/chatbot/calendar/oauth/callback?${query}`, {
         headers: cookieCp ? { cookie: `${CALENDAR_OAUTH_STATE_COOKIE}=${encodeOAuthState(NONCE, cookieCp)}` } : {},
       }),
@@ -203,30 +253,49 @@ describe('OAuth: callback', () => {
   }
 
   it('guarda la conexión con el calendario principal y vuelve conectado', async () => {
-    m.exchangeCalendarCode.mockResolvedValue({ accessToken: 'at', refreshToken: 'rt', scopes: [...CALENDAR_SCOPES] });
+    m.exchangeCode.mockResolvedValue({ accessToken: 'at', refreshToken: 'rt', scopes: SCOPES });
     const res = await callback(`code=abc&state=${NONCE}`);
     expect(res.headers.get('location')).toBe(`${ORIGIN}/portal/wizard/chatbot/12?calendar=connected&clientProductId=cp1`);
     expect(m.requireInstance).toHaveBeenCalledWith('cp1');
     expect(m.saveCalendarConnection).toHaveBeenCalledWith(expect.anything(), {
       clientId: 'c1',
       clientProductId: 'cp1',
+      provider: 'google',
       refreshToken: 'rt',
-      scopes: [...CALENDAR_SCOPES],
+      scopes: SCOPES,
       calendarId: 'yo@clinica.example',
       calendarName: 'yo@clinica.example',
-      googleAccountEmail: 'yo@clinica.example',
+      accountEmail: 'yo@clinica.example',
     });
     // La cookie de estado se borra al volver.
     expect(res.cookies.get(CALENDAR_OAUTH_STATE_COOKIE)?.value).toBe('');
   });
 
+  it('fase B: la vuelta de Microsoft guarda una conexión de Microsoft', async () => {
+    m.exchangeCode.mockResolvedValue({ accessToken: 'at', refreshToken: 'rt', scopes: SCOPES });
+    m.listWritableCalendars.mockResolvedValue({
+      ok: true,
+      calendars: [{ id: 'AAMkAD', name: 'Calendario', primary: true, timeZone: null }],
+    });
+    m.accountEmail.mockResolvedValue('duena@clinica.onmicrosoft.com');
+    const res = await callback(`code=abc&state=${NONCE}`, 'cp1', msCallbackRoute);
+    expect(res.headers.get('location')).toContain('calendar=connected');
+    expect(m.calendarProvider).toHaveBeenCalledWith('microsoft');
+    expect(m.saveCalendarConnection.mock.calls[0][1]).toMatchObject({
+      provider: 'microsoft',
+      calendarId: 'AAMkAD',
+      calendarName: 'Calendario',
+      accountEmail: 'duena@clinica.onmicrosoft.com',
+    });
+  });
+
   it('un state que no coincide con la cookie es CSRF', async () => {
     expect((await callback('code=abc&state=otro')).headers.get('location')).toContain('calendar_error=csrf');
     expect((await callback(`code=abc&state=${NONCE}`, null)).headers.get('location')).toContain('calendar_error=csrf');
-    expect(m.exchangeCalendarCode).not.toHaveBeenCalled();
+    expect(m.exchangeCode).not.toHaveBeenCalled();
   });
 
-  it('el negocio canceló en Google', async () => {
+  it('el negocio canceló en la pantalla del proveedor', async () => {
     expect((await callback('error=access_denied')).headers.get('location')).toContain('calendar_error=denied');
   });
 
@@ -237,9 +306,9 @@ describe('OAuth: callback', () => {
   });
 
   it('sin refresh token o con permisos desmarcados no se guarda nada', async () => {
-    m.exchangeCalendarCode.mockResolvedValue({ accessToken: 'at', refreshToken: null, scopes: [...CALENDAR_SCOPES] });
+    m.exchangeCode.mockResolvedValue({ accessToken: 'at', refreshToken: null, scopes: SCOPES });
     expect((await callback(`code=abc&state=${NONCE}`)).headers.get('location')).toContain('calendar_error=token_exchange_failed');
-    m.exchangeCalendarCode.mockResolvedValue({ accessToken: 'at', refreshToken: 'rt', scopes: [CALENDAR_SCOPES[0]] });
+    m.exchangeCode.mockResolvedValue({ accessToken: 'at', refreshToken: 'rt', scopes: [SCOPES[0]] });
     expect((await callback(`code=abc&state=${NONCE}`)).headers.get('location')).toContain('calendar_error=missing_scopes');
     expect(m.saveCalendarConnection).not.toHaveBeenCalled();
   });

@@ -3,14 +3,8 @@ import type { PrismaClient } from '@prisma/client';
 import { logError } from './observability';
 import type { BusinessHours } from './recall-hours';
 import { findAvailableSlots, isSlotStillFree, type BusyInterval, type Slot } from './booking-slots';
-import {
-  confirmEvent,
-  deleteEvent,
-  getCalendarAccessToken,
-  insertTentativeEvent,
-  queryBusy,
-} from './google-calendar';
-import { markCalendarTokenRejected, type CalendarForBot } from './chatbot-calendar';
+import { calendarProvider } from './calendar-provider';
+import { getCalendarAccess, type BookingMode, type CalendarForBot } from './chatbot-calendar';
 import { sendBookingRequestEmail } from './booking-request-email';
 
 // =============================================================================
@@ -23,14 +17,18 @@ import { sendBookingRequestEmail } from './booking-request-email';
 //   1. El modelo NO ve el calendario. Cuando alguien quiere cita, marca
 //      `cita` con el servicio (de la lista del paso 3) y, si la persona lo
 //      dice, desde qué día y si prefiere mañana o tarde.
-//   2. El portal pregunta a Google qué está ocupado, calcula los huecos
+//   2. El portal pregunta al calendario qué está ocupado, calcula los huecos
 //      (booking-slots.ts) y AÑADE él la lista numerada debajo del mensaje del
 //      modelo. El modelo no escribe ni una hora.
 //   3. Cuando la persona elige, el modelo marca `reservar` con el número, y
-//      el portal vuelve a preguntar a Google justo antes de apuntarla (dos
+//      el portal vuelve a preguntar al calendario justo antes de apuntarla (dos
 //      personas pueden querer el mismo hueco).
 //   4. Se apunta como SOLICITUD: un evento provisional en el calendario del
 //      negocio y una fila 'solicitada'. La confirma el negocio desde el portal.
+//   5. Fase B — o, si el negocio eligió la reserva DIRECTA, queda confirmada
+//      al momento. Pero solo si el evento llega a su calendario: si el
+//      proveedor falla, se queda en solicitud y la persona lo lee así. «Tu
+//      cita queda confirmada» solo se dice cuando está en la agenda.
 //
 // Por qué NO hay una segunda llamada al modelo con los huecos (el plan la
 // proponía): la lista la escribe el código, así que no puede inventarse una
@@ -284,12 +282,17 @@ export function buildOfferText(input: {
   service: string | null;
   slots: readonly OfferedSlot[];
   matchedPreference: boolean;
+  mode?: BookingMode;
 }): string {
   const head = input.matchedPreference
     ? `Huecos libres${input.service ? ` para ${input.service}` : ''}:`
     : `Con esa preferencia no veo huecos libres. Los primeros que hay${input.service ? ` para ${input.service}` : ''}:`;
   const list = input.slots.map((s, i) => `${i + 1}) ${s.label}`).join('\n');
-  return `${head}\n${list}\n\nDime el número del que prefieras y lo apunto como solicitud; el negocio te la confirmará.`;
+  const ask =
+    input.mode === 'directa'
+      ? 'Dime el número del que prefieras y te la reservo.'
+      : 'Dime el número del que prefieras y lo apunto como solicitud; el negocio te la confirmará.';
+  return `${head}\n${list}\n\n${ask}`;
 }
 
 export const NO_SLOTS_TEXT =
@@ -302,8 +305,16 @@ export function buildRequestedText(label: string, byForm: boolean): string {
   return byForm ? `${base} Déjanos un teléfono o un correo en el formulario para que puedan avisarte.` : base;
 }
 
-export function buildAlreadyRequestedText(label: string): string {
-  return `Ya tengo apuntada tu solicitud para ${label}. El negocio la revisará y te la confirmará.`;
+/** Fase B — reserva directa con el evento ya en la agenda del negocio. */
+export function buildConfirmedText(label: string, byForm: boolean): string {
+  const base = `Listo: tu cita queda confirmada para ${label}.`;
+  return byForm ? `${base} Déjanos un teléfono o un correo en el formulario por si el negocio necesita contactarte.` : base;
+}
+
+export function buildAlreadyRequestedText(label: string, confirmed = false): string {
+  return confirmed
+    ? `Ya tienes la cita confirmada para ${label}.`
+    : `Ya tengo apuntada tu solicitud para ${label}. El negocio la revisará y te la confirmará.`;
 }
 
 /** El texto que el portal añade debajo del del modelo. Si el modelo escribió
@@ -359,7 +370,7 @@ export function findLatestBookingOffer(entries: readonly unknown[], now: Date): 
 }
 
 // ---------------------------------------------------------------------------
-// Con Google (no lanzan)
+// Con el calendario (no lanzan)
 // ---------------------------------------------------------------------------
 
 export interface CalendarTurnContext {
@@ -371,17 +382,14 @@ export interface CalendarTurnContext {
 
 type BusyResult = { ok: true; busy: BusyInterval[]; accessToken: string } | { ok: false };
 
-/** Lo ocupado: lo que dice Google más nuestras propias solicitudes activas.
- *  Las nuestras se suman aunque su evento provisional ya ocupe el hueco en
- *  Google, por si el evento no llegó a crearse. */
+/** Lo ocupado: lo que dice el calendario más nuestras propias citas activas.
+ *  Las nuestras se suman aunque su evento ya ocupe el hueco en el
+ *  calendario, por si el evento no llegó a crearse. */
 async function loadBusy(prisma: PrismaClient, ctx: CalendarTurnContext, from: Date, to: Date): Promise<BusyResult> {
-  const token = await getCalendarAccessToken(ctx.calendar);
-  if (!token.ok) {
-    if (token.tokenRejected) await markCalendarTokenRejected(prisma, ctx.calendar);
-    return { ok: false };
-  }
-  const google = await queryBusy(token.accessToken, ctx.calendar.calendarId, from, to);
-  if (!google.ok) return { ok: false };
+  const token = await getCalendarAccess(prisma, ctx.calendar);
+  if (!token.ok) return { ok: false };
+  const external = await calendarProvider(ctx.calendar.provider).queryBusy(token.accessToken, ctx.calendar.calendarId, from, to);
+  if (!external.ok) return { ok: false };
   const own = await prisma.chatbotBooking.findMany({
     where: {
       clientProductId: ctx.calendar.clientProductId,
@@ -394,7 +402,7 @@ async function loadBusy(prisma: PrismaClient, ctx: CalendarTurnContext, from: Da
   return {
     ok: true,
     accessToken: token.accessToken,
-    busy: [...google.busy, ...own.map((b) => ({ start: b.startsAt, end: b.endsAt }))],
+    busy: [...external.busy, ...own.map((b) => ({ start: b.startsAt, end: b.endsAt }))],
   };
 }
 
@@ -440,7 +448,12 @@ export async function offerCalendarSlots(
     return {
       ok: true,
       offer,
-      text: buildOfferText({ service: offer.service, slots: offer.slots, matchedPreference: chosen.matchedPreference }),
+      text: buildOfferText({
+        service: offer.service,
+        slots: offer.slots,
+        matchedPreference: chosen.matchedPreference,
+        mode: ctx.calendar.bookingMode,
+      }),
     };
   } catch (err) {
     logError('chatbot_bookings.offer_failed', err, { clientProductId: ctx.calendar.clientProductId }, 'warn');
@@ -449,7 +462,8 @@ export async function offerCalendarSlots(
 }
 
 export type RequestBookingResult =
-  | { ok: true; text: string; bookingId: string; created: boolean }
+  /** `status`: 'confirmada' solo en reserva directa con el evento creado. */
+  | { ok: true; text: string; bookingId: string; created: boolean; status: 'solicitada' | 'confirmada' }
   /** El hueco ya no está libre: `text` trae una oferta nueva (o el aviso de
    *  que no hay), y `offer` la oferta a guardar si la hay. */
   | { ok: false; reason: 'slot_taken'; text: string; offer: BookingOffer | null }
@@ -492,9 +506,18 @@ export async function requestCalendarBooking(
         startsAt: slot.start,
         status: { in: ACTIVE_STATUSES },
       },
-      select: { id: true },
+      select: { id: true, status: true },
     });
-    if (mine) return { ok: true, text: buildAlreadyRequestedText(picked.label), bookingId: mine.id, created: false };
+    if (mine) {
+      const confirmed = mine.status === 'confirmada';
+      return {
+        ok: true,
+        text: buildAlreadyRequestedText(picked.label, confirmed),
+        bookingId: mine.id,
+        created: false,
+        status: confirmed ? 'confirmada' : 'solicitada',
+      };
+    }
 
     const buffer = ctx.calendar.bufferMinutes * 60_000;
     const busy = await loadBusy(prisma, ctx, new Date(slot.start.getTime() - buffer), new Date(slot.end.getTime() + buffer));
@@ -532,6 +555,7 @@ export async function requestCalendarBooking(
           startsAt: slot.start,
           endsAt: slot.end,
           timezone: ctx.timezone,
+          calendarProvider: ctx.calendar.provider,
           calendarId: ctx.calendar.calendarId,
         },
         select: { id: true },
@@ -549,19 +573,44 @@ export async function requestCalendarBooking(
       return created;
     });
 
-    // El evento provisional va después de la fila: si Google falla, la
-    // solicitud existe igual (y ocupa el hueco por la comprobación de arriba,
-    // que suma las nuestras), y el negocio la ve en el portal.
-    const event = await insertTentativeEvent(busy.accessToken, ctx.calendar.calendarId, {
-      summary: eventSummary('Solicitud de cita', input.offer.service, input.customerName),
-      description: eventDescription(input.channel, booking.id),
+    // El evento va después de la fila: si el calendario falla, la solicitud
+    // existe igual (y ocupa el hueco por la comprobación de arriba, que suma
+    // las nuestras), y el negocio la ve en el portal.
+    const direct = ctx.calendar.bookingMode === 'directa';
+    const event = await calendarProvider(ctx.calendar.provider).insertEvent(busy.accessToken, ctx.calendar.calendarId, {
+      summary: eventSummary(direct ? 'Cita' : 'Solicitud de cita', input.offer.service, input.customerName),
+      description: eventDescription(input.channel, booking.id, direct),
       start: slot.start,
       end: slot.end,
       timezone: ctx.timezone,
       bookingId: booking.id,
+      confirmed: direct,
     });
+    // Reserva directa: confirmada SOLO si el evento está en la agenda. Si no,
+    // se queda en solicitud (la persona lee «solicitud», el correo lo explica)
+    // y el negocio decide como en la fase A.
+    const confirmed = direct && event.ok;
     if (event.ok) {
-      await prisma.chatbotBooking.update({ where: { id: booking.id }, data: { externalEventId: event.eventId } });
+      if (confirmed) {
+        await prisma.$transaction([
+          prisma.chatbotBooking.update({
+            where: { id: booking.id },
+            data: { externalEventId: event.eventId, status: 'confirmada', decidedAt: ctx.now },
+          }),
+          prisma.chatbotBookingAudit.create({
+            data: {
+              bookingId: booking.id,
+              clientId: ctx.calendar.clientId,
+              action: 'confirmed',
+              fromStatus: 'solicitada',
+              toStatus: 'confirmada',
+              actorId: `bot:${input.channel}`,
+            },
+          }),
+        ]);
+      } else {
+        await prisma.chatbotBooking.update({ where: { id: booking.id }, data: { externalEventId: event.eventId } });
+      }
     } else {
       logError('chatbot_bookings.event_insert_failed', new Error(event.error), { bookingId: booking.id }, 'warn');
     }
@@ -575,9 +624,13 @@ export async function requestCalendarBooking(
       channel: input.channel,
       conversationId: input.conversationId,
       calendarEventCreated: event.ok,
+      confirmed,
+      directModeFellBack: direct && !event.ok,
     });
 
-    return { ok: true, text: buildRequestedText(picked.label, input.byForm), bookingId: booking.id, created: true };
+    return confirmed
+      ? { ok: true, text: buildConfirmedText(picked.label, input.byForm), bookingId: booking.id, created: true, status: 'confirmada' }
+      : { ok: true, text: buildRequestedText(picked.label, input.byForm), bookingId: booking.id, created: true, status: 'solicitada' };
   } catch (err) {
     logError('chatbot_bookings.request_failed', err, { clientProductId: ctx.calendar.clientProductId }, 'warn');
     return { ok: false, reason: 'calendar_unavailable', text: CALENDAR_UNAVAILABLE_TEXT };
@@ -598,12 +651,15 @@ const CHANNEL_NAMES: Record<string, string> = {
   instagram: 'Instagram',
 };
 
-function eventDescription(channel: string, bookingId: string): string {
+function eventDescription(channel: string, bookingId: string, direct: boolean): string {
   const base = (process.env.NEXT_PUBLIC_PORTAL_URL || 'https://portal.kairikos.cloud').replace(/\/$/, '');
-  return [
-    `Pedida por el chatbot desde ${CHANNEL_NAMES[channel] ?? channel}. Pendiente de confirmar.`,
-    `Confírmala o recházala en el portal: ${base}/portal/citas#${bookingId}`,
-  ].join('\n');
+  const via = CHANNEL_NAMES[channel] ?? channel;
+  return direct
+    ? [`Reservada por el chatbot desde ${via}. Confirmada.`, `Para cancelarla, en el portal: ${base}/portal/citas#${bookingId}`].join('\n')
+    : [
+        `Pedida por el chatbot desde ${via}. Pendiente de confirmar.`,
+        `Confírmala o recházala en el portal: ${base}/portal/citas#${bookingId}`,
+      ].join('\n');
 }
 
 async function notifyBusiness(
@@ -617,6 +673,8 @@ async function notifyBusiness(
     channel: string;
     conversationId: string;
     calendarEventCreated: boolean;
+    confirmed: boolean;
+    directModeFellBack: boolean;
   },
 ): Promise<void> {
   try {
@@ -648,8 +706,8 @@ export type DecideBookingResult =
   | { ok: false; error: 'not_found' | 'invalid_transition' };
 
 /**
- * Confirmar, rechazar o cancelar. El estado del portal cambia aunque Google
- * falle: la decisión es del negocio y no puede quedarse bloqueada por una
+ * Confirmar, rechazar o cancelar. El estado del portal cambia aunque el
+ * calendario falle: la decisión es del negocio y no puede quedarse bloqueada por una
  * agenda desconectada. En ese caso `calendarSynced: false` y la pantalla le
  * dice que cambie el evento a mano.
  *
@@ -689,6 +747,7 @@ async function syncDecisionToCalendar(
   booking: {
     id: string;
     clientProductId: string;
+    calendarProvider: string;
     calendarId: string;
     externalEventId: string | null;
     serviceName: string | null;
@@ -700,26 +759,25 @@ async function syncDecisionToCalendar(
   try {
     const connection = await prisma.chatbotCalendarConnection.findUnique({ where: { clientProductId: booking.clientProductId } });
     if (!connection || connection.status !== 'active') return false;
-    const token = await getCalendarAccessToken(connection);
-    if (!token.ok) {
-      if (token.tokenRejected) {
-        await markCalendarTokenRejected(prisma, {
-          connectionId: connection.id,
-          clientProductId: connection.clientProductId,
-          clientId: connection.clientId,
-        });
-      }
-      return false;
-    }
+    // El evento está en el proveedor donde se creó. Si el negocio se pasó al
+    // otro después, el token nuevo no puede tocarlo: a mano (calendarSynced
+    // false, y la pantalla lo dice).
+    if (connection.provider !== booking.calendarProvider) return false;
+    const token = await getCalendarAccess(prisma, {
+      ...connection,
+      connectionId: connection.id,
+    });
+    if (!token.ok) return false;
+    const provider = calendarProvider(connection.provider);
     const result =
       target === 'confirmada'
-        ? await confirmEvent(
+        ? await provider.confirmEvent(
             token.accessToken,
             booking.calendarId,
             booking.externalEventId,
             eventSummary('Cita', booking.serviceName, booking.customerName),
           )
-        : await deleteEvent(token.accessToken, booking.calendarId, booking.externalEventId);
+        : await provider.deleteEvent(token.accessToken, booking.calendarId, booking.externalEventId);
     return result.ok;
   } catch (err) {
     logError('chatbot_bookings.sync_decision_failed', err, { bookingId: booking.id }, 'warn');

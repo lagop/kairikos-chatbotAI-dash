@@ -1614,9 +1614,11 @@ model ChatbotCalendarConnection {
   id                     String   @id @default(uuid()) @db.Uuid
   clientProductId        String   @unique @map("client_product_id") @db.Uuid
   clientId               String   @map("client_id")
-  /// 'google'. Outlook sería la fase B.
+  /// 'google' | 'microsoft' (Outlook / Microsoft 365, desde la fase B).
   provider               String   @default("google")
-  googleAccountEmail     String?  @map("google_account_email")
+  /// La cuenta que autorizó, sea del proveedor que sea (en la fase A se
+  /// llamaba google_account_email; la fase B la renombra).
+  accountEmail           String?  @map("account_email")
   /// El calendario donde se miran los huecos y se apuntan las solicitudes.
   /// 'primary' al conectar; el negocio puede elegir otro de los suyos.
   calendarId             String   @default("primary") @map("calendar_id")
@@ -1625,7 +1627,7 @@ model ChatbotCalendarConnection {
   refreshTokenIv         Bytes    @map("refresh_token_iv")
   refreshTokenTag        Bytes    @map("refresh_token_tag")
   scopes                 String[]
-  /// 'active' | 'error' (Google rechazó el token: hay que volver a conectar).
+  /// 'active' | 'error' (el proveedor rechazó el token: hay que volver a conectar).
   status                 String   @default("active")
   lastError              String?  @map("last_error")
   enabled                Boolean  @default(false)
@@ -1634,6 +1636,10 @@ model ChatbotCalendarConnection {
   leadMinutes            Int      @default(120) @map("lead_minutes")
   bufferMinutes          Int      @default(0) @map("buffer_minutes")
   horizonDays            Int      @default(14) @map("horizon_days")
+  /// Fase B. 'solicitud' (la confirma el negocio desde /portal/citas) |
+  /// 'directa' (queda confirmada al momento, solo si el evento llega al
+  /// calendario). Nace en 'solicitud': la reserva directa la elige el negocio.
+  bookingMode            String   @default("solicitud") @map("booking_mode")
 
   connectedAt DateTime @default(now()) @map("connected_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
@@ -1676,23 +1682,27 @@ model ChatbotCalendarAudit {
 // salud): servicio elegido de la lista del paso 3 y el nombre si lo dio. El
 // contacto está en la conversación (conversationId), no se copia aquí.
 model ChatbotBooking {
-  id              String    @id @default(uuid()) @db.Uuid
-  clientProductId String    @map("client_product_id") @db.Uuid
-  clientId        String    @map("client_id")
-  conversationId  String?   @map("conversation_id")
-  channel         String?
-  status          String    @default("solicitada")
-  serviceName     String?   @map("service_name")
-  customerName    String?   @map("customer_name")
-  startsAt        DateTime  @map("starts_at")
-  endsAt          DateTime  @map("ends_at")
-  timezone        String
-  calendarId      String    @map("calendar_id")
-  /// El id del evento en Google. NULL si el evento no llegó a crearse.
-  externalEventId String?   @map("external_event_id")
-  decidedAt       DateTime? @map("decided_at")
-  createdAt       DateTime  @default(now()) @map("created_at")
-  updatedAt       DateTime  @updatedAt @map("updated_at")
+  id               String    @id @default(uuid()) @db.Uuid
+  clientProductId  String    @map("client_product_id") @db.Uuid
+  clientId         String    @map("client_id")
+  conversationId   String?   @map("conversation_id")
+  channel          String?
+  status           String    @default("solicitada")
+  serviceName      String?   @map("service_name")
+  customerName     String?   @map("customer_name")
+  startsAt         DateTime  @map("starts_at")
+  endsAt           DateTime  @map("ends_at")
+  timezone         String
+  /// Fase B. El proveedor de la agenda donde está el evento ('google' |
+  /// 'microsoft'). Si el negocio reconecta con el otro, el evento viejo ya no
+  /// se puede tocar con el token nuevo: decideBooking lo detecta por aquí.
+  calendarProvider String    @default("google") @map("calendar_provider")
+  calendarId       String    @map("calendar_id")
+  /// El id del evento en el calendario. NULL si el evento no llegó a crearse.
+  externalEventId  String?   @map("external_event_id")
+  decidedAt        DateTime? @map("decided_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
 
   clientProduct ClientProduct         @relation(fields: [clientProductId], references: [id], onDelete: Cascade)
   client        ChatbotClient         @relation(fields: [clientId], references: [id], onDelete: Cascade)

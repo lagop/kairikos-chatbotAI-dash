@@ -27,7 +27,7 @@ import { WizardStepShell } from '@/components/portal/WizardStepShell';
 import { getDevMockClientById } from '@/lib/portal-data';
 import { getBookingLinkSettings } from '@/lib/chatbot-booking-link';
 import { getCalendarPanelState } from '@/lib/chatbot-calendar';
-import { isCalendarOAuthConfigured } from '@/lib/google-calendar';
+import { calendarOAuthAvailability } from '@/lib/calendar-provider';
 
 // =============================================================================
 // WP-16 — product-scoped wizard step page. Adapted from the pre-WP-16
@@ -218,7 +218,7 @@ export default async function WizardStepPage(props: PageProps) {
     readLatestStepsForClient(prisma, resolved.clientId, CHATBOT_PRODUCT_CODE, chatbot.clientProductId),
     getBookingLinkSettings(prisma, chatbot.clientProductId),
     getCalendarPanelState(prisma, chatbot.clientProductId),
-    isCalendarOAuthConfigured().catch(() => false),
+    calendarOAuthAvailability().catch(() => ({ google: false, microsoft: false })),
   ]);
   const bookingLink = booking.allowed ? { url: booking.url } : null;
   const calendar = calendarPanel.allowed ? { oauthConfigured: calendarOAuth, connection: calendarPanel.connection } : null;

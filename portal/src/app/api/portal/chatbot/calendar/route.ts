@@ -3,12 +3,14 @@ import { z } from 'zod';
 import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { requirePortalChatbotInstance } from '@/lib/portal-chatbot-instance';
 import {
+  BOOKING_MODES,
   CALENDAR_SETTINGS_LIMITS as L,
   disconnectCalendar,
+  getCalendarAccess,
   getCalendarPanelState,
   saveCalendarSettings,
 } from '@/lib/chatbot-calendar';
-import { getCalendarAccessToken, isCalendarOAuthConfigured, listWritableCalendars } from '@/lib/google-calendar';
+import { calendarOAuthAvailability, calendarProvider } from '@/lib/calendar-provider';
 import { logError } from '@/lib/observability';
 
 export const dynamic = 'force-dynamic';
@@ -18,7 +20,8 @@ export const runtime = 'nodejs';
 // Citas, fase A (04/12/2026) — /api/portal/chatbot/calendar
 //
 //   GET    estado del paso 12 (y, con conexión, los calendarios elegibles)
-//   PATCH  ajustes: calendario, duración, antelación, margen, horizonte, interruptor
+//   PATCH  ajustes: calendario, duración, antelación, margen, horizonte,
+//          modo (solicitud | directa, fase B) e interruptor
 //   DELETE desconectar (revoca en Google si puede y borra el token)
 //
 // Del propio negocio, sin revisión de operador (igual que el enlace de la
@@ -36,6 +39,7 @@ const PatchSchema = z
     leadMinutes: int(L.leadMinutes),
     bufferMinutes: int(L.bufferMinutes),
     horizonDays: int(L.horizonDays),
+    bookingMode: z.enum(BOOKING_MODES),
   })
   .partial()
   .strict();
@@ -47,7 +51,7 @@ export async function GET(req: NextRequest) {
 
   const [panel, oauthConfigured] = await Promise.all([
     getCalendarPanelState(prisma, auth.clientProductId),
-    isCalendarOAuthConfigured(),
+    calendarOAuthAvailability(),
   ]);
 
   // Los calendarios, solo con una conexión sana: con un token rechazado,
@@ -56,9 +60,9 @@ export async function GET(req: NextRequest) {
   if (panel.connection?.status === 'active') {
     const row = await prisma.chatbotCalendarConnection.findUnique({ where: { clientProductId: auth.clientProductId } });
     if (row) {
-      const token = await getCalendarAccessToken(row);
+      const token = await getCalendarAccess(prisma, { ...row, connectionId: row.id });
       if (token.ok) {
-        const list = await listWritableCalendars(token.accessToken);
+        const list = await calendarProvider(row.provider).listWritableCalendars(token.accessToken);
         if (list.ok) calendars = list.calendars.map(({ id, name, primary }) => ({ id, name, primary }));
       }
     }

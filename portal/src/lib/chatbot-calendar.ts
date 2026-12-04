@@ -1,12 +1,16 @@
 import 'server-only';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { logError } from './observability';
+import { calendarProvider } from './calendar-provider';
 import {
-  CALENDAR_SCOPES,
   encryptCalendarRefreshToken,
-  revokeCalendarToken,
+  isCalendarProviderName,
+  storedTokenParts,
+  type CalendarAccessToken,
+  type CalendarProviderName,
+  type CalendarResult,
   type StoredCalendarToken,
-} from './google-calendar';
+} from './calendar-common';
 
 // =============================================================================
 // Citas, fase A (04/12/2026) — la agenda conectada de UN chatbot y sus ajustes.
@@ -16,17 +20,36 @@ import {
 // Tres puertas, las tres cerradas por defecto, y el bot solo usa la agenda si
 // están abiertas a la vez:
 //   1. la tarifa: Product.features.calendarBooking === true (solo Premium);
-//   2. una conexión con Google en buen estado (status 'active');
+//   2. una conexión en buen estado (status 'active');
 //   3. el interruptor del negocio (`enabled`), que nace apagado: conectar no
 //      basta, primero revisa duración y antelación.
 // Además, el chatbot tiene que tener horario y zona horaria (paso 5): sin
 // ellos no hay forma de saber qué es un hueco, y el bot sigue como siempre.
+//
+// Fase B (04/12/2026): la agenda puede ser de Google o de Outlook / Microsoft
+// 365 (`provider`, ver calendar-provider.ts), y el negocio elige el modo
+// (`bookingMode`): 'solicitud' (la confirma él) o 'directa' (queda confirmada
+// al momento). Las dos cosas detrás de la misma puerta 1: no hay permiso
+// aparte para Outlook ni para la reserva directa.
 //
 // Nada de esto lanza hacia el turno del bot: si algo falla, el bot responde
 // exactamente como antes de que existiera la agenda.
 // =============================================================================
 
 const CHATBOT_PRODUCT_CODE = 'chatbot';
+
+export const BOOKING_MODES = ['solicitud', 'directa'] as const;
+export type BookingMode = (typeof BOOKING_MODES)[number];
+
+/** Texto libre en la columna: cualquier cosa que no sea 'directa' es
+ *  solicitud, el modo prudente. */
+export function toBookingMode(value: unknown): BookingMode {
+  return value === 'directa' ? 'directa' : 'solicitud';
+}
+
+function toProvider(value: unknown): CalendarProviderName {
+  return isCalendarProviderName(value) ? value : 'google';
+}
 
 /** Solo un `true` literal abre la puerta. Ni `"true"` ni `1`. */
 export function isCalendarBookingInPlan(features: Prisma.JsonValue | null | undefined): boolean {
@@ -35,8 +58,8 @@ export function isCalendarBookingInPlan(features: Prisma.JsonValue | null | unde
 }
 
 // Límites de los ajustes. Holgados, pero con techo: un horizonte de un año
-// es una consulta enorme a Google en cada turno, y una duración de 0 minutos
-// no es una cita.
+// es una consulta enorme al proveedor en cada turno, y una duración de 0
+// minutos no es una cita.
 export const CALENDAR_SETTINGS_LIMITS = {
   defaultDurationMinutes: { min: 5, max: 480 },
   leadMinutes: { min: 0, max: 7 * 24 * 60 },
@@ -52,17 +75,20 @@ export interface CalendarSettings {
   leadMinutes: number;
   bufferMinutes: number;
   horizonDays: number;
+  bookingMode: BookingMode;
 }
 
 export interface CalendarForBot extends StoredCalendarToken {
   connectionId: string;
   clientProductId: string;
   clientId: string;
+  provider: CalendarProviderName;
   calendarId: string;
   defaultDurationMinutes: number;
   leadMinutes: number;
   bufferMinutes: number;
   horizonDays: number;
+  bookingMode: BookingMode;
 }
 
 /**
@@ -86,11 +112,13 @@ export async function loadCalendarForBot(prisma: PrismaClient, clientProductId: 
       connectionId: row.id,
       clientProductId: row.clientProductId,
       clientId: row.clientId,
+      provider: toProvider(row.provider),
       calendarId: row.calendarId,
       defaultDurationMinutes: row.defaultDurationMinutes,
       leadMinutes: row.leadMinutes,
       bufferMinutes: row.bufferMinutes,
       horizonDays: row.horizonDays,
+      bookingMode: toBookingMode(row.bookingMode),
       refreshTokenCiphertext: row.refreshTokenCiphertext,
       refreshTokenIv: row.refreshTokenIv,
       refreshTokenTag: row.refreshTokenTag,
@@ -101,9 +129,9 @@ export async function loadCalendarForBot(prisma: PrismaClient, clientProductId: 
   }
 }
 
-/** Google dijo invalid_grant: el negocio quitó el acceso o el token de modo
- *  prueba caducó. El bot deja de usar la agenda (status 'error') y el paso 12
- *  pide volver a conectar. Nunca lanza. */
+/** El proveedor dijo invalid_grant: el negocio quitó el acceso o el token
+ *  caducó. El bot deja de usar la agenda (status 'error') y el paso 12 pide
+ *  volver a conectar. Nunca lanza. */
 export async function markCalendarTokenRejected(
   prisma: PrismaClient,
   connection: { connectionId: string; clientProductId: string; clientId: string },
@@ -128,6 +156,48 @@ export async function markCalendarTokenRejected(
   }
 }
 
+/**
+ * Fase B — un access token para esta conexión, con lo que eso arrastra en
+ * cualquier proveedor: si el token fue rechazado, marca la conexión; si el
+ * proveedor rotó el refresh token (Microsoft, siempre), guarda el nuevo
+ * cifrado. Nunca lanza. Todo el que habla con una agenda pasa por aquí.
+ *
+ * Si guardar el token rotado falla, el access token vale igual para este
+ * turno y el refresh token viejo sigue vivo hasta que caduque: se registra y
+ * se sigue (el siguiente uso lo vuelve a intentar).
+ */
+export async function getCalendarAccess(
+  prisma: PrismaClient,
+  connection: StoredCalendarToken & {
+    connectionId: string;
+    clientProductId: string;
+    clientId: string;
+    provider: string;
+  },
+): Promise<CalendarResult<CalendarAccessToken>> {
+  const token = await calendarProvider(connection.provider).getAccessToken(connection);
+  if (!token.ok) {
+    if (token.tokenRejected) await markCalendarTokenRejected(prisma, connection);
+    return token;
+  }
+  if (token.rotatedRefreshToken) {
+    try {
+      const encrypted = encryptCalendarRefreshToken(token.rotatedRefreshToken);
+      await prisma.chatbotCalendarConnection.update({
+        where: { id: connection.connectionId },
+        data: {
+          refreshTokenCiphertext: encrypted.ciphertext,
+          refreshTokenIv: encrypted.iv,
+          refreshTokenTag: encrypted.tag,
+        },
+      });
+    } catch (err) {
+      logError('chatbot_calendar.rotate_token_failed', err, { connectionId: connection.connectionId }, 'warn');
+    }
+  }
+  return { ok: true, accessToken: token.accessToken };
+}
+
 // ---------------------------------------------------------------------------
 // Lo que ve y guarda el negocio (paso 12)
 // ---------------------------------------------------------------------------
@@ -136,8 +206,9 @@ export interface CalendarPanelState {
   /** La tarifa lo incluye. Sin esto, el paso 12 no enseña la agenda. */
   allowed: boolean;
   connection: null | (CalendarSettings & {
+    provider: CalendarProviderName;
     status: string;
-    googleAccountEmail: string | null;
+    accountEmail: string | null;
     connectedAt: string;
   });
 }
@@ -161,6 +232,7 @@ export async function getCalendarPanelState(prisma: PrismaClient, clientProductI
       allowed: true,
       connection: row
         ? {
+            provider: toProvider(row.provider),
             enabled: row.enabled,
             calendarId: row.calendarId,
             calendarName: row.calendarName,
@@ -168,8 +240,9 @@ export async function getCalendarPanelState(prisma: PrismaClient, clientProductI
             leadMinutes: row.leadMinutes,
             bufferMinutes: row.bufferMinutes,
             horizonDays: row.horizonDays,
+            bookingMode: toBookingMode(row.bookingMode),
             status: row.status,
-            googleAccountEmail: row.googleAccountEmail,
+            accountEmail: row.accountEmail,
             connectedAt: row.connectedAt.toISOString(),
           }
         : null,
@@ -180,18 +253,24 @@ export async function getCalendarPanelState(prisma: PrismaClient, clientProductI
   }
 }
 
-/** Al volver de Google. Reconectar sobre una conexión existente conserva los
- *  ajustes del negocio (y el interruptor) y solo cambia el token. */
+/**
+ * Al volver del proveedor. Reconectar con el MISMO proveedor conserva los
+ * ajustes del negocio (y el interruptor) y solo cambia el token. Cambiar de
+ * proveedor (de Google a Outlook o al revés) es otra agenda: se apunta su
+ * calendario principal y el interruptor se APAGA, para que el negocio revise
+ * antes de que el bot ofrezca huecos de un calendario que no ha mirado.
+ */
 export async function saveCalendarConnection(
   prisma: PrismaClient,
   input: {
     clientId: string;
     clientProductId: string;
+    provider: CalendarProviderName;
     refreshToken: string;
     scopes: string[];
     calendarId: string;
     calendarName: string | null;
-    googleAccountEmail: string | null;
+    accountEmail: string | null;
   },
 ): Promise<void> {
   const encrypted = encryptCalendarRefreshToken(input.refreshToken);
@@ -203,16 +282,18 @@ export async function saveCalendarConnection(
   await prisma.$transaction(async (tx) => {
     const existing = await tx.chatbotCalendarConnection.findUnique({
       where: { clientProductId: input.clientProductId },
-      select: { id: true, calendarId: true },
+      select: { id: true, calendarId: true, provider: true },
     });
+    const switching = Boolean(existing) && existing!.provider !== input.provider;
     await tx.chatbotCalendarConnection.upsert({
       where: { clientProductId: input.clientProductId },
       create: {
         clientProductId: input.clientProductId,
         clientId: input.clientId,
+        provider: input.provider,
         calendarId: input.calendarId,
         calendarName: input.calendarName,
-        googleAccountEmail: input.googleAccountEmail,
+        accountEmail: input.accountEmail,
         scopes: input.scopes,
         ...token,
       },
@@ -221,7 +302,10 @@ export async function saveCalendarConnection(
         scopes: input.scopes,
         status: 'active',
         lastError: null,
-        googleAccountEmail: input.googleAccountEmail,
+        accountEmail: input.accountEmail,
+        ...(switching
+          ? { provider: input.provider, calendarId: input.calendarId, calendarName: input.calendarName, enabled: false }
+          : {}),
       },
     });
     await tx.chatbotCalendarAudit.create({
@@ -230,11 +314,14 @@ export async function saveCalendarConnection(
         clientId: input.clientId,
         action: 'connected',
         // Metadatos, nunca el token: ver «Nunca metas un secreto en la auditoría».
+        ...(switching ? { before: { provider: existing!.provider, calendarId: existing!.calendarId } } : {}),
         after: {
-          googleAccountEmail: input.googleAccountEmail,
-          calendarId: existing?.calendarId ?? input.calendarId,
-          scopes: input.scopes.filter((s) => (CALENDAR_SCOPES as readonly string[]).includes(s)),
+          provider: input.provider,
+          accountEmail: input.accountEmail,
+          calendarId: existing && !switching ? existing.calendarId : input.calendarId,
+          scopes: input.scopes,
           reconnected: Boolean(existing),
+          ...(switching ? { switchedProvider: true } : {}),
         },
         actorId: `client:${input.clientId}`,
       },
@@ -260,6 +347,7 @@ export function validCalendarSettings(input: SaveCalendarSettingsInput): boolean
     return false;
   }
   if (input.calendarName !== undefined && input.calendarName !== null && input.calendarName.length > 300) return false;
+  if (input.bookingMode !== undefined && !(BOOKING_MODES as readonly string[]).includes(input.bookingMode)) return false;
   return (
     clampOk(input.defaultDurationMinutes, L.defaultDurationMinutes) &&
     clampOk(input.leadMinutes, L.leadMinutes) &&
@@ -276,6 +364,7 @@ const SETTING_KEYS = [
   'leadMinutes',
   'bufferMinutes',
   'horizonDays',
+  'bookingMode',
 ] as const;
 
 export async function saveCalendarSettings(
@@ -314,23 +403,19 @@ export async function saveCalendarSettings(
   });
 }
 
-/** Quita la conexión: revoca el token en Google (si puede) y borra la fila.
- *  Las solicitudes ya creadas se quedan, y sus eventos siguen en el
- *  calendario del negocio, que es suyo. */
+/** Quita la conexión: revoca el token en el proveedor (si puede; Microsoft
+ *  no deja, ver microsoft-calendar.ts) y borra la fila. Las citas ya creadas
+ *  se quedan, y sus eventos siguen en el calendario del negocio, que es suyo. */
 export async function disconnectCalendar(
   prisma: PrismaClient,
   input: { clientId: string; clientProductId: string },
 ): Promise<{ ok: boolean }> {
   const row = await prisma.chatbotCalendarConnection.findUnique({ where: { clientProductId: input.clientProductId } });
   if (!row || row.clientId !== input.clientId) return { ok: false };
-  // Antes de borrar, y sin esperar a que salga bien: si Google no contesta,
-  // el token se queda sin usar y el negocio puede quitar el acceso desde su
-  // cuenta de Google.
-  const revoked = await revokeCalendarToken({
-    ciphertext: Buffer.from(row.refreshTokenCiphertext),
-    iv: Buffer.from(row.refreshTokenIv),
-    tag: Buffer.from(row.refreshTokenTag),
-  });
+  // Antes de borrar, y sin esperar a que salga bien: si el proveedor no
+  // contesta, el token se queda sin usar y el negocio puede quitar el acceso
+  // desde su cuenta.
+  const revoked = await calendarProvider(row.provider).revokeToken(storedTokenParts(row));
   await prisma.$transaction([
     prisma.chatbotCalendarConnection.delete({ where: { id: row.id } }),
     prisma.chatbotCalendarAudit.create({
@@ -338,8 +423,8 @@ export async function disconnectCalendar(
         clientProductId: input.clientProductId,
         clientId: input.clientId,
         action: 'disconnected',
-        before: { googleAccountEmail: row.googleAccountEmail, calendarId: row.calendarId, enabled: row.enabled },
-        after: { revokedAtGoogle: revoked },
+        before: { provider: row.provider, accountEmail: row.accountEmail, calendarId: row.calendarId, enabled: row.enabled },
+        after: { revokedAtProvider: revoked },
         actorId: `client:${input.clientId}`,
       },
     }),
