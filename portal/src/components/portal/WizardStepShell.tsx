@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { PageHeading } from '@/components/portal/PageHeading';
 import { WizardBlockProgress, type WizardBlockProgressStep } from '@/components/portal/WizardBlockProgress';
 import { StepForm, type WizardSavedState } from '@/components/portal/wizard-steps/StepForm';
+import { BookingLinkPanel } from '@/components/portal/wizard-steps/BookingLinkPanel';
 import type { PerfilPaso1 } from '@/lib/wizard-schemas';
 import { getProductCatalog } from '@/lib/catalogs';
 import { withChatbot } from '@/lib/wizard-url';
@@ -39,9 +40,18 @@ interface WizardStepShellProps {
   inheritedFrom?: { field: string; fromProductCode: string }[];
   /** Datos del paso 1 (sector, nombre, idiomas) para los demás pasos. */
   perfilPaso1?: PerfilPaso1 | null;
+  /** Citas, fase 0 (04/12/2026) — solo cuando la tarifa de este chatbot
+   *  incluye el enlace de reservas (Product.features.bookingLink). Entonces el
+   *  paso 12 deja de ser «Próximamente» y enseña BookingLinkPanel, y el paso 11
+   *  enlaza a él. No entra en la barra de progreso: es opcional, y contarlo
+   *  dejaría el bloque «Activación» sin completar a quien no lo use. Sin esta
+   *  prop, el asistente es exactamente el de siempre. */
+  bookingLink?: { url: string | null } | null;
 }
 
 const AUTOSAVE_DEBOUNCE_MS = 800;
+
+const BOOKING_STEP_LABEL = 'Citas: enlace de reservas';
 
 export function WizardStepShell(props: WizardStepShellProps) {
   const router = useRouter();
@@ -65,8 +75,16 @@ export function WizardStepShell(props: WizardStepShellProps) {
 
   const visibleSteps = steps.filter((s) => s.visible && !s.v11Deferred);
   const currentIdx = visibleSteps.findIndex((s) => s.key === stepKey);
-  const prevStep = currentIdx > 0 ? visibleSteps[currentIdx - 1] : null;
-  const nextStep = currentIdx < visibleSteps.length - 1 ? visibleSteps[currentIdx + 1] : null;
+  // Citas, fase 0 — el paso 12 cuelga del último visible, fuera de la barra.
+  const isBookingStep = stepNumber === 12 && !!props.bookingLink;
+  const lastVisible = visibleSteps.length > 0 ? visibleSteps[visibleSteps.length - 1] : null;
+  const prevStep = isBookingStep ? lastVisible : currentIdx > 0 ? visibleSteps[currentIdx - 1] : null;
+  const nextStep =
+    currentIdx >= 0 && currentIdx < visibleSteps.length - 1
+      ? visibleSteps[currentIdx + 1]
+      : props.bookingLink && currentIdx >= 0 && currentIdx === visibleSteps.length - 1
+        ? { key: '12', label: BOOKING_STEP_LABEL }
+        : null;
 
   const stepSaved = props.saved;
   const isSubmitted = stepSaved.status === 'submitted' || stepSaved.status === 'approved';
@@ -166,10 +184,10 @@ export function WizardStepShell(props: WizardStepShellProps) {
     <div className="space-y-6">
       <PageHeading
         eyebrow="Configuración del chatbot"
-        title={stepLabel}
-        description={`Paso ${stepNumber} de ${visibleSteps.length}`}
+        title={isBookingStep ? BOOKING_STEP_LABEL : stepLabel}
+        description={isBookingStep ? 'Opcional' : `Paso ${stepNumber} de ${visibleSteps.length}`}
         actions={
-          visibleForTier && isDatabaseConfigured && !isSubmitted ? (
+          !isBookingStep && visibleForTier && isDatabaseConfigured && !isSubmitted ? (
             <span
               aria-live="polite"
               className={`inline-flex items-center gap-1.5 text-xs font-medium ${
@@ -222,7 +240,13 @@ export function WizardStepShell(props: WizardStepShellProps) {
         </div>
       ) : null}
 
-      {props.v11Deferred ? (
+      {isBookingStep ? (
+        <BookingLinkPanel
+          clientProductId={clientProductId}
+          initialUrl={props.bookingLink?.url ?? null}
+          isDatabaseConfigured={isDatabaseConfigured}
+        />
+      ) : props.v11Deferred ? (
         <div className="card space-y-4">
           <div className="rounded-xl border border-kairikos-accent/20 bg-kairikos-accent/5 p-6 text-center">
             <p className="text-lg font-semibold text-kairikos-accent">Próximamente</p>

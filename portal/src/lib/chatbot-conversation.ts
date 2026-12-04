@@ -10,6 +10,7 @@ import { logError } from './observability';
 import { consumeMessageAllowance } from './chatbot-usage';
 import { notifyChatbotCapReached } from './chatbot-cap-email';
 import { isReservedSessionId } from './conversation-session-id';
+import { loadBookingLinkForBot, withBookingLink } from './chatbot-booking-link';
 
 // =============================================================================
 // Fase 1.2 — orquestación de un turno de conversación.
@@ -316,9 +317,15 @@ export async function replyToIncomingMessage(
   // son dos consultas independientes y encadenarlas solo añadiría latencia
   // a un turno de conversación que una persona está esperando.
   // retrieveKnowledge nunca lanza; sin base de conocimiento devuelve [].
-  const [context, knowledge] = await Promise.all([
+  //
+  // Citas, fase 0 (04/12/2026) — el enlace de reservas va en el mismo
+  // Promise.all. Es de UN chatbot, así que sin instancia no se busca.
+  // loadBookingLinkForBot nunca lanza: sin enlace, sin permiso o con la
+  // consulta caída devuelve null, y entonces el turno es el de siempre.
+  const [context, knowledge, bookingLink] = await Promise.all([
     buildChatbotContext(prisma, input.clientId, input.instance),
     retrieveKnowledge(prisma, input.clientId, input.message, undefined, input.instance?.clientProductId ?? null),
+    input.instance ? loadBookingLinkForBot(prisma, input.instance.clientProductId) : Promise.resolve(null),
   ]);
 
   const generated = await generateBotReply({
@@ -330,6 +337,7 @@ export async function replyToIncomingMessage(
     knowledge,
     ...(input.visitorContext ? { visitorContext: input.visitorContext } : {}),
     ...(input.contactCapture ? { contactCapture: input.contactCapture } : {}),
+    ...(bookingLink ? { bookingLink } : {}),
   });
 
   // El aviso de privacidad de los datos de contacto (contact-notice.ts). Se
@@ -342,6 +350,13 @@ export async function replyToIncomingMessage(
   let contactNoticeShownAt: Date | null = null;
   let reply = generated.ok && !('skipped' in generated) ? generated.reply : '';
   if (generated.ok && !('skipped' in generated)) {
+    // El enlace lo pega el servidor, nunca el modelo (ver
+    // chatbot-booking-link.ts). Antes del aviso de contacto, que va siempre
+    // el último. Si el modelo marca la oferta pero este chatbot no tiene
+    // enlace, no pasa nada: no hay URL que añadir.
+    if (bookingLink && generated.offerBookingLink) {
+      reply = withBookingLink(reply, bookingLink);
+    }
     if (input.contactCapture === 'form') {
       askContact = contactRequested || generated.escalate;
     } else if (contactRequested && !existing?.contactNoticeShownAt) {

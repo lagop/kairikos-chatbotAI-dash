@@ -28,6 +28,7 @@ import {
   restorePrefill,
   isChatbotReplyConfigured,
   tratamientoPorIdioma,
+  BOOKING_LINK_RULE,
 } from '@/lib/chatbot-reply-ai';
 import type { BotConfig } from '@/lib/chatbot-config';
 
@@ -502,5 +503,82 @@ describe('buildSystemPrompt — contexto de la visita (widget v2)', () => {
   it('sin contexto, el prompt es exactamente el de antes', () => {
     expect(promptWithContext(undefined)).toBe(promptFor(config, now));
     expect(promptWithContext(null)).toBe(promptFor(config, now));
+  });
+});
+
+// =============================================================================
+// Citas, fase 0 (04/12/2026) — el enlace de reservas.
+//
+// Sin enlace, el prompt tiene que ser el MISMO texto que antes de que esto
+// existiera: es lo que garantiza que los chatbots de hoy (la cuenta interna
+// que usa el revisor de Meta incluida) contestan igual. Por eso se compara
+// el texto entero, no un `not.toContain`.
+// =============================================================================
+
+describe('citas, fase 0 — enlace de reservas', () => {
+  const NOW = new Date('2026-09-07T10:00:00Z');
+  const LINK = 'https://cal.com/clinica-orly';
+  const base = { businessName: 'Clínica Orly', config: makeConfig(), history: [], message: 'quiero cita', now: NOW };
+  const schedule = resolveScheduleState(base.config, NOW);
+
+  it('sin enlace (ausente, null o vacío) el prompt es idéntico al de siempre', () => {
+    const before = buildSystemPrompt(base, schedule);
+    expect(buildSystemPrompt({ ...base, bookingLink: null }, schedule)).toBe(before);
+    expect(buildSystemPrompt({ ...base, bookingLink: undefined }, schedule)).toBe(before);
+    expect(buildSystemPrompt({ ...base, bookingLink: '' }, schedule)).toBe(before);
+    expect(before).not.toContain('offerBookingLink');
+    expect(before).not.toContain(BOOKING_LINK_RULE);
+    // Las tres variantes de contacto también: la regla no se cuela por ningún lado.
+    expect(buildSystemPrompt({ ...base, contactCapture: 'form', bookingLink: null }, schedule)).toBe(
+      buildSystemPrompt({ ...base, contactCapture: 'form' }, schedule),
+    );
+  });
+
+  it('con enlace: la regla y el campo del formato, pero NUNCA la URL', () => {
+    const prompt = buildSystemPrompt({ ...base, bookingLink: LINK }, schedule);
+    expect(prompt).toContain(BOOKING_LINK_RULE);
+    expect(prompt).toContain('"offerBookingLink": boolean}');
+    expect(prompt).not.toContain(LINK);
+    expect(prompt).not.toContain('cal.com');
+  });
+
+  it('la regla prohíbe escribir enlaces, ofrecer huecos y dar la cita por confirmada', () => {
+    expect(BOOKING_LINK_RULE).toContain('NO escribas ningún enlace');
+    expect(BOOKING_LINK_RULE).toContain('No sabes qué días ni horas están libres');
+    expect(BOOKING_LINK_RULE).toContain('nunca digas que la cita queda reservada o confirmada');
+  });
+
+  it('el resultado del parseo no cambia de forma si el modelo no marca la oferta', () => {
+    expect(parseBotReplyResponse('{"reply":"Hola","escalate":false,"escalateReason":null,"askContact":false}')).toEqual({
+      reply: 'Hola', escalate: false, escalateReason: null, askContact: false,
+    });
+    expect(
+      parseBotReplyResponse('{"reply":"Hola","escalate":false,"escalateReason":null,"askContact":false,"offerBookingLink":false}'),
+    ).toEqual({ reply: 'Hola', escalate: false, escalateReason: null, askContact: false });
+    expect(parseBotReplyResponse('{"reply":"Hola","offerBookingLink":"true"}')).not.toHaveProperty('offerBookingLink');
+  });
+
+  it('la oferta solo cuenta con un `true` de verdad', () => {
+    expect(parseBotReplyResponse('{"reply":"Reserva abajo.","escalate":false,"askContact":false,"offerBookingLink":true}')).toEqual({
+      reply: 'Reserva abajo.', escalate: false, escalateReason: null, askContact: false, offerBookingLink: true,
+    });
+  });
+
+  it('generateBotReply manda la regla al modelo solo con enlace', async () => {
+    mockState.resolveActiveAnthropicCredentials.mockResolvedValue(RESOLVED);
+    mockState.fetch.mockResolvedValue(
+      jsonResponse({ content: [{ type: 'text', text: '"reply":"Reserva abajo.","escalate":false,"escalateReason":null,"askContact":false,"offerBookingLink":true}' }] }),
+    );
+
+    const withLink = await generateBotReply({ ...base, bookingLink: LINK });
+    expect(withLink).toMatchObject({ ok: true, offerBookingLink: true });
+    const sentWith = JSON.parse(mockState.fetch.mock.calls[0][1].body as string) as { system: string };
+    expect(sentWith.system).toContain(BOOKING_LINK_RULE);
+    expect(sentWith.system).not.toContain(LINK);
+
+    await generateBotReply(base);
+    const sentWithout = JSON.parse(mockState.fetch.mock.calls[1][1].body as string) as { system: string };
+    expect(sentWithout.system).not.toContain(BOOKING_LINK_RULE);
+    expect(sentWithout.system).toBe(buildSystemPrompt(base, schedule));
   });
 });

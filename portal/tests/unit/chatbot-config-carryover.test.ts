@@ -79,6 +79,8 @@ interface Db {
   conversations: Row[];
   digests: Row[];
   audits: Row[];
+  /** Citas, fase 0 — opcional: los casos de antes no lo traen. */
+  bookingLinks?: Row[];
 }
 
 function makePrisma(db: Db) {
@@ -123,6 +125,7 @@ function makePrisma(db: Db) {
     chatWebEmbed: makeTable(db.embeds),
     telegramConnection: makeTable(db.telegram),
     metaChannelConnection: makeTable(db.meta),
+    chatbotBookingLink: makeTable((db.bookingLinks ??= [])),
     conversationDigestSchedule: {
       ...makeTable(db.schedules),
       findUnique: async ({ where }: { where: { clientProductId: string } }) =>
@@ -287,6 +290,23 @@ describe('carryOverChatbotConfigOnActivation', () => {
     await carryOverChatbotConfigOnActivation(makePrisma(db) as never, { clientProductId: 'cp_premium', actorId: 'op1' });
     expect(db.steps.find((s) => s.id === 'old')!.clientProductId).toBe('cp_basic');
     expect(db.steps.find((s) => s.id === 's2')!.clientProductId).toBe('cp_premium');
+  });
+
+  it('citas, fase 0: el enlace de reservas sigue al chatbot, y no pisa el que ya tenga el nuevo', async () => {
+    db.bookingLinks = [{ id: 'bl_pro', clientProductId: 'cp_pro', url: 'https://cal.com/clinica' }];
+    const result = await carryOverChatbotConfigOnActivation(makePrisma(db) as never, { clientProductId: 'cp_premium', actorId: 'op1' });
+    expect(result).toMatchObject({ moved: true, counts: { bookingLinks: 1 } });
+    expect(ownersOf(db.bookingLinks)).toEqual(['cp_premium']);
+
+    const other = realCase();
+    other.bookingLinks = [
+      { id: 'bl_pro', clientProductId: 'cp_pro', url: 'https://cal.com/vieja' },
+      { id: 'bl_own', clientProductId: 'cp_premium', url: 'https://cal.com/nueva' },
+    ];
+    const second = await carryOverChatbotConfigOnActivation(makePrisma(other) as never, { clientProductId: 'cp_premium', actorId: 'op1' });
+    expect(second).toMatchObject({ moved: true, counts: { bookingLinks: 0 } });
+    expect(other.bookingLinks.find((r) => r.id === 'bl_own')!.clientProductId).toBe('cp_premium');
+    expect(other.bookingLinks.find((r) => r.id === 'bl_pro')!.clientProductId).toBe('cp_pro');
   });
 
   it('no pisa lo que el chatbot nuevo ya tiene: pasos y widget propios se quedan, lo demás llega', async () => {

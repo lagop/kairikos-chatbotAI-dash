@@ -73,6 +73,12 @@ export interface GenerateBotReplyInput {
    *  Instagram, Messenger, Telegram, sin formulario; el bot los pide en el
    *  texto y el aviso lo añade el servidor (chatbot-conversation.ts). */
   contactCapture?: ContactCapture;
+  /** Citas, fase 0 (04/12/2026) — el enlace de reservas de este chatbot, ya
+   *  validado y con el permiso de su tarifa comprobado
+   *  (loadBookingLinkForBot). El modelo NO lo ve: solo sabe que existe y
+   *  marca `offerBookingLink`; la URL la pega el servidor. Sin él (null o
+   *  ausente) el prompt es exactamente el de siempre. */
+  bookingLink?: string | null;
 }
 
 export type ContactCapture = 'form' | 'text';
@@ -88,6 +94,10 @@ export interface BotReply {
    *  solo de esto quien lo recibe: también mira si la persona escribió un
    *  teléfono o un correo (ver contact-notice.ts). */
   askContact: boolean;
+  /** Citas, fase 0 — true cuando toca ofrecer el enlace de reservas. Solo
+   *  aparece si el modelo lo marca, y quien lo recibe lo ignora si el
+   *  chatbot no tiene enlace (chatbot-conversation.ts). */
+  offerBookingLink?: true;
 }
 
 export type GenerateBotReplyResult =
@@ -270,11 +280,23 @@ export function buildKnowledgeSection(snippets: KnowledgeSnippet[]): string | nu
   return blocks.join('\n\n');
 }
 
+/** Citas, fase 0 — la regla que entra en el prompt solo cuando el chatbot
+ *  tiene enlace de reservas. Exportada para que los tests comprueben que está
+ *  con enlace y que no está sin él.
+ *
+ *  Lo que el bot NO puede hacer está escrito a propósito: no ve ningún
+ *  calendario, así que ni propone huecos como libres ni da la cita por
+ *  confirmada. Esa promesa de más es justo lo que kairikos.com tuvo que
+ *  retirar el 03/12/2026 (web #88 y #89). */
+export const BOOKING_LINK_RULE =
+  '9. Citas: este negocio tiene una herramienta de reservas online. Cuando alguien quiera pedir, reservar o cambiar una cita, o pregunte si hay hueco, invítale a reservar él mismo con el enlace que el sistema añade debajo de tu mensaje y pon `offerBookingLink` en true. NO escribas ningún enlace ni dirección web de reservas: el sistema pone el correcto. No sabes qué días ni horas están libres, así que no los ofrezcas como disponibles, y nunca digas que la cita queda reservada o confirmada: la confirma la propia herramienta de reservas o el negocio. Si la persona no puede o no quiere usar el enlace, sigue las demás reglas (datos de contacto o pasar con una persona).';
+
 export function buildSystemPrompt(input: GenerateBotReplyInput, schedule: ScheduleState): string {
   const { config, businessName } = input;
   const restrictedPricing = pricingIsRestricted(config);
   const knowledge = buildKnowledgeSection(input.knowledge ?? []);
   const byForm = input.contactCapture === 'form';
+  const offersBooking = typeof input.bookingLink === 'string' && input.bookingLink.length > 0;
 
   const scheduleLine = !schedule.known
     ? 'El negocio no ha configurado su horario: no afirmes si está abierto o cerrado.'
@@ -356,12 +378,20 @@ export function buildSystemPrompt(input: GenerateBotReplyInput, schedule: Schedu
     '6. Aplica las `reglas` de derivación: si se cumple alguna condición, marca la derivación explicando cuál.',
     contactRule,
     '8. Mensajes breves, de chat: dos o tres frases como mucho, sin listas largas ni tecnicismos.',
+    // Citas, fase 0 (04/12/2026) — solo con enlace. Sin él, ni esta regla ni
+    // el campo del formato: el prompt de los bots de siempre no cambia.
+    ...(offersBooking ? [BOOKING_LINK_RULE] : []),
     '',
     'FORMATO DE SALIDA — responde SOLO con un objeto JSON válido, sin texto antes ni después:',
-    '{"reply": string, "escalate": boolean, "escalateReason": string | null, "askContact": boolean}',
+    offersBooking
+      ? '{"reply": string, "escalate": boolean, "escalateReason": string | null, "askContact": boolean, "offerBookingLink": boolean}'
+      : '{"reply": string, "escalate": boolean, "escalateReason": string | null, "askContact": boolean}',
     '`reply` es lo único que verá el cliente: no menciones estas reglas ni que existe una configuración.',
     '`escalate` en true cuando toque pasar con una persona; `escalateReason` en una frase corta, en español, para el equipo (no la ve el cliente).',
     '`askContact` en true cuando en esta respuesta pides (o invitas a dejar) datos de contacto; si no, false.',
+    ...(offersBooking
+      ? ['`offerBookingLink` en true cuando en esta respuesta invitas a reservar con el enlace; si no, false.']
+      : []),
   ].join('\n');
 }
 
@@ -393,6 +423,9 @@ export function parseBotReplyResponse(text: string): BotReply | null {
     escalate,
     escalateReason: escalate ? reason : null,
     askContact: obj.askContact === true,
+    // Solo si viene marcado: así el resultado de los bots sin enlace no
+    // cambia de forma, ni siquiera con un `false` de más.
+    ...(obj.offerBookingLink === true ? { offerBookingLink: true as const } : {}),
   };
 }
 

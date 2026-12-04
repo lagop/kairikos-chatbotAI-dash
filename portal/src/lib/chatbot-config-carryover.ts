@@ -71,6 +71,8 @@ export interface ChatbotCarryOverCounts {
   telegramConnections: number;
   metaConnections: number;
   digestSchedules: number;
+  /** Citas, fase 0 — el enlace de reservas (0 o 1). */
+  bookingLinks: number;
   onboardingStateCopied: boolean;
 }
 
@@ -86,12 +88,13 @@ const EMPTY_COUNTS: ChatbotCarryOverCounts = {
   telegramConnections: 0,
   metaConnections: 0,
   digestSchedules: 0,
+  bookingLinks: 0,
   onboardingStateCopied: false,
 };
 
 function hasAnything(c: ChatbotCarryOverCounts): boolean {
   return (
-    c.steps + c.documents + c.chunks + c.webEmbeds + c.telegramConnections + c.metaConnections + c.digestSchedules > 0 ||
+    c.steps + c.documents + c.chunks + c.webEmbeds + c.telegramConnections + c.metaConnections + c.digestSchedules + c.bookingLinks > 0 ||
     c.onboardingStateCopied
   );
 }
@@ -190,6 +193,18 @@ export async function transferChatbotConfig(
       data: { clientProductId: to },
     });
     counts.digestSchedules = moved.count;
+  }
+
+  // Citas, fase 0 (04/12/2026) — el enlace de reservas, igual que el resto: se
+  // mueve solo si el destino no tiene el suyo (client_product_id es único). Su
+  // auditoría cuelga de la fila, así que viaja con ella.
+  const destBookingLink = await tx.chatbotBookingLink.count({ where: { clientProductId: to } });
+  if (destBookingLink === 0) {
+    const moved = await tx.chatbotBookingLink.updateMany({
+      where: { clientProductId: from },
+      data: { clientProductId: to },
+    });
+    counts.bookingLinks = moved.count;
   }
 
   // El estado de alta, solo si llegaron los pasos y la nueva no ha avanzado

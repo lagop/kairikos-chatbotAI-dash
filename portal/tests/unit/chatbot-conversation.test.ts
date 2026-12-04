@@ -20,6 +20,7 @@ const mockState = vi.hoisted(() => ({
   consumeMessageAllowance: vi.fn(),
   clientFindUnique: vi.fn(),
   sendHandoffAlertEmail: vi.fn(),
+  loadBookingLinkForBot: vi.fn(),
 }));
 
 // El aviso de "tienes a alguien esperando". Aquí interesa CUÁNDO se manda,
@@ -48,6 +49,14 @@ vi.mock('@/lib/chatbot-knowledge', () => ({
 // chatbot-usage.test.ts).
 vi.mock('@/lib/chatbot-usage', () => ({
   consumeMessageAllowance: (...a: unknown[]) => mockState.consumeMessageAllowance(...a),
+}));
+
+// Citas, fase 0 — la lectura del enlace se mockea (por defecto, sin enlace:
+// el caso de todos los chatbots de hoy); withBookingLink es la real, porque lo
+// que se prueba es el texto que llega a la persona.
+vi.mock('@/lib/chatbot-booking-link', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/chatbot-booking-link')>()),
+  loadBookingLinkForBot: (...a: unknown[]) => mockState.loadBookingLinkForBot(...a),
 }));
 
 import { replyToIncomingMessage, readTranscriptTurns, dropDanglingRetry, ReservedSessionIdError } from '@/lib/chatbot-conversation';
@@ -102,6 +111,7 @@ beforeEach(() => {
   });
   mockState.clientFindUnique.mockReset().mockResolvedValue({ email: 'duena@clinica.example' });
   mockState.sendHandoffAlertEmail.mockReset().mockResolvedValue({ ok: true, messageId: 'msg_1' });
+  mockState.loadBookingLinkForBot.mockReset().mockResolvedValue(null);
 });
 
 describe('readTranscriptTurns', () => {
@@ -798,5 +808,82 @@ describe('replyToIncomingMessage — aviso de los datos de contacto', () => {
     mockState.generateBotReply.mockResolvedValue({ ok: true, reply: 'Gracias.', escalate: false, escalateReason: null, askContact: false });
     const typed = await replyToIncomingMessage(prismaMock, { ...BASE, channel: 'web', contactCapture: 'form', message: 'soy ana@correo.example' });
     expect(typed).toMatchObject({ askContact: true, reply: 'Gracias.' });
+  });
+});
+
+// =============================================================================
+// Citas, fase 0 (04/12/2026) — el enlace de reservas.
+//
+// Lo primero que se prueba es lo que NO cambia: un chatbot sin enlace (todos
+// los de hoy, incluida la cuenta interna que usa el revisor de Meta) llama al
+// modelo exactamente igual y contesta exactamente lo mismo, aunque el modelo
+// marque `offerBookingLink` por su cuenta.
+// =============================================================================
+
+describe('replyToIncomingMessage — enlace de reservas (citas, fase 0)', () => {
+  const INSTANCE = { clientProductId: 'cp_clinica', tier: 'premium', clientSiteId: 'site_clinica' };
+  const WITH_INSTANCE = { ...BASE, instance: INSTANCE };
+  const LINK = 'https://cal.com/clinica-orly';
+
+  it('sin enlace: el modelo se llama sin `bookingLink` y la respuesta no cambia', async () => {
+    const result = await replyToIncomingMessage(prismaMock, WITH_INSTANCE);
+
+    expect(mockState.loadBookingLinkForBot).toHaveBeenCalledWith(prismaMock, 'cp_clinica');
+    expect(mockState.generateBotReply.mock.calls[0][0]).not.toHaveProperty('bookingLink');
+    expect(result).toMatchObject({ ok: true, reply: 'Claro, ¿qué día te viene bien?' });
+    expect(transcriptOf(mockState.create.mock.calls[0][0])[1].content).toBe('Claro, ¿qué día te viene bien?');
+  });
+
+  it('sin enlace: si el modelo marca la oferta igualmente, no se añade nada', async () => {
+    mockState.generateBotReply.mockResolvedValue({
+      ok: true, reply: 'Puedes reservar en el enlace.', escalate: false, escalateReason: null, askContact: false, offerBookingLink: true,
+    });
+    const result = await replyToIncomingMessage(prismaMock, WITH_INSTANCE);
+    expect((result as { reply: string }).reply).toBe('Puedes reservar en el enlace.');
+  });
+
+  it('sin chatbot conocido (el camino por cliente) ni siquiera se busca', async () => {
+    await replyToIncomingMessage(prismaMock, BASE);
+    expect(mockState.loadBookingLinkForBot).not.toHaveBeenCalled();
+    expect(mockState.generateBotReply.mock.calls[0][0]).not.toHaveProperty('bookingLink');
+  });
+
+  it('con enlace: el modelo lo sabe, y si ofrece reservar el SERVIDOR pega la URL', async () => {
+    mockState.loadBookingLinkForBot.mockResolvedValue(LINK);
+    mockState.generateBotReply.mockResolvedValue({
+      ok: true, reply: 'Puedes reservar tú mismo en el enlace de abajo.', escalate: false, escalateReason: null, askContact: false, offerBookingLink: true,
+    });
+
+    const result = await replyToIncomingMessage(prismaMock, WITH_INSTANCE);
+
+    expect(mockState.generateBotReply).toHaveBeenCalledWith(expect.objectContaining({ bookingLink: LINK }));
+    const reply = (result as { reply: string }).reply;
+    expect(reply).toBe(`Puedes reservar tú mismo en el enlace de abajo.\n\n${LINK}`);
+    // Lo que leyó la persona es lo que queda en el transcript.
+    expect(transcriptOf(mockState.create.mock.calls[0][0])[1].content).toBe(reply);
+  });
+
+  it('con enlace: si el modelo no ofrece reservar, la respuesta va tal cual', async () => {
+    mockState.loadBookingLinkForBot.mockResolvedValue(LINK);
+    const result = await replyToIncomingMessage(prismaMock, WITH_INSTANCE);
+    expect((result as { reply: string }).reply).toBe('Claro, ¿qué día te viene bien?');
+  });
+
+  it('el enlace va antes del aviso de los datos de contacto, que es siempre lo último', async () => {
+    mockState.loadBookingLinkForBot.mockResolvedValue(LINK);
+    mockState.buildChatbotContext.mockResolvedValue({
+      businessName: 'Clínica Orly',
+      welcomeMessage: 'Hola',
+      farewellMessage: null,
+      suggestedPrompts: [],
+      config: { configVersion: 'v1', tier: 'premium', captacion: { texto_consentimiento: 'Acepto la política de privacidad.' } },
+    });
+    mockState.generateBotReply.mockResolvedValue({
+      ok: true, reply: 'Reserva aquí o déjame un teléfono.', escalate: false, escalateReason: null, askContact: true, offerBookingLink: true,
+    });
+
+    const reply = ((await replyToIncomingMessage(prismaMock, WITH_INSTANCE)) as { reply: string }).reply;
+    expect(reply.startsWith(`Reserva aquí o déjame un teléfono.\n\n${LINK}\n\n`)).toBe(true);
+    expect(reply).toContain('Acepto la política de privacidad.');
   });
 });
