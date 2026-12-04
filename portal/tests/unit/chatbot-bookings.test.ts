@@ -61,6 +61,8 @@ import {
   buildOfferText,
   buildRequestedText,
   canTransitionBooking,
+  cancelledByFromActor,
+  listBookingsForClient,
   decideBooking,
   eventSummary,
   findLatestBookingOffer,
@@ -710,5 +712,56 @@ describe('decideBooking', () => {
     const r = await decideBooking(prisma, { clientId: 'c1', bookingId: 'bk_1', decision: 'cancel' });
     expect(r).toMatchObject({ ok: true, status: 'cancelada', customerNotice: null });
     expect(g.notifyBookingCustomer).not.toHaveBeenCalled();
+  });
+});
+
+describe('quién canceló la cita', () => {
+  it('traduce el actor de la auditoría', () => {
+    expect(cancelledByFromActor('bot:whatsapp')).toBe('customer');
+    expect(cancelledByFromActor('bot')).toBe('customer');
+    expect(cancelledByFromActor('client:c1')).toBe('business');
+    expect(cancelledByFromActor('operator:o1')).toBeNull();
+    expect(cancelledByFromActor(null)).toBeNull();
+    expect(cancelledByFromActor(undefined)).toBeNull();
+  });
+
+  function row(over: Record<string, unknown>) {
+    return {
+      id: 'bk',
+      status: 'confirmada',
+      serviceName: null,
+      customerName: null,
+      startsAt: new Date('2026-12-10T09:00:00Z'),
+      endsAt: new Date('2026-12-10T09:30:00Z'),
+      timezone: 'Atlantic/Canary',
+      channel: 'whatsapp',
+      conversationId: 'conv',
+      externalEventId: null,
+      createdAt: new Date('2026-12-04T09:00:00Z'),
+      noticeOutcome: null,
+      reminderOutcome: null,
+      audits: [],
+      ...over,
+    };
+  }
+
+  it('la lista dice quién canceló, sacándolo de la última fila de cancelación', async () => {
+    const findMany = vi.fn().mockResolvedValue([
+      row({ id: 'a', status: 'cancelada', audits: [{ actorId: 'bot:telegram' }] }),
+      row({ id: 'b', status: 'cancelada', audits: [{ actorId: 'client:c1' }] }),
+      row({ id: 'c', status: 'cancelada', audits: [] }),
+      row({ id: 'd', status: 'confirmada' }),
+    ]);
+    const prisma = { chatbotBooking: { findMany } } as never;
+    const list = await listBookingsForClient(prisma, 'c1', new Date('2026-12-04T10:00:00Z'));
+    expect(list.map((b) => [b.id, b.cancelledBy])).toEqual([
+      ['a', 'customer'],
+      ['b', 'business'],
+      ['c', null],
+      ['d', null],
+    ]);
+    expect(findMany.mock.calls[0][0].include).toEqual({
+      audits: { where: { toStatus: 'cancelada' }, orderBy: { changedAt: 'desc' }, take: 1, select: { actorId: true } },
+    });
   });
 });

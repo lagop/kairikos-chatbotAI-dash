@@ -14,6 +14,10 @@ import Link from 'next/link';
 // Fase C: después de decidir, el portal avisa a la persona por su canal
 // (chatbot-booking-notices.ts). Aquí se dice si le llegó o si tiene que avisar
 // el negocio, con los mismos valores de NoticeOutcome repetidos inline.
+//
+// Cancelar desde el chat: una cancelada dice quién la canceló (`cancelledBy`,
+// sacado de la auditoría). Si la canceló la propia persona, no se enseña el
+// «Avísale tú» que pudiera quedar del aviso de la confirmación: ella ya lo sabe.
 // =============================================================================
 
 export interface BookingRequestRow {
@@ -29,6 +33,8 @@ export interface BookingRequestRow {
   hasCalendarEvent: boolean;
   noticeOutcome: string | null;
   reminderOutcome: string | null;
+  /** 'customer' | 'business' | null — ver BookingListItem. */
+  cancelledBy: string | null;
 }
 
 const STATUS_LABEL: Record<string, string> = {
@@ -37,6 +43,14 @@ const STATUS_LABEL: Record<string, string> = {
   rechazada: 'Rechazada',
   cancelada: 'Cancelada',
 };
+
+function statusLabel(row: BookingRequestRow): string {
+  if (row.status === 'cancelada') {
+    if (row.cancelledBy === 'customer') return 'Cancelada por el cliente';
+    if (row.cancelledBy === 'business') return 'Cancelada por ti';
+  }
+  return STATUS_LABEL[row.status] ?? row.status;
+}
 
 const CHANNEL_LABEL: Record<string, string> = {
   web: 'Chat de la web',
@@ -124,7 +138,16 @@ export function BookingRequestsList({ initial }: { initial: BookingRequestRow[] 
         return;
       }
       setRows((all) =>
-        all.map((r) => (r.id === row.id ? { ...r, status: body.status!, noticeOutcome: body.customerNotice ?? r.noticeOutcome } : r)),
+        all.map((r) =>
+          r.id === row.id
+            ? {
+                ...r,
+                status: body.status!,
+                noticeOutcome: body.customerNotice ?? r.noticeOutcome,
+                cancelledBy: body.status === 'cancelada' ? 'business' : r.cancelledBy,
+              }
+            : r,
+        ),
       );
       const notice = noticeText(body.customerNotice ?? null);
       const calendarPart = body.calendarSynced
@@ -154,7 +177,7 @@ export function BookingRequestsList({ initial }: { initial: BookingRequestRow[] 
             <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between">
               <p className="font-semibold text-kairikos-text first-letter:uppercase">{when(row)}</p>
               <span className="text-xs font-medium uppercase tracking-wide text-kairikos-muted">
-                {STATUS_LABEL[row.status] ?? row.status}
+                {statusLabel(row)}
               </span>
             </div>
             <p className="text-sm text-kairikos-muted">
@@ -171,7 +194,10 @@ export function BookingRequestsList({ initial }: { initial: BookingRequestRow[] 
                 Ver la conversación y el contacto →
               </Link>
             ) : null}
-            {!note && row.status !== 'solicitada' && noticeText(row.noticeOutcome)?.kind === 'error' ? (
+            {!note && row.status === 'cancelada' && row.cancelledBy === 'customer' ? (
+              <p className="text-sm text-kairikos-muted">La ha cancelado la propia persona desde el chat. No tienes que avisarle.</p>
+            ) : null}
+            {!note && row.status !== 'solicitada' && row.cancelledBy !== 'customer' && noticeText(row.noticeOutcome)?.kind === 'error' ? (
               <p className="text-sm text-kairikos-danger">{noticeText(row.noticeOutcome)!.text}</p>
             ) : null}
             {note ? (

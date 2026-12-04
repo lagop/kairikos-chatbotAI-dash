@@ -1740,7 +1740,7 @@ model ChatbotBookingAudit {
   action     String
   fromStatus String?  @map("from_status")
   toStatus   String   @map("to_status")
-  /// 'bot' (con channel) | 'client:<clientId>'.
+  /// 'bot:<canal>' (la persona, desde el chat) | 'client:<clientId>' (el negocio, desde el portal).
   actorId    String   @map("actor_id")
   changedAt  DateTime @default(now()) @map("changed_at")
 

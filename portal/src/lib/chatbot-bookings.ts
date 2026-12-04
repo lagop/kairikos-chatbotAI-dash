@@ -743,6 +743,21 @@ export interface BookingListItem {
   /** Fase C — ver chatbot-booking-notices.ts. */
   noticeOutcome: string | null;
   reminderOutcome: string | null;
+  /** Quién la canceló, sacado de su auditoría: la propia persona desde el chat
+   *  ('customer', actor `bot:<canal>`) o el negocio desde el portal
+   *  ('business', actor `client:<id>`). null si no está cancelada o la
+   *  auditoría no lo dice. */
+  cancelledBy: BookingCancelledBy | null;
+}
+
+export type BookingCancelledBy = 'customer' | 'business';
+
+/** El actor de la auditoría, traducido a quién canceló. Puro. */
+export function cancelledByFromActor(actorId: string | null | undefined): BookingCancelledBy | null {
+  if (!actorId) return null;
+  if (actorId === 'bot' || actorId.startsWith('bot:')) return 'customer';
+  if (actorId.startsWith('client:')) return 'business';
+  return null;
 }
 
 /** Las solicitudes de un cliente para la pantalla de citas: las pendientes y
@@ -755,6 +770,16 @@ export async function listBookingsForClient(prisma: PrismaClient, clientId: stri
     },
     orderBy: { startsAt: 'asc' },
     take: 200,
+    // Solo la última fila de cancelación: dice quién la canceló sin otra
+    // columna ni migración. Las no canceladas no traen nada.
+    include: {
+      audits: {
+        where: { toStatus: 'cancelada' },
+        orderBy: { changedAt: 'desc' },
+        take: 1,
+        select: { actorId: true },
+      },
+    },
   });
   return rows.map((r) => ({
     id: r.id,
@@ -770,5 +795,6 @@ export async function listBookingsForClient(prisma: PrismaClient, clientId: stri
     createdAt: r.createdAt.toISOString(),
     noticeOutcome: r.noticeOutcome,
     reminderOutcome: r.reminderOutcome,
+    cancelledBy: r.status === 'cancelada' ? cancelledByFromActor(r.audits[0]?.actorId) : null,
   }));
 }
