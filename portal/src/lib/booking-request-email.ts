@@ -27,6 +27,10 @@ import { notifyFromAddress } from './email-sender';
 // Cancelación desde el chat (después de la fase C) — el mismo correo avisa de
 // que la propia persona canceló su cita (`cancelledByCustomer`) y de si el
 // evento se pudo quitar del calendario.
+//
+// Cambiar de día — con `rescheduleFrom` el correo es de un cambio: «de X a
+// Y». En solicitud explica que confirmar la nueva cancela la vieja y que
+// rechazarla la deja como estaba.
 // =============================================================================
 
 const FROM_ADDRESS = notifyFromAddress();
@@ -69,6 +73,11 @@ export interface SendBookingRequestEmailInput {
   cancelledByCustomer?: boolean;
   /** Con cancelledByCustomer: si el evento se quitó del calendario. */
   calendarEventDeleted?: boolean;
+  /** Cambiar de día: la cita vieja («martes, 9 de diciembre a las 10:00»).
+   *  Con esto el correo es de un cambio, no de una cita nueva. */
+  rescheduleFrom?: string;
+  /** Cambio ya confirmado: qué pasó con el evento de la vieja. */
+  replacedCalendar?: 'deleted' | 'none' | 'failed';
 }
 
 export type SendBookingRequestEmailResult =
@@ -106,6 +115,39 @@ export function buildBookingRequestEmail(vars: Omit<SendBookingRequestEmailInput
   }
 
   const confirmed = vars.confirmed === true;
+
+  if (vars.rescheduleFrom) {
+    const from = vars.rescheduleFrom;
+    const subject = confirmed ? `Cita cambiada: ${vars.label}` : `Solicitud de cambio de cita: ${vars.label}`;
+    const intro = confirmed
+      ? `El chatbot ha cambiado por ${channel} la cita${who} de ${from} a ${vars.label}${what}. La nueva ya está confirmada.`
+      : `El chatbot ha apuntado por ${channel} una solicitud para cambiar la cita${who} de ${from} a ${vars.label}${what}.`;
+    const calendarLine = confirmed
+      ? vars.replacedCalendar === 'failed'
+        ? 'La nueva ya está en tu calendario. Ojo: la anterior no se ha podido quitar; bórrala a mano.'
+        : vars.replacedCalendar === 'deleted'
+          ? 'La nueva ya está en tu calendario y la anterior se ha quitado.'
+          : 'La nueva ya está en tu calendario.'
+      : vars.directModeFellBack
+        ? 'Tienes activada la reserva directa, pero la nueva no se pudo apuntar en tu calendario, así que se ha quedado como solicitud. Confírmala en el portal y apúntala a mano.'
+        : vars.calendarEventCreated
+          ? 'La nueva está en tu calendario como evento provisional hasta que la confirmes.'
+          : 'Ojo: la nueva no se pudo apuntar en tu calendario. Apúntala a mano si la confirmas.';
+    const contactLine = confirmed
+      ? 'La anterior queda cancelada en el portal. No tienes que hacer nada más.'
+      : `Si la confirmas, la de ${from} se cancela sola; si la rechazas, sigue en pie. El chatbot se lo dice por su chat si el canal lo permite.`;
+    return composeEmail(
+      vars.businessName,
+      subject,
+      intro,
+      calendarLine,
+      contactLine,
+      confirmed ? 'Ver tus citas' : 'Confirmar o rechazar',
+      citasUrl,
+      conversationUrl,
+    );
+  }
+
   const subject = confirmed ? `Nueva cita confirmada: ${vars.label}` : `Nueva solicitud de cita: ${vars.label}`;
   const intro = confirmed
     ? `El chatbot ha reservado una cita${who} por ${channel}: ${vars.label}${what}. Ya está confirmada.`

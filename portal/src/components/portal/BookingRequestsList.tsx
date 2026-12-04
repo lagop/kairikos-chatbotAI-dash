@@ -18,6 +18,10 @@ import Link from 'next/link';
 // Cancelar desde el chat: una cancelada dice quién la canceló (`cancelledBy`,
 // sacado de la auditoría). Si la canceló la propia persona, no se enseña el
 // «Avísale tú» que pudiera quedar del aviso de la confirmación: ella ya lo sabe.
+//
+// Cambiar de día: la nueva dice a cuál sustituye (`replaces`) y la vieja sale
+// como «Cambiada de día». Al confirmar la nueva, la ruta devuelve
+// `replacedBookingId` y la vieja se marca aquí sin recargar.
 // =============================================================================
 
 export interface BookingRequestRow {
@@ -33,8 +37,10 @@ export interface BookingRequestRow {
   hasCalendarEvent: boolean;
   noticeOutcome: string | null;
   reminderOutcome: string | null;
-  /** 'customer' | 'business' | null — ver BookingListItem. */
+  /** 'customer' | 'business' | 'rescheduled' | null — ver BookingListItem. */
   cancelledBy: string | null;
+  /** Cambiar de día: la cita que esta sustituye. */
+  replaces: { startsAt: string; timezone: string } | null;
 }
 
 const STATUS_LABEL: Record<string, string> = {
@@ -48,6 +54,7 @@ function statusLabel(row: BookingRequestRow): string {
   if (row.status === 'cancelada') {
     if (row.cancelledBy === 'customer') return 'Cancelada por el cliente';
     if (row.cancelledBy === 'business') return 'Cancelada por ti';
+    if (row.cancelledBy === 'rescheduled') return 'Cambiada de día';
   }
   return STATUS_LABEL[row.status] ?? row.status;
 }
@@ -60,7 +67,7 @@ const CHANNEL_LABEL: Record<string, string> = {
   instagram: 'Instagram',
 };
 
-function when(row: BookingRequestRow): string {
+function when(row: { startsAt: string; timezone: string }): string {
   const opts: Intl.DateTimeFormatOptions = { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' };
   try {
     return new Intl.DateTimeFormat('es-ES', { ...opts, timeZone: row.timezone }).format(new Date(row.startsAt));
@@ -125,6 +132,7 @@ export function BookingRequestsList({ initial }: { initial: BookingRequestRow[] 
         status?: string;
         calendarSynced?: boolean;
         customerNotice?: string | null;
+        replacedBookingId?: string | null;
         error?: string;
       };
       if (!res.ok || !body.status) {
@@ -146,7 +154,9 @@ export function BookingRequestsList({ initial }: { initial: BookingRequestRow[] 
                 noticeOutcome: body.customerNotice ?? r.noticeOutcome,
                 cancelledBy: body.status === 'cancelada' ? 'business' : r.cancelledBy,
               }
-            : r,
+            : r.id === body.replacedBookingId
+              ? { ...r, status: 'cancelada', cancelledBy: 'rescheduled' }
+              : r,
         ),
       );
       const notice = noticeText(body.customerNotice ?? null);
@@ -194,10 +204,24 @@ export function BookingRequestsList({ initial }: { initial: BookingRequestRow[] 
                 Ver la conversación y el contacto →
               </Link>
             ) : null}
+            {row.replaces ? (
+              <p className="text-sm text-kairikos-muted">
+                {row.status === 'solicitada'
+                  ? `Cambio de la cita del ${when(row.replaces)}. Si la confirmas, esa se cancela sola; si la rechazas, sigue en pie.`
+                  : `Sustituye a la cita del ${when(row.replaces)}.`}
+              </p>
+            ) : null}
             {!note && row.status === 'cancelada' && row.cancelledBy === 'customer' ? (
               <p className="text-sm text-kairikos-muted">La ha cancelado la propia persona desde el chat. No tienes que avisarle.</p>
             ) : null}
-            {!note && row.status !== 'solicitada' && row.cancelledBy !== 'customer' && noticeText(row.noticeOutcome)?.kind === 'error' ? (
+            {!note && row.status === 'cancelada' && row.cancelledBy === 'rescheduled' ? (
+              <p className="text-sm text-kairikos-muted">La persona la cambió a otro día desde el chat. No tienes que avisarle.</p>
+            ) : null}
+            {!note &&
+            row.status !== 'solicitada' &&
+            row.cancelledBy !== 'customer' &&
+            row.cancelledBy !== 'rescheduled' &&
+            noticeText(row.noticeOutcome)?.kind === 'error' ? (
               <p className="text-sm text-kairikos-danger">{noticeText(row.noticeOutcome)!.text}</p>
             ) : null}
             {note ? (

@@ -59,6 +59,9 @@ import {
   bookableServices,
   bookingTodayLine,
   buildOfferText,
+  buildRescheduledText,
+  buildRescheduleRequestedText,
+  retireReplacedBooking,
   buildRequestedText,
   canTransitionBooking,
   cancelledByFromActor,
@@ -119,6 +122,7 @@ const db = {
   findMany: vi.fn(),
   findFirst: vi.fn(),
   findUnique: vi.fn(),
+  updateMany: vi.fn(),
   create: vi.fn(),
   update: vi.fn(),
   auditCreate: vi.fn(),
@@ -131,6 +135,7 @@ const prisma = {
     findMany: (...a: unknown[]) => db.findMany(...a),
     findFirst: (...a: unknown[]) => db.findFirst(...a),
     findUnique: (...a: unknown[]) => db.findUnique(...a),
+    updateMany: (...a: unknown[]) => db.updateMany(...a),
     create: (...a: unknown[]) => db.create(...a),
     update: (...a: unknown[]) => db.update(...a),
   },
@@ -154,6 +159,7 @@ beforeEach(() => {
   db.findFirst.mockResolvedValue(null);
   db.create.mockResolvedValue({ id: 'bk_1' });
   db.update.mockResolvedValue({});
+  db.updateMany.mockResolvedValue({ count: 1 });
   db.auditCreate.mockResolvedValue({});
   db.clientFindUnique.mockResolvedValue({ email: 'duena@clinica.example' });
 });
@@ -626,6 +632,7 @@ describe('decideBooking', () => {
       status: 'confirmada',
       calendarSynced: true,
       customerNotice: 'sent_text',
+      replacedBookingId: null,
     });
     expect(db.update.mock.calls[0][0].data).toMatchObject({ status: 'confirmada' });
     expect(db.auditCreate.mock.calls[0][0].data).toMatchObject({
@@ -639,7 +646,7 @@ describe('decideBooking', () => {
 
   it('rechazar borra el evento provisional', async () => {
     const r = await decideBooking(prisma, { clientId: 'c1', bookingId: 'bk_1', decision: 'reject' });
-    expect(r).toEqual({ ok: true, status: 'rechazada', calendarSynced: true, customerNotice: 'sent_text' });
+    expect(r).toEqual({ ok: true, status: 'rechazada', calendarSynced: true, customerNotice: 'sent_text', replacedBookingId: null });
     expect(g.deleteEvent).toHaveBeenCalledWith('tok', 'primary', 'ev_1');
   });
 
@@ -662,7 +669,7 @@ describe('decideBooking', () => {
   it('si el calendario falla, la decisión vale igual y se avisa de que no se sincronizó', async () => {
     g.getCalendarAccess.mockResolvedValue({ ok: false, error: 'invalid_grant', tokenRejected: true });
     const r = await decideBooking(prisma, { clientId: 'c1', bookingId: 'bk_1', decision: 'confirm' });
-    expect(r).toEqual({ ok: true, status: 'confirmada', calendarSynced: false, customerNotice: 'sent_text' });
+    expect(r).toEqual({ ok: true, status: 'confirmada', calendarSynced: false, customerNotice: 'sent_text', replacedBookingId: null });
     expect(db.update).toHaveBeenCalled();
     expect(g.getCalendarAccess).toHaveBeenCalledWith(prisma, expect.objectContaining({ connectionId: 'conn_1', provider: 'google' }));
   });
@@ -670,7 +677,7 @@ describe('decideBooking', () => {
   it('si el negocio se pasó al otro proveedor, el evento viejo no se toca con el token nuevo', async () => {
     db.connectionFindUnique.mockResolvedValue({ ...connection, provider: 'microsoft' });
     const r = await decideBooking(prisma, { clientId: 'c1', bookingId: 'bk_1', decision: 'reject' });
-    expect(r).toEqual({ ok: true, status: 'rechazada', calendarSynced: false, customerNotice: 'sent_text' });
+    expect(r).toEqual({ ok: true, status: 'rechazada', calendarSynced: false, customerNotice: 'sent_text', replacedBookingId: null });
     expect(g.getCalendarAccess).not.toHaveBeenCalled();
     expect(g.deleteEvent).not.toHaveBeenCalled();
   });
@@ -678,14 +685,14 @@ describe('decideBooking', () => {
   it('cancelar una reservada directamente borra su evento', async () => {
     db.findUnique.mockResolvedValue({ ...booking, status: 'confirmada' });
     const r = await decideBooking(prisma, { clientId: 'c1', bookingId: 'bk_1', decision: 'cancel' });
-    expect(r).toEqual({ ok: true, status: 'cancelada', calendarSynced: true, customerNotice: 'sent_text' });
+    expect(r).toEqual({ ok: true, status: 'cancelada', calendarSynced: true, customerNotice: 'sent_text', replacedBookingId: null });
     expect(g.deleteEvent).toHaveBeenCalledWith('tok', 'primary', 'ev_1');
   });
 
   it('sin evento en Google no hay nada que sincronizar', async () => {
     db.findUnique.mockResolvedValue({ ...booking, externalEventId: null });
     const r = await decideBooking(prisma, { clientId: 'c1', bookingId: 'bk_1', decision: 'cancel' });
-    expect(r).toEqual({ ok: true, status: 'cancelada', calendarSynced: false, customerNotice: 'sent_text' });
+    expect(r).toEqual({ ok: true, status: 'cancelada', calendarSynced: false, customerNotice: 'sent_text', replacedBookingId: null });
     expect(g.deleteEvent).not.toHaveBeenCalled();
   });
 
@@ -761,7 +768,234 @@ describe('quién canceló la cita', () => {
       ['d', null],
     ]);
     expect(findMany.mock.calls[0][0].include).toEqual({
-      audits: { where: { toStatus: 'cancelada' }, orderBy: { changedAt: 'desc' }, take: 1, select: { actorId: true } },
+      audits: { where: { toStatus: 'cancelada' }, orderBy: { changedAt: 'desc' }, take: 1, select: { actorId: true, action: true } },
+      replacesBooking: { select: { startsAt: true, timezone: true } },
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Cambiar de día — la reserva que sustituye a otra y la decisión del negocio.
+// ---------------------------------------------------------------------------
+
+describe('cambiar de día', () => {
+  const offer: BookingOffer = {
+    service: 'Limpieza',
+    durationMinutes: 30,
+    createdAt: NOW.toISOString(),
+    slots: [{ start: '2026-12-07T12:00:00.000Z', end: '2026-12-07T12:30:00.000Z', label: 'hoy a las 12:00' }],
+    replaces: { bookingId: 'bk_old', label: 'mañana (martes 8) a las 10:00 (Limpieza)' },
+  };
+  const replaces = { bookingId: 'bk_old', label: 'mañana (martes 8) a las 10:00 (Limpieza)' };
+  const input = {
+    offer,
+    choice: 1,
+    customerName: 'Ana',
+    conversationId: 'conv_1',
+    channel: 'whatsapp',
+    byForm: false,
+    businessName: 'Clínica Orly',
+    replaces,
+  };
+  const old = {
+    id: 'bk_old',
+    clientId: 'c1',
+    clientProductId: 'cp_1',
+    status: 'confirmada',
+    calendarProvider: 'google',
+    calendarId: 'primary',
+    externalEventId: 'ev_old',
+    serviceName: 'Limpieza',
+    customerName: 'Ana',
+    startsAt: d('2026-12-08T10:00:00Z'),
+    timezone: TZ,
+  };
+  const connection = {
+    id: 'conn_1',
+    clientProductId: 'cp_1',
+    clientId: 'c1',
+    provider: 'google',
+    status: 'active',
+    refreshTokenCiphertext: Buffer.alloc(1),
+    refreshTokenIv: Buffer.alloc(1),
+    refreshTokenTag: Buffer.alloc(1),
+  };
+
+  beforeEach(() => {
+    db.findUnique.mockResolvedValue(old);
+    db.connectionFindUnique.mockResolvedValue(connection);
+  });
+
+  it('textos: confirmado, la vieja queda anulada; en solicitud, sigue en pie', () => {
+    expect(buildRescheduledText('hoy a las 12:00', 'mañana a las 10:00', false)).toBe(
+      'Listo: tu cita pasa a hoy a las 12:00. La de mañana a las 10:00 queda anulada.',
+    );
+    expect(buildRescheduleRequestedText('hoy a las 12:00', 'mañana a las 10:00', false)).toBe(
+      'He pedido el cambio de tu cita a hoy a las 12:00. Hasta que el negocio lo confirme, tu cita de mañana a las 10:00 sigue en pie.',
+    );
+  });
+
+  it('en solicitud: la nueva apunta a la vieja y la vieja NO se toca', async () => {
+    const r = await requestCalendarBooking(prisma, ctx(), input);
+    expect(r).toMatchObject({ ok: true, status: 'solicitada', created: true });
+    expect(r.ok && r.text).toBe(
+      'He pedido el cambio de tu cita a hoy a las 12:00. Hasta que el negocio lo confirme, tu cita de mañana (martes 8) a las 10:00 (Limpieza) sigue en pie.',
+    );
+    expect(db.create.mock.calls[0][0].data.replacesBookingId).toBe('bk_old');
+    expect(db.updateMany).not.toHaveBeenCalled();
+    expect(g.deleteEvent).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(g.sendBookingRequestEmail).toHaveBeenCalledTimes(1));
+    expect(g.sendBookingRequestEmail.mock.calls[0][0]).toMatchObject({
+      rescheduleFrom: replaces.label,
+      confirmed: false,
+    });
+    expect(g.sendBookingRequestEmail.mock.calls[0][0].replacedCalendar).toBeUndefined();
+  });
+
+  it('en directa con el evento en la agenda: la vieja se anula en el mismo paso', async () => {
+    const r = await requestCalendarBooking(prisma, ctx({ bookingMode: 'directa' }), input);
+    expect(r).toMatchObject({ ok: true, status: 'confirmada' });
+    expect(r.ok && r.text).toBe(
+      'Listo: tu cita pasa a hoy a las 12:00. La de mañana (martes 8) a las 10:00 (Limpieza) queda anulada.',
+    );
+    // Condicionado al estado leído, auditado como cambio y su evento borrado.
+    expect(db.updateMany).toHaveBeenCalledWith({
+      where: { id: 'bk_old', status: 'confirmada' },
+      data: { status: 'cancelada', decidedAt: NOW },
+    });
+    expect(db.auditCreate.mock.calls.map((c) => c[0].data)).toContainEqual(
+      expect.objectContaining({ bookingId: 'bk_old', action: 'rescheduled', toStatus: 'cancelada', actorId: 'bot:whatsapp' }),
+    );
+    expect(g.deleteEvent).toHaveBeenCalledWith('tok', 'primary', 'ev_old');
+    await vi.waitFor(() => expect(g.sendBookingRequestEmail).toHaveBeenCalledTimes(1));
+    expect(g.sendBookingRequestEmail.mock.calls[0][0]).toMatchObject({ confirmed: true, replacedCalendar: 'deleted' });
+  });
+
+  it('en directa pero el evento nuevo no entra: solicitud, y la vieja sigue en pie', async () => {
+    g.insertEvent.mockResolvedValue({ ok: false, error: 'boom' });
+    const r = await requestCalendarBooking(prisma, ctx({ bookingMode: 'directa' }), input);
+    expect(r).toMatchObject({ ok: true, status: 'solicitada' });
+    expect(r.ok && r.text).toContain('sigue en pie');
+    expect(db.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('si el hueco se ocupó, la oferta nueva sigue siendo un cambio', async () => {
+    g.queryBusy
+      .mockResolvedValueOnce({ ok: true, busy: [{ start: d('2026-12-07T12:00:00Z'), end: d('2026-12-07T12:30:00Z') }] })
+      .mockResolvedValue({ ok: true, busy: [] });
+    const r = await requestCalendarBooking(prisma, ctx(), input);
+    expect(r).toMatchObject({ ok: false, reason: 'slot_taken' });
+    expect(!r.ok && r.reason === 'slot_taken' && r.offer?.replaces).toEqual(replaces);
+  });
+
+  it('sin replaces (la vieja ya no estaba), la nueva va como una cita más', async () => {
+    const r = await requestCalendarBooking(prisma, ctx(), { ...input, replaces: null });
+    expect(r.ok && r.text).toBe(
+      'He apuntado tu solicitud de cita para hoy a las 12:00. Todavía no está confirmada: el negocio la revisará y te la confirmará.',
+    );
+    expect(db.create.mock.calls[0][0].data.replacesBookingId).toBeUndefined();
+  });
+
+  it('retireReplacedBooking no toca una cita de otro cliente, ya cancelada o pasada', async () => {
+    db.findUnique.mockResolvedValueOnce({ ...old, clientId: 'otro' });
+    expect(await retireReplacedBooking(prisma, { bookingId: 'bk_old', clientId: 'c1', actorId: 'bot:web', now: NOW })).toEqual({ retired: false });
+    db.findUnique.mockResolvedValueOnce({ ...old, status: 'cancelada' });
+    expect(await retireReplacedBooking(prisma, { bookingId: 'bk_old', clientId: 'c1', actorId: 'bot:web', now: NOW })).toEqual({ retired: false });
+    db.findUnique.mockResolvedValueOnce({ ...old, startsAt: d('2026-12-01T10:00:00Z') });
+    expect(await retireReplacedBooking(prisma, { bookingId: 'bk_old', clientId: 'c1', actorId: 'bot:web', now: NOW })).toEqual({ retired: false });
+    expect(db.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('retireReplacedBooking: si alguien la cambió a la vez, no se pisa', async () => {
+    db.updateMany.mockResolvedValue({ count: 0 });
+    expect(await retireReplacedBooking(prisma, { bookingId: 'bk_old', clientId: 'c1', actorId: 'bot:web', now: NOW })).toEqual({ retired: false });
+    expect(db.auditCreate).not.toHaveBeenCalled();
+    expect(g.deleteEvent).not.toHaveBeenCalled();
+  });
+
+  describe('el negocio decide un cambio pendiente', () => {
+    const pending = {
+      id: 'bk_new',
+      clientId: 'c1',
+      clientProductId: 'cp_1',
+      status: 'solicitada',
+      calendarProvider: 'google',
+      calendarId: 'primary',
+      externalEventId: 'ev_new',
+      serviceName: 'Limpieza',
+      customerName: 'Ana',
+      startsAt: new Date('2099-01-05T10:00:00Z'),
+      replacesBookingId: 'bk_old',
+    };
+    const oldFuture = { ...old, startsAt: new Date('2099-01-03T10:00:00Z') };
+
+    it('confirmar la nueva anula la vieja, se lo dice a la persona y lo devuelve', async () => {
+      db.findUnique.mockImplementation(async (q: { where: { id: string } }) => (q.where.id === 'bk_new' ? pending : oldFuture));
+      const r = await decideBooking(prisma, { clientId: 'c1', bookingId: 'bk_new', decision: 'confirm' });
+      expect(r).toMatchObject({ ok: true, status: 'confirmada', replacedBookingId: 'bk_old' });
+      expect(db.updateMany).toHaveBeenCalledWith({
+        where: { id: 'bk_old', status: 'confirmada' },
+        data: expect.objectContaining({ status: 'cancelada' }),
+      });
+      expect(db.auditCreate.mock.calls.map((c) => c[0].data)).toContainEqual(
+        expect.objectContaining({ bookingId: 'bk_old', action: 'rescheduled', actorId: 'client:c1' }),
+      );
+      expect(g.deleteEvent).toHaveBeenCalledWith('tok', 'primary', 'ev_old');
+      expect(g.notifyBookingCustomer.mock.calls[0][1]).toMatchObject({ bookingId: 'bk_new', kind: 'confirmed' });
+      expect(g.notifyBookingCustomer.mock.calls[0][1].note).toMatch(/^La de .* queda anulada\.$/);
+    });
+
+    it('rechazar la nueva deja la vieja como estaba, y se lo dice', async () => {
+      db.findUnique.mockImplementation(async (q: { where: { id: string } }) => (q.where.id === 'bk_new' ? pending : oldFuture));
+      const r = await decideBooking(prisma, { clientId: 'c1', bookingId: 'bk_new', decision: 'reject' });
+      expect(r).toMatchObject({ ok: true, status: 'rechazada', replacedBookingId: null });
+      expect(db.updateMany).not.toHaveBeenCalled();
+      expect(g.notifyBookingCustomer.mock.calls[0][1]).toMatchObject({ kind: 'unavailable' });
+      expect(g.notifyBookingCustomer.mock.calls[0][1].note).toMatch(/^Tu cita de .* sigue en pie\.$/);
+    });
+
+    it('si la vieja ya no está activa, confirmar no anula nada ni lo menciona', async () => {
+      db.findUnique.mockImplementation(async (q: { where: { id: string } }) =>
+        q.where.id === 'bk_new' ? pending : { ...oldFuture, status: 'cancelada' },
+      );
+      const r = await decideBooking(prisma, { clientId: 'c1', bookingId: 'bk_new', decision: 'confirm' });
+      expect(r).toMatchObject({ ok: true, replacedBookingId: null });
+      expect(db.updateMany).not.toHaveBeenCalled();
+      expect(g.notifyBookingCustomer.mock.calls[0][1].note).toBeUndefined();
+    });
+  });
+
+  it('la lista marca la vieja como cambiada de día y la nueva dice a cuál sustituye', async () => {
+    db.findMany.mockResolvedValue([
+      {
+        ...old,
+        status: 'cancelada',
+        endsAt: d('2026-12-08T10:30:00Z'),
+        channel: 'whatsapp',
+        conversationId: 'conv_1',
+        createdAt: NOW,
+        noticeOutcome: null,
+        reminderOutcome: null,
+        audits: [{ actorId: 'client:c1', action: 'rescheduled' }],
+        replacesBooking: null,
+      },
+      {
+        ...old,
+        id: 'bk_new',
+        status: 'confirmada',
+        startsAt: d('2026-12-09T10:00:00Z'),
+        endsAt: d('2026-12-09T10:30:00Z'),
+        channel: 'whatsapp',
+        conversationId: 'conv_1',
+        createdAt: NOW,
+        noticeOutcome: null,
+        reminderOutcome: null,
+        audits: [],
+        replacesBooking: { startsAt: d('2026-12-08T10:00:00Z'), timezone: TZ },
+      },
+    ]);
+    const list = await listBookingsForClient(prisma, 'c1', NOW);
+    expect(list[0]).toMatchObject({ cancelledBy: 'rescheduled', replaces: null });
+    expect(list[1]).toMatchObject({ cancelledBy: null, replaces: { startsAt: '2026-12-08T10:00:00.000Z', timezone: TZ } });
   });
 });

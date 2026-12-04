@@ -616,7 +616,8 @@ describe('citas, fase A — agenda conectada', () => {
     expect(prompt).not.toContain('offerBookingLink');
     expect(prompt).toContain('"cita": {"servicio": string | null');
     expect(prompt).toContain('"reservar": {"hueco": number, "nombre": string | null} | null, ');
-    expect(prompt).toContain('"cancelar": {"cita": number | null} | null}');
+    expect(prompt).toContain('"cancelar": {"cita": number | null} | null, ');
+    expect(prompt).toContain('"cambiar": {"cita": number | null, "desde": string | null, "franja": "manana" | "tarde" | null} | null}');
     expect(prompt).toContain('nunca más de uno a la vez');
     expect(prompt).toContain('"Limpieza dental", "Revisión"');
     expect(prompt).toContain('Hoy es lunes, 7 de septiembre de 2026 (2026-09-07)');
@@ -639,10 +640,34 @@ describe('citas, fase A — agenda conectada', () => {
     expect(calendarBookingRule(9, { ...CALENDAR, mode: 'directa' }, false)).toContain('pon `cancelar`');
   });
 
-  it('sin agenda, ni rastro de cancelar en el prompt', () => {
+  it('cambiar: el sistema ofrece, el modelo nunca da la cita por cambiada', () => {
+    const rule = calendarBookingRule(9, CALENDAR, false);
+    expect(rule).toContain('pon `cambiar` con `cita` en null');
+    expect(rule).toContain('Nunca digas tú que la cita está cambiada');
+    // Ya no manda cancelar para cambiar de día.
+    expect(rule).not.toContain('cancélala así');
+  });
+
+  it('sin agenda, ni rastro de cancelar ni de cambiar en el prompt', () => {
     const prompt = buildSystemPrompt({ ...base, bookingLink: LINK }, schedule);
     expect(prompt).not.toContain('cancelar');
+    expect(prompt).not.toContain('cambiar`');
+    expect(prompt).not.toContain('"cambiar"');
     expect(buildSystemPrompt(base, schedule)).not.toContain('cancelar');
+    expect(buildSystemPrompt(base, schedule)).not.toContain('"cambiar"');
+  });
+
+  it('parseBookingFields: cambiar va detrás de cancelar y delante de reservar', () => {
+    expect(parseBookingFields({ cambiar: { cita: null, desde: '2026-12-10', franja: 'tarde' } })).toEqual({
+      cambiar: { cita: null, desde: '2026-12-10', franja: 'tarde' },
+    });
+    expect(parseBookingFields({ cambiar: { cita: 2 }, reservar: { hueco: 1 }, cita: {} })).toEqual({
+      cambiar: { cita: 2, desde: null, franja: null },
+    });
+    expect(parseBookingFields({ cancelar: { cita: null }, cambiar: { cita: 1 } })).toEqual({ cancelar: { cita: null } });
+    expect(parseBookingFields({ cambiar: { cita: 0, desde: 'el jueves', franja: 'noche' } })).toEqual({
+      cambiar: { cita: null, desde: null, franja: null },
+    });
   });
 
   it('parseBookingFields: cancelar gana a los demás, y un número raro solo enseña la lista', () => {

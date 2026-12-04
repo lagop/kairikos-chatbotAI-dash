@@ -26,6 +26,9 @@ const mockState = vi.hoisted(() => ({
   requestCalendarBooking: vi.fn(),
   offerCancellation: vi.fn(),
   cancelBookingFromChat: vi.fn(),
+  offerReschedule: vi.fn(),
+  offerSlotsToReplace: vi.fn(),
+  resolveReplacement: vi.fn(),
 }));
 
 // El aviso de "tienes a alguien esperando". Aquí interesa CUÁNDO se manda,
@@ -86,6 +89,14 @@ vi.mock('@/lib/chatbot-booking-cancel', async (importOriginal) => ({
   cancelBookingFromChat: (...a: unknown[]) => mockState.cancelBookingFromChat(...a),
 }));
 
+// Cambiar de día — sus reglas están en chatbot-booking-reschedule.test.ts;
+// aquí, cuándo se pide y qué viaja a la reserva.
+vi.mock('@/lib/chatbot-booking-reschedule', () => ({
+  offerReschedule: (...a: unknown[]) => mockState.offerReschedule(...a),
+  offerSlotsToReplace: (...a: unknown[]) => mockState.offerSlotsToReplace(...a),
+  resolveReplacement: (...a: unknown[]) => mockState.resolveReplacement(...a),
+}));
+
 import { replyToIncomingMessage, readTranscriptTurns, dropDanglingRetry, ReservedSessionIdError, calendarTurnContext } from '@/lib/chatbot-conversation';
 import { isReservedSessionId } from '@/lib/conversation-session-id';
 
@@ -144,6 +155,9 @@ beforeEach(() => {
   mockState.requestCalendarBooking.mockReset();
   mockState.offerCancellation.mockReset();
   mockState.cancelBookingFromChat.mockReset();
+  mockState.offerReschedule.mockReset();
+  mockState.offerSlotsToReplace.mockReset();
+  mockState.resolveReplacement.mockReset().mockResolvedValue(null);
 });
 
 describe('readTranscriptTurns', () => {
@@ -1132,6 +1146,103 @@ describe('replyToIncomingMessage — agenda conectada (citas, fase A)', () => {
         ...WITH_INSTANCE, channel: 'web', key: { kind: 'exact', externalSessionId: 'sess-web-1' }, contactCapture: 'form',
       });
       expect(mockState.offerCancellation.mock.calls[0][1].scope).toEqual({ kind: 'conversation', conversationId: 'conv_web' });
+    });
+  });
+
+  describe('cambiar de día desde el chat', () => {
+    const REPLACES = { bookingId: 'bk_old', label: 'mañana (martes 8) a las 9:00' };
+    const RESCHEDULE_OFFER = { ...OFFER, replaces: REPLACES };
+    const changeReply = (cita: number | null, desde: string | null = null) => ({
+      ok: true, reply: 'Claro.', escalate: false, escalateReason: null, askContact: false,
+      cambiar: { cita, desde, franja: null },
+    });
+
+    it('`cambiar`: pide la oferta con la identidad del canal y guarda los huecos', async () => {
+      mockState.generateBotReply.mockResolvedValue(changeReply(null, '2026-09-10'));
+      mockState.offerReschedule.mockResolvedValue({ kind: 'slots', text: 'HUECOS', offer: RESCHEDULE_OFFER });
+
+      const result = await replyToIncomingMessage(prismaMock, WITH_INSTANCE);
+
+      expect(mockState.offerReschedule.mock.calls[0][2]).toEqual({
+        scope: { kind: 'person', channel: 'whatsapp', recipient: '34600', sessionPrefix: 'whatsapp-34600-' },
+        list: null,
+        choice: null,
+        preference: { desde: '2026-09-10', franja: null },
+      });
+      expect((result as { reply: string }).reply).toBe('Claro.\n\nHUECOS');
+      expect(transcriptOf(mockState.create.mock.calls[0][0])[1]).toMatchObject({ bookingOffer: RESCHEDULE_OFFER });
+      expect(mockState.requestCalendarBooking).not.toHaveBeenCalled();
+      expect(mockState.offerCancellation).not.toHaveBeenCalled();
+    });
+
+    it('con varias citas guarda la lista, y el número siguiente va contra ella', async () => {
+      const LIST = { createdAt: NOW.toISOString(), items: [{ n: 1, bookingId: 'bk_1', label: 'x' }, { n: 2, bookingId: 'bk_2', label: 'y' }] };
+      mockState.generateBotReply.mockResolvedValue(changeReply(null));
+      mockState.offerReschedule.mockResolvedValue({ kind: 'list', text: 'TUS CITAS', list: LIST });
+      await replyToIncomingMessage(prismaMock, WITH_INSTANCE);
+      expect(transcriptOf(mockState.create.mock.calls[0][0])[1]).toMatchObject({ cancelOffer: LIST });
+
+      mockState.findFirst.mockResolvedValue({
+        id: 'conv_existing', startedAt: new Date('2026-09-07T09:50:00Z'), duration: 60, outcome: null,
+        transcript: [{ role: 'assistant', content: 'TUS CITAS', at: 'x', cancelOffer: LIST }],
+      });
+      mockState.generateBotReply.mockResolvedValue(changeReply(2));
+      mockState.offerReschedule.mockResolvedValue({ kind: 'slots', text: 'HUECOS', offer: RESCHEDULE_OFFER });
+      await replyToIncomingMessage(prismaMock, WITH_INSTANCE);
+      expect(mockState.offerReschedule.mock.calls[1][2]).toMatchObject({ list: LIST, choice: 2 });
+    });
+
+    it('al elegir hueco, la reserva sustituye a la vieja si sigue siendo suya', async () => {
+      mockState.findFirst.mockResolvedValue({
+        id: 'conv_existing', startedAt: new Date('2026-09-07T09:50:00Z'), duration: 60, outcome: null,
+        transcript: [{ role: 'assistant', content: 'HUECOS', at: 'x', bookingOffer: RESCHEDULE_OFFER }],
+      });
+      mockState.generateBotReply.mockResolvedValue({
+        ok: true, reply: 'Hecho.', escalate: false, escalateReason: null, askContact: false, reservar: { hueco: 1, nombre: null },
+      });
+      mockState.resolveReplacement.mockResolvedValue({ bookingId: 'bk_old', label: 'mañana (martes 8) a las 9:00' });
+      mockState.requestCalendarBooking.mockResolvedValue({ ok: true, text: 'CAMBIADA', bookingId: 'bk_new', created: true });
+
+      const result = await replyToIncomingMessage(prismaMock, WITH_INSTANCE);
+
+      expect(mockState.resolveReplacement.mock.calls[0][1]).toMatchObject({
+        clientProductId: 'cp_clinica', bookingId: 'bk_old', scope: { kind: 'person', recipient: '34600' },
+      });
+      expect(mockState.requestCalendarBooking.mock.calls[0][2]).toMatchObject({
+        choice: 1, replaces: { bookingId: 'bk_old', label: 'mañana (martes 8) a las 9:00' },
+      });
+      expect((result as { reply: string }).reply).toBe('Hecho.\n\nCAMBIADA');
+    });
+
+    it('«mejor el jueves» tras una oferta de cambio sigue siendo el cambio', async () => {
+      mockState.findFirst.mockResolvedValue({
+        id: 'conv_existing', startedAt: new Date('2026-09-07T09:50:00Z'), duration: 60, outcome: null,
+        transcript: [{ role: 'assistant', content: 'HUECOS', at: 'x', bookingOffer: RESCHEDULE_OFFER }],
+      });
+      mockState.generateBotReply.mockResolvedValue({
+        ok: true, reply: 'Miro el jueves.', escalate: false, escalateReason: null, askContact: false,
+        cita: { servicio: 'Otra cosa', desde: '2026-09-10', franja: 'tarde' },
+      });
+      mockState.resolveReplacement.mockResolvedValue(REPLACES);
+      mockState.offerSlotsToReplace.mockResolvedValue({ kind: 'slots', text: 'HUECOS JUEVES', offer: RESCHEDULE_OFFER });
+
+      await replyToIncomingMessage(prismaMock, WITH_INSTANCE);
+
+      expect(mockState.offerSlotsToReplace.mock.calls[0][2]).toEqual({
+        replaces: REPLACES,
+        // El servicio y la duración son los de la cita vieja, no lo que diga el modelo.
+        service: { name: 'Limpieza dental', durationMinutes: 45 },
+        preference: { desde: '2026-09-10', franja: 'tarde' },
+      });
+      expect(mockState.offerCalendarSlots).not.toHaveBeenCalled();
+    });
+
+    it('sin agenda, `cambiar` se ignora', async () => {
+      mockState.loadCalendarForBot.mockResolvedValue(null);
+      mockState.generateBotReply.mockResolvedValue(changeReply(null));
+      const result = await replyToIncomingMessage(prismaMock, WITH_INSTANCE);
+      expect((result as { reply: string }).reply).toBe('Claro.');
+      expect(mockState.offerReschedule).not.toHaveBeenCalled();
     });
   });
 

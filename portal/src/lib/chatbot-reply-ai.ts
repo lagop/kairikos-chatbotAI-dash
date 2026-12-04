@@ -117,6 +117,15 @@ export interface BotBookingCancel {
   cita: number | null;
 }
 
+/** La persona quiere cambiar una cita suya de día. `cita` como en
+ *  BotBookingCancel; `desde` y `franja` como en BotBookingSearch, para los
+ *  huecos nuevos. */
+export interface BotBookingReschedule {
+  cita: number | null;
+  desde: string | null;
+  franja: 'manana' | 'tarde' | null;
+}
+
 export type ContactCapture = 'form' | 'text';
 
 export interface BotReply {
@@ -140,6 +149,8 @@ export interface BotReply {
   reservar?: BotBookingChoice;
   /** Cancelación desde el chat — mismas reglas que `cita` y `reservar`. */
   cancelar?: BotBookingCancel;
+  /** Cambiar de día desde el chat — mismas reglas. */
+  cambiar?: BotBookingReschedule;
 }
 
 export type GenerateBotReplyResult =
@@ -351,7 +362,10 @@ export function calendarBookingRule(number: number, calendar: CalendarBookingPro
       : '   - NUNCA escribas días ni horas como disponibles, ni inventes huecos, ni digas que la cita está reservada o confirmada: queda como solicitud y la confirma el negocio. Si no quiere ninguno de los huecos, sigue las demás reglas.',
     // Cancelación desde el chat — en dos pasos, como reservar: primero el
     // sistema enseña sus citas numeradas y solo después se cancela una.
-    '   - Cuando la persona quiera cancelar o anular una cita suya, pon `cancelar` con `cita` en null: el sistema añade debajo sus citas, numeradas. Cuando después diga cuál de ESA lista quiere cancelar, pon `cancelar` con su número en `cita` (si solo había una y dice que sí, el 1). Escribe solo una frase corta, y nunca digas tú que una cita está cancelada: lo dice el sistema debajo, y solo cuando lo está. Si quiere cambiarla a otro día, cancélala así y ofrécele huecos nuevos en otro mensaje.',
+    '   - Cuando la persona quiera cancelar o anular una cita suya, pon `cancelar` con `cita` en null: el sistema añade debajo sus citas, numeradas. Cuando después diga cuál de ESA lista quiere cancelar, pon `cancelar` con su número en `cita` (si solo había una y dice que sí, el 1). Escribe solo una frase corta, y nunca digas tú que una cita está cancelada: lo dice el sistema debajo, y solo cuando lo está.',
+    // Cambiar de día — el sistema enseña la lista o, si solo tiene una, los
+    // huecos para cambiarla; elegir hueco es el `reservar` de siempre.
+    '   - Cuando la persona quiera cambiar una cita suya a otro día u hora, pon `cambiar` con `cita` en null, y `desde` y `franja` como en `cita` si dice cuándo la quiere: el sistema añade debajo sus citas numeradas o, si solo tiene una, los huecos libres para cambiarla. Si le enseñó sus citas, cuando diga cuál pon `cambiar` con su número en `cita`. Si pide otro día para ese mismo cambio, vuelve a poner `cambiar`. Cuando elija uno de los huecos, pon `reservar` como siempre. Nunca digas tú que la cita está cambiada: lo dice el sistema debajo.',
   ].join('\n');
 }
 
@@ -373,6 +387,7 @@ export function buildSystemPrompt(input: GenerateBotReplyInput, schedule: Schedu
           '"cita": {"servicio": string | null, "desde": string | null, "franja": "manana" | "tarde" | null} | null',
           '"reservar": {"hueco": number, "nombre": string | null} | null',
           '"cancelar": {"cita": number | null} | null',
+          '"cambiar": {"cita": number | null, "desde": string | null, "franja": "manana" | "tarde" | null} | null',
         ]
       : []),
   ];
@@ -472,7 +487,7 @@ export function buildSystemPrompt(input: GenerateBotReplyInput, schedule: Schedu
     ...(offersBooking
       ? ['`offerBookingLink` en true cuando en esta respuesta invitas a reservar con el enlace; si no, false.']
       : []),
-    ...(calendar ? ['`cita`, `reservar` y `cancelar` en null cuando no toquen; nunca más de uno a la vez.'] : []),
+    ...(calendar ? ['`cita`, `reservar`, `cancelar` y `cambiar` en null cuando no toquen; nunca más de uno a la vez.'] : []),
   ].join('\n');
 }
 
@@ -524,19 +539,28 @@ function cleanShortText(value: unknown, max: number): string | null {
 
 /** Pura y exportada para probarla sin red. `cancelar` gana a los otros dos:
  *  si la persona quiere cancelar, ofrecerle huecos sería contestar a otra
- *  cosa, y su primer paso solo enseña la lista, no cancela nada. `reservar`
+ *  cosa, y su primer paso solo enseña la lista, no cancela nada. Después
+ *  `cambiar`, que tampoco cambia nada por sí solo (ofrece huecos). `reservar`
  *  gana a `cita`: elegir un hueco es más concreto que buscar otro. */
 export function parseBookingFields(obj: Record<string, unknown>): {
   cita?: BotBookingSearch;
   reservar?: BotBookingChoice;
   cancelar?: BotBookingCancel;
+  cambiar?: BotBookingReschedule;
 } {
+  const listNumber = (v: unknown): number | null =>
+    typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 10 ? v : null;
   const x = obj.cancelar;
   if (x && typeof x === 'object' && !Array.isArray(x)) {
-    const n = (x as Record<string, unknown>).cita;
-    if (typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 10) return { cancelar: { cita: n } };
     // null, ausente o un número raro: no cancela nada, se enseña la lista.
-    return { cancelar: { cita: null } };
+    return { cancelar: { cita: listNumber((x as Record<string, unknown>).cita) } };
+  }
+  const m = obj.cambiar;
+  if (m && typeof m === 'object' && !Array.isArray(m)) {
+    const o = m as Record<string, unknown>;
+    const desde = typeof o.desde === 'string' && ISO_DAY_RE.test(o.desde.trim()) ? o.desde.trim() : null;
+    const franja = o.franja === 'manana' || o.franja === 'tarde' ? o.franja : null;
+    return { cambiar: { cita: listNumber(o.cita), desde, franja } };
   }
   const r = obj.reservar;
   if (r && typeof r === 'object' && !Array.isArray(r)) {

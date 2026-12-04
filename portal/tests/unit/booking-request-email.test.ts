@@ -99,3 +99,28 @@ describe('fase B — reserva directa', () => {
     expect(text).toContain('Confirmar o rechazar:');
   });
 });
+
+describe('la persona cambia su cita de día', () => {
+  const FROM = 'lunes, 8 de diciembre a las 10:00';
+
+  it('en solicitud: de X a Y, y qué pasa al confirmar o rechazar', () => {
+    const { subject, text } = buildBookingRequestEmail({ ...VARS, rescheduleFrom: FROM });
+    expect(subject).toBe('Solicitud de cambio de cita: martes, 9 de diciembre a las 10:00');
+    expect(text).toContain(`una solicitud para cambiar la cita de Ana de ${FROM} a martes, 9 de diciembre a las 10:00 (Limpieza).`);
+    expect(text).toContain(`Si la confirmas, la de ${FROM} se cancela sola; si la rechazas, sigue en pie.`);
+    expect(text).toContain('Confirmar o rechazar:');
+  });
+
+  it('ya confirmada: la anterior se quitó del calendario, o hay que borrarla a mano', () => {
+    const ok = buildBookingRequestEmail({ ...VARS, rescheduleFrom: FROM, confirmed: true, replacedCalendar: 'deleted' });
+    expect(ok.subject).toBe('Cita cambiada: martes, 9 de diciembre a las 10:00');
+    expect(ok.text).toContain('La nueva ya está confirmada.');
+    expect(ok.text).toContain('La nueva ya está en tu calendario y la anterior se ha quitado.');
+    const mal = buildBookingRequestEmail({ ...VARS, rescheduleFrom: FROM, confirmed: true, replacedCalendar: 'failed' });
+    expect(mal.text).toContain('la anterior no se ha podido quitar; bórrala a mano.');
+  });
+
+  it('sin rescheduleFrom, el correo de cita nueva no cambia', () => {
+    expect(buildBookingRequestEmail(VARS).subject).toBe('Nueva solicitud de cita: martes, 9 de diciembre a las 10:00');
+  });
+});

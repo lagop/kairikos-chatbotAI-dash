@@ -30,6 +30,7 @@ import {
   offerCancellation,
   type CancelOffer,
 } from './chatbot-booking-cancel';
+import { offerReschedule, offerSlotsToReplace, resolveReplacement } from './chatbot-booking-reschedule';
 import type { BotConfig } from './chatbot-config';
 
 // =============================================================================
@@ -452,9 +453,33 @@ export async function replyToIncomingMessage(
         reply = appendPortalText(reply, result.text);
         if (result.ok) cancelOffer = result.offer;
       }
+    } else if (calendarTurn && generated.cambiar) {
+      // Cambiar de día (chatbot-booking-reschedule.ts): misma identidad que
+      // cancelar. Solo ofrece: la cita vieja no se toca hasta que la nueva
+      // quede confirmada.
+      const result = await offerReschedule(prisma, calendarTurn, {
+        scope: cancelScopeFor(input.channel, input.key, existing?.id ?? null),
+        list: findLatestCancelOffer(priorTranscript, now),
+        choice: generated.cambiar.cita,
+        preference: { desde: generated.cambiar.desde, franja: generated.cambiar.franja },
+      });
+      reply = appendPortalText(reply, result.text);
+      if (result.kind === 'slots') bookingOffer = result.offer;
+      if (result.kind === 'list') cancelOffer = result.list;
     } else if (calendarTurn && (generated.reservar || generated.cita)) {
       const byForm = input.contactCapture === 'form';
       const lastOffer = findLatestBookingOffer(priorTranscript, now);
+      // Cambiar de día: la oferta vigente sustituye a una cita. Se vuelve a
+      // comprobar que esa cita sigue siendo de esta persona y activa; si ya
+      // no, lo que se reserve va como una cita más.
+      const replaces = lastOffer?.replaces
+        ? await resolveReplacement(prisma, {
+            clientProductId: calendarTurn.calendar.clientProductId,
+            scope: cancelScopeFor(input.channel, input.key, existing?.id ?? null),
+            bookingId: lastOffer.replaces.bookingId,
+            now,
+          })
+        : null;
       if (generated.reservar && lastOffer && existing) {
         const result = await requestCalendarBooking(prisma, calendarTurn, {
           offer: lastOffer,
@@ -464,11 +489,24 @@ export async function replyToIncomingMessage(
           channel: input.channel,
           byForm,
           businessName: context.businessName,
+          replaces,
         });
         reply = appendPortalText(reply, result.text);
         if (!result.ok && result.reason === 'slot_taken') bookingOffer = result.offer;
         if (!result.ok && result.reason === 'invalid_choice') bookingOffer = lastOffer;
         calendarWantsContact = result.ok ? byForm : result.reason === 'calendar_unavailable' && byForm;
+      } else if (replaces && lastOffer) {
+        // Una búsqueda justo después de una oferta de cambio («mejor el
+        // jueves») sigue siendo el cambio, con el servicio y la duración de
+        // la cita vieja.
+        const search = generated.cita ?? { servicio: null, desde: null, franja: null };
+        const result = await offerSlotsToReplace(prisma, calendarTurn, {
+          replaces,
+          service: { name: lastOffer.service, durationMinutes: lastOffer.durationMinutes },
+          preference: { desde: search.desde, franja: search.franja },
+        });
+        reply = appendPortalText(reply, result.text);
+        if (result.kind === 'slots') bookingOffer = result.offer;
       } else {
         // Una búsqueda, o una elección sin oferta vigente (caducó, o el
         // modelo marcó `reservar` sin que se ofreciera nada): se ofrecen

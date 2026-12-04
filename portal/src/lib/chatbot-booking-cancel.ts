@@ -140,10 +140,11 @@ function parseCancelOffer(raw: unknown): CancelOffer | null {
 // Con la base de datos (no lanzan)
 // ---------------------------------------------------------------------------
 
-interface CancellableRow {
+export interface CancellableRow {
   id: string;
   status: string;
   startsAt: Date;
+  endsAt: Date;
   timezone: string;
   serviceName: string | null;
   customerName: string | null;
@@ -176,6 +177,7 @@ export async function listCancellableBookings(
       id: true,
       status: true,
       startsAt: true,
+      endsAt: true,
       timezone: true,
       serviceName: true,
       customerName: true,
@@ -196,7 +198,7 @@ export async function listCancellableBookings(
   return rows.filter((r) => parseRecipient(channel, r.conversation?.externalSessionId ?? null) === recipient);
 }
 
-function labelFor(row: { startsAt: Date; timezone: string; serviceName: string | null }, now: Date): string {
+export function labelForBooking(row: { startsAt: Date; timezone: string; serviceName: string | null }, now: Date): string {
   const when = formatBookingSlotLabel(row.startsAt, now, row.timezone);
   return row.serviceName ? `${when} (${row.serviceName})` : when;
 }
@@ -214,7 +216,7 @@ export async function offerCancellation(
   try {
     const rows = await listCancellableBookings(prisma, { clientProductId: input.clientProductId, scope: input.scope, now: input.now });
     if (rows.length === 0) return { ok: false, reason: 'none', text: NO_CANCELLABLE_TEXT };
-    const items = rows.slice(0, MAX_CANCEL_ITEMS).map((r, i) => ({ n: i + 1, bookingId: r.id, label: labelFor(r, input.now) }));
+    const items = rows.slice(0, MAX_CANCEL_ITEMS).map((r, i) => ({ n: i + 1, bookingId: r.id, label: labelForBooking(r, input.now) }));
     return { ok: true, text: buildCancelListText(items), offer: { createdAt: input.now.toISOString(), items } };
   } catch (err) {
     logError('chatbot_booking_cancel.offer_failed', err, { clientProductId: input.clientProductId }, 'warn');
@@ -286,7 +288,7 @@ export async function cancelBookingFromChat(
     }
 
     const calendarSynced = await syncDecisionToCalendar(prisma, row, 'cancelada');
-    const label = labelFor(row, input.now);
+    const label = labelForBooking(row, input.now);
     await notifyBusinessOfCancellation(prisma, {
       clientId: input.clientId,
       businessName: input.businessName,

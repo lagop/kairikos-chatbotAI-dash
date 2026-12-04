@@ -155,7 +155,16 @@ export interface NotifyBookingCustomerResult {
  */
 export async function notifyBookingCustomer(
   prisma: PrismaClient,
-  input: { bookingId: string; kind: BookingNoticeKind; now?: Date },
+  input: {
+    bookingId: string;
+    kind: BookingNoticeKind;
+    now?: Date;
+    /** Una frase más, solo en texto libre (cambiar de día: «La de … queda
+     *  anulada» / «Tu cita de … sigue en pie»). LIMITACIÓN ACEPTADA: la
+     *  plantilla de WhatsApp fuera de las 24 h no la lleva; dice lo mismo que
+     *  sin cambio de día y su «responde a este mensaje» deja preguntar. */
+    note?: string;
+  },
 ): Promise<NotifyBookingCustomerResult> {
   const now = input.now ?? new Date();
   try {
@@ -184,7 +193,7 @@ export async function notifyBookingCustomer(
     if (!recipient) return { outcome: 'skipped_no_recipient' };
 
     const label = formatBookingSlotLabel(booking.startsAt, now, booking.timezone);
-    const text = bookingNoticeText(input.kind, label);
+    const text = input.note ? `${bookingNoticeText(input.kind, label)} ${input.note}` : bookingNoticeText(input.kind, label);
 
     let outcome: NoticeOutcome;
     if (freeformAllowed(channel, lastCustomerMessageAt(conversation.transcript), now)) {

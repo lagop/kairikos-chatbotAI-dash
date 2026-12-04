@@ -74,6 +74,10 @@ export interface BookingOffer {
   durationMinutes: number;
   createdAt: string;
   slots: OfferedSlot[];
+  /** Cambiar de día (chatbot-booking-reschedule.ts): la cita que la nueva
+   *  sustituirá. Al reservar se vuelve a comprobar que sigue siendo de esta
+   *  persona y activa; el `label` es solo para el texto de la oferta. */
+  replaces?: { bookingId: string; label: string };
 }
 
 // ---------------------------------------------------------------------------
@@ -231,6 +235,25 @@ export function buildConfirmedText(label: string, byForm: boolean): string {
   return byForm ? `${base} Déjanos un teléfono o un correo en el formulario por si el negocio necesita contactarte.` : base;
 }
 
+/** Cambiar de día — la línea que va encima de los huecos. */
+export function buildRescheduleLead(oldLabel: string): string {
+  return `Cambio de tu cita de ${oldLabel}.`;
+}
+
+/** Cambiar de día con la nueva ya confirmada (reserva directa): la vieja se
+ *  anuló en ese mismo paso. */
+export function buildRescheduledText(newLabel: string, oldLabel: string, byForm: boolean): string {
+  const base = `Listo: tu cita pasa a ${newLabel}. La de ${oldLabel} queda anulada.`;
+  return byForm ? `${base} Déjanos un teléfono o un correo en el formulario por si el negocio necesita contactarte.` : base;
+}
+
+/** Cambiar de día en modo solicitud: la vieja sigue hasta que el negocio
+ *  confirme la nueva. Decírselo evita que deje de ir a la que sí tiene. */
+export function buildRescheduleRequestedText(newLabel: string, oldLabel: string, byForm: boolean): string {
+  const base = `He pedido el cambio de tu cita a ${newLabel}. Hasta que el negocio lo confirme, tu cita de ${oldLabel} sigue en pie.`;
+  return byForm ? `${base} Déjanos un teléfono o un correo en el formulario para que puedan avisarte.` : base;
+}
+
 export function buildAlreadyRequestedText(label: string, confirmed = false): string {
   return confirmed
     ? `Ya tienes la cita confirmada para ${label}.`
@@ -262,11 +285,17 @@ function parseOffer(raw: unknown): BookingOffer | null {
     slots.push({ start, end, label });
   }
   if (slots.length === 0) return null;
+  const r = o.replaces as Record<string, unknown> | undefined;
+  const replaces =
+    r && typeof r === 'object' && typeof r.bookingId === 'string' && typeof r.label === 'string'
+      ? { bookingId: r.bookingId, label: r.label }
+      : null;
   return {
     service: typeof o.service === 'string' ? o.service : null,
     durationMinutes: o.durationMinutes,
     createdAt: o.createdAt,
     slots,
+    ...(replaces ? { replaces } : {}),
   };
 }
 
@@ -398,6 +427,10 @@ export interface RequestBookingInput {
   channel: string;
   byForm: boolean;
   businessName: string;
+  /** Cambiar de día: la cita que esta sustituye, YA comprobada por quien
+   *  llama (de esta persona, activa y futura) y con su etiqueta recién
+   *  calculada. null o ausente = una cita nueva sin más. */
+  replaces?: { bookingId: string; label: string } | null;
 }
 
 /** Apunta la solicitud: comprueba otra vez, crea la fila y el evento
@@ -457,10 +490,19 @@ export async function requestCalendarBooking(
         preference: { desde: null, franja: null },
       });
       const lead = 'Ese hueco se acaba de ocupar.';
+      // Si era un cambio de día (y la cita vieja sigue en pie), la oferta
+      // nueva sigue siéndolo.
+      const replaces = input.replaces ?? null;
       return fresh.ok
-        ? { ok: false, reason: 'slot_taken', text: `${lead} ${fresh.text}`, offer: fresh.offer }
+        ? {
+            ok: false,
+            reason: 'slot_taken',
+            text: `${lead} ${fresh.text}`,
+            offer: replaces ? { ...fresh.offer, replaces } : fresh.offer,
+          }
         : { ok: false, reason: 'slot_taken', text: `${lead} ${fresh.text}`, offer: null };
     }
+    const replaces = input.replaces ?? null;
 
     const booking = await prisma.$transaction(async (tx) => {
       const created = await tx.chatbotBooking.create({
@@ -477,6 +519,7 @@ export async function requestCalendarBooking(
           timezone: ctx.timezone,
           calendarProvider: ctx.calendar.provider,
           calendarId: ctx.calendar.calendarId,
+          ...(replaces ? { replacesBookingId: replaces.bookingId } : {}),
         },
         select: { id: true },
       });
@@ -535,6 +578,19 @@ export async function requestCalendarBooking(
       logError('chatbot_bookings.event_insert_failed', new Error(event.error), { bookingId: booking.id }, 'warn');
     }
 
+    // Cambiar de día: con la nueva ya confirmada, la vieja se anula ahora. En
+    // solicitud sigue en pie hasta que el negocio confirme la nueva
+    // (decideBooking); si la rechaza, la persona conserva la que tenía.
+    const retired =
+      replaces && confirmed
+        ? await retireReplacedBooking(prisma, {
+            bookingId: replaces.bookingId,
+            clientId: ctx.calendar.clientId,
+            actorId: `bot:${input.channel}`,
+            now: ctx.now,
+          })
+        : null;
+
     void notifyBusiness(prisma, {
       clientId: ctx.calendar.clientId,
       businessName: input.businessName,
@@ -546,11 +602,22 @@ export async function requestCalendarBooking(
       calendarEventCreated: event.ok,
       confirmed,
       directModeFellBack: direct && !event.ok,
+      ...(replaces
+        ? { rescheduleFrom: replaces.label, ...(retired?.retired ? { replacedCalendar: retired.calendar } : {}) }
+        : {}),
     });
 
-    return confirmed
-      ? { ok: true, text: buildConfirmedText(picked.label, input.byForm), bookingId: booking.id, created: true, status: 'confirmada' }
-      : { ok: true, text: buildRequestedText(picked.label, input.byForm), bookingId: booking.id, created: true, status: 'solicitada' };
+    if (confirmed) {
+      const text =
+        replaces && retired?.retired
+          ? buildRescheduledText(picked.label, replaces.label, input.byForm)
+          : buildConfirmedText(picked.label, input.byForm);
+      return { ok: true, text, bookingId: booking.id, created: true, status: 'confirmada' };
+    }
+    const text = replaces
+      ? buildRescheduleRequestedText(picked.label, replaces.label, input.byForm)
+      : buildRequestedText(picked.label, input.byForm);
+    return { ok: true, text, bookingId: booking.id, created: true, status: 'solicitada' };
   } catch (err) {
     logError('chatbot_bookings.request_failed', err, { clientProductId: ctx.calendar.clientProductId }, 'warn');
     return { ok: false, reason: 'calendar_unavailable', text: CALENDAR_UNAVAILABLE_TEXT };
@@ -595,6 +662,8 @@ async function notifyBusiness(
     calendarEventCreated: boolean;
     confirmed: boolean;
     directModeFellBack: boolean;
+    rescheduleFrom?: string;
+    replacedCalendar?: ReplacedCalendarOutcome;
   },
 ): Promise<void> {
   try {
@@ -629,6 +698,10 @@ export type DecideBookingResult =
       /** Fase C. Cómo le llegó la decisión a la persona; null si no se le
        *  avisó porque la cita ya había pasado. */
       customerNotice: NoticeOutcome | null;
+      /** Cambiar de día: al confirmar una cita que sustituye a otra, la vieja
+       *  queda cancelada. Su id, para que la pantalla la actualice; null si
+       *  no había ninguna que anular. */
+      replacedBookingId: string | null;
     }
   | { ok: false; error: 'not_found' | 'invalid_transition' };
 
@@ -669,6 +742,33 @@ export async function decideBooking(
 
   const calendarSynced = await syncDecisionToCalendar(prisma, booking, target);
 
+  // Cambiar de día: confirmar la nueva anula la vieja. Rechazarla (o
+  // cancelarla) deja la vieja como estaba, y se le dice a la persona.
+  let replacedBookingId: string | null = null;
+  let note: string | undefined;
+  if (booking.replacesBookingId) {
+    if (target === 'confirmada') {
+      const retired = await retireReplacedBooking(prisma, {
+        bookingId: booking.replacesBookingId,
+        clientId: input.clientId,
+        actorId: `client:${input.clientId}`,
+        now,
+      });
+      if (retired.retired) {
+        replacedBookingId = booking.replacesBookingId;
+        note = `La de ${formatBookingSlotLabel(retired.startsAt, now, retired.timezone)} queda anulada.`;
+      }
+    } else {
+      const old = await prisma.chatbotBooking.findUnique({
+        where: { id: booking.replacesBookingId },
+        select: { status: true, startsAt: true, timezone: true },
+      });
+      if (old && ACTIVE_STATUSES.includes(old.status as BookingStatus) && old.startsAt.getTime() > now.getTime()) {
+        note = `Tu cita de ${formatBookingSlotLabel(old.startsAt, now, old.timezone)} sigue en pie.`;
+      }
+    }
+  }
+
   // Una cita que ya pasó no se avisa: cancelarla es ordenar la lista.
   let customerNotice: NoticeOutcome | null = null;
   if (booking.startsAt.getTime() > now.getTime()) {
@@ -676,13 +776,69 @@ export async function decideBooking(
       bookingId: booking.id,
       kind: target === 'confirmada' ? 'confirmed' : 'unavailable',
       now,
+      ...(note ? { note } : {}),
     });
     customerNotice = notice.outcome;
     await prisma.chatbotBooking
       .update({ where: { id: booking.id }, data: { noticeOutcome: notice.outcome } })
       .catch((err: unknown) => logError('chatbot_bookings.notice_outcome_failed', err, { bookingId: booking.id }, 'warn'));
   }
-  return { ok: true, status: target, calendarSynced, customerNotice };
+  return { ok: true, status: target, calendarSynced, customerNotice, replacedBookingId };
+}
+
+/** Qué pasó con el evento de la cita sustituida. */
+export type ReplacedCalendarOutcome = 'deleted' | 'none' | 'failed';
+
+export type RetireReplacedResult =
+  | { retired: true; calendar: ReplacedCalendarOutcome; startsAt: Date; timezone: string }
+  | { retired: false };
+
+/**
+ * Cambiar de día — anula la cita vieja cuando la nueva queda confirmada.
+ * Solo si sigue activa, es del mismo cliente y aún no ha pasado; con el
+ * cambio de estado condicionado, como al cancelar desde el chat: si alguien
+ * la cambió a la vez, no se pisa. Auditoría 'rescheduled'. No lanza.
+ */
+export async function retireReplacedBooking(
+  prisma: PrismaClient,
+  input: { bookingId: string; clientId: string; actorId: string; now: Date },
+): Promise<RetireReplacedResult> {
+  try {
+    const old = await prisma.chatbotBooking.findUnique({ where: { id: input.bookingId } });
+    if (!old || old.clientId !== input.clientId) return { retired: false };
+    if (!canTransitionBooking(old.status, 'cancelada') || old.startsAt.getTime() <= input.now.getTime()) {
+      return { retired: false };
+    }
+    const updated = await prisma.$transaction(async (tx) => {
+      const res = await tx.chatbotBooking.updateMany({
+        where: { id: old.id, status: old.status },
+        data: { status: 'cancelada', decidedAt: input.now },
+      });
+      if (res.count === 0) return false;
+      await tx.chatbotBookingAudit.create({
+        data: {
+          bookingId: old.id,
+          clientId: input.clientId,
+          action: 'rescheduled',
+          fromStatus: old.status,
+          toStatus: 'cancelada',
+          actorId: input.actorId,
+        },
+      });
+      return true;
+    });
+    if (!updated) return { retired: false };
+    const synced = await syncDecisionToCalendar(prisma, old, 'cancelada');
+    return {
+      retired: true,
+      calendar: old.externalEventId ? (synced ? 'deleted' : 'failed') : 'none',
+      startsAt: old.startsAt,
+      timezone: old.timezone,
+    };
+  } catch (err) {
+    logError('chatbot_bookings.retire_replaced_failed', err, { bookingId: input.bookingId }, 'warn');
+    return { retired: false };
+  }
 }
 
 export async function syncDecisionToCalendar(
@@ -748,12 +904,18 @@ export interface BookingListItem {
    *  ('business', actor `client:<id>`). null si no está cancelada o la
    *  auditoría no lo dice. */
   cancelledBy: BookingCancelledBy | null;
+  /** Cambiar de día: cuándo era la cita que esta sustituye. null si no
+   *  sustituye a ninguna (o la vieja ya no existe). */
+  replaces: { startsAt: string; timezone: string } | null;
 }
 
-export type BookingCancelledBy = 'customer' | 'business';
+/** 'rescheduled' = se anuló porque la persona la cambió de día y la nueva
+ *  quedó confirmada. */
+export type BookingCancelledBy = 'customer' | 'business' | 'rescheduled';
 
-/** El actor de la auditoría, traducido a quién canceló. Puro. */
-export function cancelledByFromActor(actorId: string | null | undefined): BookingCancelledBy | null {
+/** La fila de cancelación de la auditoría, traducida a quién canceló. Pura. */
+export function cancelledByFromActor(actorId: string | null | undefined, action?: string | null): BookingCancelledBy | null {
+  if (action === 'rescheduled') return 'rescheduled';
   if (!actorId) return null;
   if (actorId === 'bot' || actorId.startsWith('bot:')) return 'customer';
   if (actorId.startsWith('client:')) return 'business';
@@ -777,8 +939,9 @@ export async function listBookingsForClient(prisma: PrismaClient, clientId: stri
         where: { toStatus: 'cancelada' },
         orderBy: { changedAt: 'desc' },
         take: 1,
-        select: { actorId: true },
+        select: { actorId: true, action: true },
       },
+      replacesBooking: { select: { startsAt: true, timezone: true } },
     },
   });
   return rows.map((r) => ({
@@ -795,6 +958,9 @@ export async function listBookingsForClient(prisma: PrismaClient, clientId: stri
     createdAt: r.createdAt.toISOString(),
     noticeOutcome: r.noticeOutcome,
     reminderOutcome: r.reminderOutcome,
-    cancelledBy: r.status === 'cancelada' ? cancelledByFromActor(r.audits[0]?.actorId) : null,
+    cancelledBy: r.status === 'cancelada' ? cancelledByFromActor(r.audits[0]?.actorId, r.audits[0]?.action) : null,
+    replaces: r.replacesBooking
+      ? { startsAt: r.replacesBooking.startsAt.toISOString(), timezone: r.replacesBooking.timezone }
+      : null,
   }));
 }
