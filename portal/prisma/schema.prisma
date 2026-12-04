@@ -216,6 +216,7 @@ model ChatbotClient {
   seoTargetKeywords              SeoTargetKeyword[]
   knowledgeDocuments             ChatbotKnowledgeDocument[]
   knowledgeDocumentAudits        ChatbotKnowledgeDocumentAudit[]
+  chatbotBookingLinks            ChatbotBookingLink[]
   webProjectMilestones           WebProjectMilestone[]
   leadWebhook                    LeadWebhook?
 
@@ -936,6 +937,8 @@ model ClientProduct {
   chatbotActivities          ChatbotActivity[]
   chatbotKnowledgeDocuments  ChatbotKnowledgeDocument[]
   chatWebEmbeds              ChatWebEmbed[]
+  // Citas, fase 0 (04/12/2026) — el enlace de reservas de ESTE chatbot.
+  chatbotBookingLink         ChatbotBookingLink?
   conversationDigests        ConversationDigest[]
   conversationDigestSchedule ConversationDigestSchedule?
   chatbotUsage               ChatbotUsage?
@@ -1524,6 +1527,62 @@ model ChatbotKnowledgeDocumentAudit {
   @@index([documentId, changedAt])
   @@index([clientId, changedAt])
   @@index([tenantId])
+}
+
+// =============================================================================
+// Citas desde el chatbot, fase 0 (04/12/2026) — docs/plan-citas-chatbot.md.
+//
+// El negocio pega el enlace de su herramienta de reservas (Calendly, Cal.com,
+// su perfil de Doctoralia…) y el bot lo ofrece cuando alguien pide cita. No
+// consulta ni escribe en ningún calendario: eso son las fases A y B.
+//
+// Una fila por chatbot (`client_product_id` único: el chatbot es
+// multi-instancia y cada negocio tiene su herramienta). El enlace NO lo
+// escribe el modelo: el modelo solo marca `offerBookingLink` y el servidor
+// pega esta URL tal cual (chatbot-booking-link.ts), así que no puede
+// inventarla ni estropearla.
+//
+// Quitar el enlace pone `url` a NULL en vez de borrar la fila: la auditoría
+// cuelga de ella con Cascade y se perdería el historial.
+// =============================================================================
+model ChatbotBookingLink {
+  id              String  @id @default(uuid()) @db.Uuid
+  clientProductId String  @unique @map("client_product_id") @db.Uuid
+  clientId        String  @map("client_id")
+  /// https, validada por normalizeBookingLink. NULL = sin enlace (el bot
+  /// responde exactamente igual que antes de que existiera esto).
+  url             String?
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  clientProduct ClientProduct             @relation(fields: [clientProductId], references: [id], onDelete: Cascade)
+  client        ChatbotClient             @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  audits        ChatbotBookingLinkAudit[]
+
+  @@index([clientId])
+  @@map("chatbot_booking_link")
+}
+
+/// Append-only. En la fase 0 solo escribe el cliente, así que basta `actorId`
+/// con la forma 'client:<clientId>'.
+model ChatbotBookingLinkAudit {
+  id            String   @id @default(uuid()) @db.Uuid
+  bookingLinkId String   @map("booking_link_id") @db.Uuid
+  clientId      String   @map("client_id")
+  /// 'set' | 'cleared'.
+  action        String
+  /// La URL no es un secreto (la ve cualquiera que hable con el bot), así que
+  /// se guarda entera: es justo lo que hay que poder reconstruir.
+  before        String?
+  after         String?
+  actorId       String   @map("actor_id")
+  changedAt     DateTime @default(now()) @map("changed_at")
+
+  bookingLink ChatbotBookingLink @relation(fields: [bookingLinkId], references: [id], onDelete: Cascade)
+
+  @@index([bookingLinkId, changedAt])
+  @@map("chatbot_booking_link_audit")
 }
 
 // =============================================================================

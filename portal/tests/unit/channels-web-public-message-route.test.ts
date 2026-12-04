@@ -155,6 +155,29 @@ describe('POST /api/public/channels/web/message', () => {
     expect(body.data.askContact).toBe(true);
   });
 
+  // Citas, fase 0 (04/12/2026): el widget v2 hace clicable la URL que el
+  // servidor manda aparte, y solo esa. Sin enlace, la respuesta es la de antes
+  // (el test de «respuesta normal» la compara entera: no aparece la clave).
+  it('cuando el motor ofreció el enlace de reservas, se lo pasa al widget aparte', async () => {
+    mockState.replyToIncomingMessage.mockResolvedValue({
+      ok: true,
+      conversationId: 'conv_1',
+      reply: 'Puedes reservar tú mismo aquí:\n\nhttps://cal.com/clinica-orly',
+      escalate: false,
+      escalateReason: null,
+      askContact: false,
+      bookingLink: 'https://cal.com/clinica-orly',
+    });
+    const body = await (await post(VALID_BODY)).json();
+    expect(body.data).toMatchObject({ mode: 'portal', bookingLink: 'https://cal.com/clinica-orly' });
+  });
+
+  it('en las respuestas de reserva del propio widget nunca va un enlace', async () => {
+    mockState.replyToIncomingMessage.mockResolvedValue({ ok: false, error: 'anthropic_api_error:529', conversationId: 'conv_1' });
+    const body = await (await post(VALID_BODY)).json();
+    expect(body.data).not.toHaveProperty('bookingLink');
+  });
+
   it('le dice al motor que en este chat los datos se piden en el formulario', async () => {
     await post(VALID_BODY);
     expect(mockState.replyToIncomingMessage).toHaveBeenCalledWith(

@@ -100,6 +100,7 @@ function widgetPayload(data: {
   contactIntent: boolean;
   askContact?: boolean;
   error?: string | null;
+  bookingLink?: string;
 }) {
   return {
     success: true,
@@ -111,6 +112,11 @@ function widgetPayload(data: {
       contactIntent: data.contactIntent,
       askContact: data.askContact ?? false,
       error: data.error ?? null,
+      // Citas, fase 0 (04/12/2026): la URL de reservas que el servidor pegó al
+      // final de `reply`, para que embed.v2.js haga clicable ESA y ninguna
+      // otra (el bot no puede crear enlaces). Solo cuando se ofreció: sin
+      // enlace, la respuesta es la de siempre, sin la clave.
+      ...(data.bookingLink ? { bookingLink: data.bookingLink } : {}),
     },
   };
 }
@@ -260,7 +266,14 @@ export async function POST(req: NextRequest) {
   }
 
   return NextResponse.json(
-    widgetPayload({ sessionId, reply: result.reply, mode: 'portal', contactIntent, askContact: result.askContact }),
+    widgetPayload({
+      sessionId,
+      reply: result.reply,
+      mode: 'portal',
+      contactIntent,
+      askContact: result.askContact,
+      ...(result.bookingLink ? { bookingLink: result.bookingLink } : {}),
+    }),
     { headers: CORS_HEADERS },
   );
 }

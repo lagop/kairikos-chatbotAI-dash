@@ -138,6 +138,29 @@ Sin `data-links`, cada página es una conversación nueva, como en v1.
 > el prompt no le pide enlazar. Para que enlace a `/reservar`, esa ruta tiene que
 > aparecer en las preguntas frecuentes o en el material del negocio.
 
+## Enlace de reservas (siempre, con o sin `data-links`)
+
+Citas, fase 0 (04/12/2026). Cuando el negocio ha guardado su enlace de reservas
+(Calendly, Cal.com, Doctoralia…) y el bot lo ofrece, el **servidor** pega la URL al
+final del texto y la manda también aparte, en `data.bookingLink`. El widget convierte
+en `<a target="_blank" rel="noopener noreferrer">` esa URL exacta y ninguna otra, y
+solo si:
+
+- la respuesta es del motor (`mode: "portal"`);
+- es `https:`;
+- aparece tal cual en el texto.
+
+Es el único enlace a otro dominio que pinta el widget. `data-links="same-origin"`
+existe para que el bot no saque al visitante de la web con un enlace que se ha
+inventado; este no lo escribe el bot, lo guarda el negocio en el portal y el portal lo
+valida (solo https, sin credenciales, sin hosts internos: `lib/chatbot-booking-link.ts`).
+Cualquier otra URL de otro dominio en el mismo mensaje sigue siendo texto. Se abre en
+otra pestaña para que el chat no se pierda, y al pulsarlo se emite
+`kairikos:chat_link` con `{ href }`. Con `data-links="same-origin"`, el hilo guardado
+en `sessionStorage` lleva el enlace en el mensaje (`link`) y se restaura clicable.
+
+`embed.js` (v1) no lo hace: ahí sale como texto.
+
 ## Avisos
 
 - **IA** (siempre): bajo la cabecera, «Asistente con IA. Puede equivocarse.» /
@@ -158,7 +181,7 @@ No atrapa el foco (no es modal).
 
 | Ruta | Cambio (compatible con v1) |
 |---|---|
-| `POST /api/public/channels/web/message` | Acepta `context` opcional. Se valida aparte (`src/lib/web-widget-context.ts`): todo o nada, uno inválido se ignora sin 400. Llega al motor como una línea («El visitante está en la página «/x» (tema: y)»), rotulada en el prompt como dato de la visita y no instrucciones. No se guarda en el transcript. |
+| `POST /api/public/channels/web/message` | Devuelve `bookingLink` en `data` solo cuando el bot ofreció el enlace de reservas en ese turno (ver «Enlace de reservas»); sin él, la respuesta no lleva la clave. Acepta `context` opcional. Se valida aparte (`src/lib/web-widget-context.ts`): todo o nada, uno inválido se ignora sin 400. Llega al motor como una línea («El visitante está en la página «/x» (tema: y)»), rotulada en el prompt como dato de la visita y no instrucciones. No se guarda en el transcript. |
 | `GET /api/public/channels/web/config` | Añade `privacy: { url, controller }` desde el paso 10 **aprobado** (`url_politica_privacidad`, `responsable_tratamiento`), o `null` si no lo hay. Añade `sensitiveDataNotice`: texto cuando el paso 1 aprobado del chatbot tiene `vertical: 'clinica'`, `null` en otro caso. `?lang=en` o `?lang=de` lo da en ese idioma (otro valor, español). Con `?lang=`, el saludo **por defecto** (el negocio no escribió el suyo en el paso 9) sale traducido; un saludo propio del negocio no se toca. |
 
 | `POST /api/public/channels/web/contact` | Acepta `consent`, `noticeVersion` y `privacyLinkShown`. Ver la sección siguiente. Además actualiza `duration` de la conversación, que antes no tocaba. |
