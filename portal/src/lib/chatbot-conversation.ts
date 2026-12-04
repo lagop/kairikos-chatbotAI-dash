@@ -84,6 +84,19 @@ export interface TranscriptEntry {
   cancelOffer?: CancelOffer;
 }
 
+/** Citas, fase 0 — si `url` aparece entera en `text`: lo que sigue a la URL
+ *  no puede seguir siendo parte de ella (`…/clinica` dentro de
+ *  `…/clinica-2` no cuenta). Una coma, un punto o un paréntesis detrás sí,
+ *  que es como la escribe el modelo en mitad de una frase. Pura. */
+export function containsWholeUrl(text: string, url: string): boolean {
+  if (url.length === 0) return false;
+  for (let i = text.indexOf(url); i !== -1; i = text.indexOf(url, i + 1)) {
+    const next = text.charAt(i + url.length);
+    if (next === '' || !/[A-Za-z0-9\-_~/?#=&%+]/.test(next)) return true;
+  }
+  return false;
+}
+
 /** Citas, fase A — la agenda solo se usa si además el chatbot tiene horario y
  *  zona horaria en el paso 5: sin ellos no hay forma de saber qué es un hueco,
  *  y el turno sigue como siempre. Pura. */
@@ -537,6 +550,15 @@ export async function replyToIncomingMessage(
     // enlace, no pasa nada: no hay URL que añadir.
     if (bookingLink && generated.offerBookingLink && !offeredBookingLink) {
       reply = withBookingLink(reply, bookingLink);
+      offeredBookingLink = bookingLink;
+    } else if (bookingLink && !offeredBookingLink && containsWholeUrl(reply, bookingLink)) {
+      // El modelo escribió él mismo el enlace del negocio sin marcar la
+      // oferta. Pasa cuando el negocio ya lo tenía en sus preguntas frecuentes
+      // o en sus reglas antes de la fase 0: así le ocurrió a la cuenta
+      // Kairikos el 04/12/2026, con la URL en mitad de la frase y sin poder
+      // pulsarla en la web. Es la URL guardada y validada, no una inventada,
+      // así que se da por ofrecida para que el widget la enlace. NO se mueve
+      // al final (withBookingLink la quitaría de la frase y la dejaría coja).
       offeredBookingLink = bookingLink;
     }
     if (input.contactCapture === 'form') {

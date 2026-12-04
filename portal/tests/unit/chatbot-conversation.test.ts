@@ -97,7 +97,7 @@ vi.mock('@/lib/chatbot-booking-reschedule', () => ({
   resolveReplacement: (...a: unknown[]) => mockState.resolveReplacement(...a),
 }));
 
-import { replyToIncomingMessage, readTranscriptTurns, dropDanglingRetry, ReservedSessionIdError, calendarTurnContext } from '@/lib/chatbot-conversation';
+import { replyToIncomingMessage, readTranscriptTurns, dropDanglingRetry, ReservedSessionIdError, calendarTurnContext, containsWholeUrl } from '@/lib/chatbot-conversation';
 import { isReservedSessionId } from '@/lib/conversation-session-id';
 
 const prismaMock = {
@@ -919,6 +919,37 @@ describe('replyToIncomingMessage — enlace de reservas (citas, fase 0)', () => 
     const result = await replyToIncomingMessage(prismaMock, WITH_INSTANCE);
     expect((result as { reply: string }).reply).toBe('Claro, ¿qué día te viene bien?');
     // No se ofreció en este turno: no hay nada que hacer clicable.
+    expect(result).not.toHaveProperty('bookingLink');
+  });
+
+  it('con enlace: si el modelo copia la URL guardada sin marcar la oferta, se da por ofrecida y no se mueve', async () => {
+    // Lo que pasó con la cuenta Kairikos el 04/12/2026: la URL estaba en sus
+    // preguntas frecuentes y el modelo la escribió en mitad de la frase.
+    mockState.loadBookingLinkForBot.mockResolvedValue(LINK);
+    const text = `Puedes reservar una demo en ${LINK}, o escribirnos por WhatsApp.`;
+    mockState.generateBotReply.mockResolvedValue({
+      ok: true, reply: text, escalate: false, escalateReason: null, askContact: false,
+    });
+    const result = await replyToIncomingMessage(prismaMock, WITH_INSTANCE);
+    expect((result as { reply: string }).reply).toBe(text);
+    expect(result).toMatchObject({ bookingLink: LINK });
+  });
+
+  it('containsWholeUrl: la URL entera, no como prefijo de otra', () => {
+    expect(containsWholeUrl(`en ${LINK}, o por WhatsApp`, LINK)).toBe(true);
+    expect(containsWholeUrl(`reserva: ${LINK}`, LINK)).toBe(true);
+    expect(containsWholeUrl(`(${LINK}).`, LINK)).toBe(true);
+    expect(containsWholeUrl(`en ${LINK}-2 o en ${LINK}/otra`, LINK)).toBe(false);
+    expect(containsWholeUrl(`en ${LINK}-2 y también ${LINK}.`, LINK)).toBe(true);
+    expect(containsWholeUrl('sin enlace', LINK)).toBe(false);
+  });
+
+  it('con enlace: otra URL que escriba el modelo no se da por ofrecida', async () => {
+    mockState.loadBookingLinkForBot.mockResolvedValue(LINK);
+    mockState.generateBotReply.mockResolvedValue({
+      ok: true, reply: 'Reserva en https://cal.com/otra-cosa.', escalate: false, escalateReason: null, askContact: false,
+    });
+    const result = await replyToIncomingMessage(prismaMock, WITH_INSTANCE);
     expect(result).not.toHaveProperty('bookingLink');
   });
 
