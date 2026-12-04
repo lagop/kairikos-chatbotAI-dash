@@ -237,6 +237,15 @@ export const CHATBOT_STEPS: Readonly<Record<WizardStepNumber, WizardStepDefiniti
     },
   });
 
+/** Citas, fase 0 — cómo se llama el paso 12 cuando la tarifa del chatbot
+ *  incluye el enlace de reservas (Product.features.bookingLink): entonces deja
+ *  de ser «Próximamente» y el asistente lo enseña con este nombre. La etiqueta
+ *  del catálogo de arriba sigue siendo la de Integraciones v1.1, que es lo que
+ *  ve quien no lo tiene. Vive aquí, y no en WizardStepShell, para que el título
+ *  de la pestaña del navegador (generateMetadata, en el servidor) use el mismo
+ *  texto que la página. */
+export const CHATBOT_BOOKING_STEP_LABEL = 'Citas: enlace de reservas';
+
 export const CHATBOT_MILESTONES: readonly string[] = Object.freeze(['T+0', 'T+3', 'T+7', 'T+14']);
 
 export const CHATBOT_BLOCKS: readonly ('identidad' | 'comportamiento' | 'activacion')[] =
