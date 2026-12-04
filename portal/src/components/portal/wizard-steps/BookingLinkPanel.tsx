@@ -93,8 +93,10 @@ export function BookingLinkPanel({ clientProductId, initialUrl, isDatabaseConfig
           confirmes.
         </p>
         <p>
-          En WhatsApp, Instagram, Messenger y Telegram el enlace se abre con un toque. En el chat de tu web, de momento,
-          aparece como texto para copiar.
+          El enlace se abre con un toque en WhatsApp, Instagram, Messenger, Telegram y el chat de tu web, donde se
+          abre en otra pestaña para que la conversación no se pierda. Si pegaste el código del chat en tu web antes
+          del 27/11/2026 y no lo has cambiado, ahí sale como texto para copiar: copia el código nuevo desde Canales →
+          Web.
         </p>
       </div>
 

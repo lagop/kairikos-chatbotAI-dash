@@ -14,7 +14,7 @@
  * desde su propio botón, marca, inglés, contexto de página, enlaces, eventos
  * de conversión) y embed.js queda congelado — hay un test que compara su hash.
  *
- * Sin ningún atributo nuevo, v2 se ve como v1 salvo en cinco cosas, todas a
+ * Sin ningún atributo nuevo, v2 se ve como v1 salvo en seis cosas, todas a
  * propósito:
  *   - el aviso de IA bajo la cabecera (art. 50 del Reglamento de IA de la UE);
  *   - un botón de cerrar en la cabecera (sin él, el panel a pantalla completa
@@ -22,7 +22,10 @@
  *   - en móvil (< 480 px) el panel ocupa la pantalla;
  *   - botones de 44 px de alto (objetivos táctiles);
  *   - el formulario de contacto lleva aviso de privacidad y una casilla
- *     obligatoria (25/11/2026; RGPD, contrato de encargo del tratamiento).
+ *     obligatoria (25/11/2026; RGPD, contrato de encargo del tratamiento);
+ *   - el enlace de reservas del negocio, cuando el bot lo ofrece, se puede
+ *     pulsar y abre otra pestaña (04/12/2026; ver safeBookingHref). Es el
+ *     único enlace a otro dominio, y solo porque lo manda el servidor aparte.
  *
  * Igual que v1: dos llamadas de red (configuración y un POST por mensaje),
  * Shadow DOM para aislar el CSS en los dos sentidos, y si la configuración
@@ -277,7 +280,7 @@
     sessionId:
       (stored && stored.sessionId) ||
       'web-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10),
-    // Lo que se ve en el hilo: [{ role: 'user'|'bot', text }]. Solo se usa
+    // Lo que se ve en el hilo: [{ role: 'user'|'bot', text, link? }]. Solo se usa
     // para restaurarlo tras navegar (ver PERSIST).
     messages: stored ? stored.messages.slice(-MAX_STORED_MESSAGES) : [],
     wasOpen: stored ? !!stored.open : false,
@@ -417,10 +420,68 @@
     return a;
   }
 
-  /** El texto del bot como nodos: texto plano y, si se permiten, <a>. */
-  function renderBotText(container, text) {
+  // ---------------------------------------------------------------------------
+  // El enlace de reservas (citas, fase 0 — 04/12/2026)
+  //
+  // Cuando el bot ofrece el enlace de reservas del negocio (Calendly,
+  // Cal.com, Doctoralia…), lo pega el SERVIDOR al final del texto y lo manda
+  // también aparte, en data.bookingLink. Solo esa URL, tal cual llega y solo
+  // si aparece en el texto, se convierte en <a>, con o sin data-links: es de
+  // otro dominio por definición, y data-links="same-origin" existe para que
+  // el bot no saque al visitante de la web con un enlace que se ha inventado.
+  // Este no lo escribe el bot: lo guarda el negocio en el portal, que lo
+  // valida (solo https, sin credenciales, sin hosts internos).
+  //
+  // Se abre en otra pestaña: la reserva sale de la web y el chat se queda
+  // donde estaba. Aquí se vuelve a exigir https por si acaso.
+  // ---------------------------------------------------------------------------
+
+  function safeBookingHref(raw) {
+    if (typeof raw !== 'string' || !raw || raw.length > 500) return null;
+    try {
+      var url = new URL(raw);
+      return url.protocol === 'https:' ? url.href : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function makeBookingLink(text, href) {
+    var a = el('a', {
+      href: href,
+      class: 'kw-link',
+      target: '_blank',
+      rel: 'noopener noreferrer',
+      text: text,
+    });
+    a.addEventListener('click', function () {
+      // Solo el destino, nunca el texto de la conversación.
+      emit('chat_link', { href: href });
+    });
+    return a;
+  }
+
+  /** El texto del bot como nodos: texto plano, el enlace de reservas si el
+   *  servidor lo mandó y, si se permiten, enlaces del mismo dominio. */
+  function renderBotText(container, text, bookingLink) {
+    container.textContent = '';
+    var href = safeBookingHref(bookingLink);
+    if (!href || text.indexOf(bookingLink) === -1) {
+      renderBotSegment(container, text);
+      return;
+    }
+    var parts = text.split(bookingLink);
+    for (var i = 0; i < parts.length; i++) {
+      if (i > 0) container.appendChild(makeBookingLink(bookingLink, href));
+      if (parts[i]) renderBotSegment(container, parts[i]);
+    }
+  }
+
+  /** Un trozo del texto del bot: texto plano y, con data-links="same-origin",
+   *  los enlaces del mismo dominio. Añade nodos, no vacía el contenedor. */
+  function renderBotSegment(container, text) {
     if (OPTIONS.links !== 'same-origin') {
-      container.textContent = text;
+      container.appendChild(document.createTextNode(text));
       return;
     }
     var last = 0;
@@ -676,7 +737,7 @@
 
     // El hilo de la página anterior (solo con PERSIST).
     STATE.messages.forEach(function (m) {
-      appendMessageNode(m.role, m.text);
+      appendMessageNode(m.role, m.text, m.link);
     });
 
     closeBtn.addEventListener('click', function () {
@@ -735,10 +796,10 @@
     }
   }
 
-  function appendMessageNode(role, text) {
+  function appendMessageNode(role, text, link) {
     var msg = el('div', { class: role === 'user' ? 'kw-msg kw-msg-user' : 'kw-msg kw-msg-bot' });
     if (role === 'user') msg.textContent = text;
-    else renderBotText(msg, text);
+    else renderBotText(msg, text, link);
     UI.messages.appendChild(msg);
     UI.messages.scrollTop = UI.messages.scrollHeight;
     return msg;
@@ -754,9 +815,14 @@
     }, 60);
   }
 
-  function addMessage(role, text) {
-    var node = appendMessageNode(role, text);
-    STATE.messages.push({ role: role, text: text });
+  /** link: el enlace de reservas que mandó el servidor con este mensaje del
+   *  bot (data.bookingLink), o nada. Se guarda con el mensaje para que siga
+   *  siendo clicable al restaurar el hilo en la página siguiente. */
+  function addMessage(role, text, link) {
+    var node = appendMessageNode(role, text, link);
+    var entry = { role: role, text: text };
+    if (link) entry.link = link;
+    STATE.messages.push(entry);
     if (role === 'bot') announce(text);
     persist();
     return node;
@@ -942,7 +1008,11 @@
       })
       .then(function (json) {
         var mode = json && json.data && typeof json.data.mode === 'string' ? json.data.mode : 'error';
-        addMessage('bot', serverReplyText(json));
+        // Solo en una respuesta del motor (mode "portal"): en las de reserva el
+        // texto lo pone el widget y no lleva enlace.
+        var link =
+          mode === 'portal' && typeof json.data.bookingLink === 'string' ? json.data.bookingLink : null;
+        addMessage('bot', serverReplyText(json), link);
         emit('chat_message', { role: 'bot', mode: mode });
         if (json && json.data && json.data.askContact) appendContactForm();
       })

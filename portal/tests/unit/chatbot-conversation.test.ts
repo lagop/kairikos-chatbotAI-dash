@@ -831,6 +831,8 @@ describe('replyToIncomingMessage — enlace de reservas (citas, fase 0)', () => 
     expect(mockState.loadBookingLinkForBot).toHaveBeenCalledWith(prismaMock, 'cp_clinica');
     expect(mockState.generateBotReply.mock.calls[0][0]).not.toHaveProperty('bookingLink');
     expect(result).toMatchObject({ ok: true, reply: 'Claro, ¿qué día te viene bien?' });
+    // Sin enlace, el resultado ni siquiera lleva la clave (el widget no cambia).
+    expect(result).not.toHaveProperty('bookingLink');
     expect(transcriptOf(mockState.create.mock.calls[0][0])[1].content).toBe('Claro, ¿qué día te viene bien?');
   });
 
@@ -840,6 +842,7 @@ describe('replyToIncomingMessage — enlace de reservas (citas, fase 0)', () => 
     });
     const result = await replyToIncomingMessage(prismaMock, WITH_INSTANCE);
     expect((result as { reply: string }).reply).toBe('Puedes reservar en el enlace.');
+    expect(result).not.toHaveProperty('bookingLink');
   });
 
   it('sin chatbot conocido (el camino por cliente) ni siquiera se busca', async () => {
@@ -859,6 +862,8 @@ describe('replyToIncomingMessage — enlace de reservas (citas, fase 0)', () => 
     expect(mockState.generateBotReply).toHaveBeenCalledWith(expect.objectContaining({ bookingLink: LINK }));
     const reply = (result as { reply: string }).reply;
     expect(reply).toBe(`Puedes reservar tú mismo en el enlace de abajo.\n\n${LINK}`);
+    // Y aparte, para que el widget web haga clicable ESA URL y ninguna otra.
+    expect(result).toMatchObject({ bookingLink: LINK });
     // Lo que leyó la persona es lo que queda en el transcript.
     expect(transcriptOf(mockState.create.mock.calls[0][0])[1].content).toBe(reply);
   });
@@ -867,6 +872,8 @@ describe('replyToIncomingMessage — enlace de reservas (citas, fase 0)', () => 
     mockState.loadBookingLinkForBot.mockResolvedValue(LINK);
     const result = await replyToIncomingMessage(prismaMock, WITH_INSTANCE);
     expect((result as { reply: string }).reply).toBe('Claro, ¿qué día te viene bien?');
+    // No se ofreció en este turno: no hay nada que hacer clicable.
+    expect(result).not.toHaveProperty('bookingLink');
   });
 
   it('el enlace va antes del aviso de los datos de contacto, que es siempre lo último', async () => {

@@ -99,6 +99,11 @@ export type ReplyToIncomingMessageResult =
        *  correo en el texto). Con 'text', siempre false: el aviso ya va en
        *  `reply`. */
       askContact: boolean;
+      /** La URL de reservas que el servidor añadió al final de `reply` en este
+       *  turno (ver chatbot-booking-link.ts), tal cual aparece en el texto.
+       *  Solo existe si se añadió: el widget web la usa para hacer clicable
+       *  ESA URL y ninguna otra, sin fiarse de lo que escriba el modelo. */
+      bookingLink?: string;
     }
   | { ok: true; skipped: true; reason: 'no_api_key'; conversationId: string }
   /** Fase 3 — una persona tiene esta conversación. El turno del cliente
@@ -349,6 +354,7 @@ export async function replyToIncomingMessage(
   let askContact = false;
   let contactNoticeShownAt: Date | null = null;
   let reply = generated.ok && !('skipped' in generated) ? generated.reply : '';
+  let offeredBookingLink: string | null = null;
   if (generated.ok && !('skipped' in generated)) {
     // El enlace lo pega el servidor, nunca el modelo (ver
     // chatbot-booking-link.ts). Antes del aviso de contacto, que va siempre
@@ -356,6 +362,7 @@ export async function replyToIncomingMessage(
     // enlace, no pasa nada: no hay URL que añadir.
     if (bookingLink && generated.offerBookingLink) {
       reply = withBookingLink(reply, bookingLink);
+      offeredBookingLink = bookingLink;
     }
     if (input.contactCapture === 'form') {
       askContact = contactRequested || generated.escalate;
@@ -407,6 +414,7 @@ export async function replyToIncomingMessage(
     escalate: generated.escalate,
     escalateReason: generated.escalateReason,
     askContact,
+    ...(offeredBookingLink ? { bookingLink: offeredBookingLink } : {}),
   };
 }
 
