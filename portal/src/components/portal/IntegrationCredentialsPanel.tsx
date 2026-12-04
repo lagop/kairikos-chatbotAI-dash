@@ -265,11 +265,13 @@ export function IntegrationCredentialsPanel({
   initialGoogleBusiness,
   initialGoogleSeo,
   initialGoogleGa4,
+  initialGoogleCalendar,
 }: {
   initialGooglePlaces: IntegrationCredentialStatus;
   initialGoogleBusiness: IntegrationCredentialStatus;
   initialGoogleSeo: IntegrationCredentialStatus;
   initialGoogleGa4: IntegrationCredentialStatus;
+  initialGoogleCalendar: IntegrationCredentialStatus;
 }) {
   return (
     <div className="space-y-4">
@@ -301,6 +303,13 @@ export function IntegrationCredentialsPanel({
         description="Cliente OAuth con el que los clientes conectan su propiedad de GA4 — usado por SEO con IA."
         endpoint="/api/admin/portal/settings/integrations/google-ga4"
         initial={initialGoogleGa4}
+      />
+      <OAuthClientCard
+        toolKey="google-calendar"
+        title="Google Calendar (citas del chatbot)"
+        description="Cliente OAuth con el que los negocios conectan su agenda para que el chatbot ofrezca huecos libres y apunte solicitudes de cita. Sin él, la opción del paso 12 sale como no disponible. URI de redirección: /api/portal/chatbot/calendar/oauth/callback."
+        endpoint="/api/admin/portal/settings/integrations/google-calendar"
+        initial={initialGoogleCalendar}
       />
     </div>
   );

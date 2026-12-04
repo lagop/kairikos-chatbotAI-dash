@@ -393,6 +393,11 @@ jobs:
             # NEXT_PUBLIC_PORTAL_URL. Pasos en docs/seo-google-oauth.md.
             GOOGLE_SEO_TOKEN_ENCRYPTION_KEY=${{ secrets.GOOGLE_SEO_TOKEN_ENCRYPTION_KEY }}
             GOOGLE_GA4_TOKEN_ENCRYPTION_KEY=${{ secrets.GOOGLE_GA4_TOKEN_ENCRYPTION_KEY }}
+            # Citas, fase A (04/12/2026): cifra el refresh token de la agenda de
+            # Google de cada chatbot. Una clave propia. Sin ella, el paso 12
+            # dice que la agenda no está disponible. El par OAuth va en
+            # /admin/portal/settings/integrations, no aquí.
+            CALENDAR_TOKEN_ENCRYPTION_KEY=${{ secrets.CALENDAR_TOKEN_ENCRYPTION_KEY }}
             # A quién le llegan las alertas de operador: altas atascadas,
             # tokens a punto de caducar, conexión de WhatsApp perdida,
             # consumo anómalo. Hasta el 2026-09-15 no estaba aquí, así que

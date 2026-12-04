@@ -1,0 +1,558 @@
+// =============================================================================
+// Citas, fase A — lib/chatbot-bookings.ts.
+//
+// Lo que importa: el portal escribe las horas (el modelo nunca), la oferta se
+// lee tal cual se guardó, el hueco se vuelve a comprobar antes de apuntarlo,
+// repetir «el 2» no apunta dos veces, y la decisión del negocio cambia el
+// estado aunque Google falle.
+//
+// Fechas: Atlantic/Canary va a UTC+0 en invierno, así que las horas locales y
+// las Z coinciden. El 7/12/2026 es lunes.
+// =============================================================================
+
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { BusinessHours } from '@/lib/recall-hours';
+
+const g = vi.hoisted(() => ({
+  getCalendarAccessToken: vi.fn(),
+  queryBusy: vi.fn(),
+  insertTentativeEvent: vi.fn(),
+  confirmEvent: vi.fn(),
+  deleteEvent: vi.fn(),
+  markCalendarTokenRejected: vi.fn(),
+  sendBookingRequestEmail: vi.fn(),
+}));
+
+vi.mock('@/lib/google-calendar', () => ({
+  getCalendarAccessToken: (...a: unknown[]) => g.getCalendarAccessToken(...a),
+  queryBusy: (...a: unknown[]) => g.queryBusy(...a),
+  insertTentativeEvent: (...a: unknown[]) => g.insertTentativeEvent(...a),
+  confirmEvent: (...a: unknown[]) => g.confirmEvent(...a),
+  deleteEvent: (...a: unknown[]) => g.deleteEvent(...a),
+}));
+vi.mock('@/lib/chatbot-calendar', () => ({
+  markCalendarTokenRejected: (...a: unknown[]) => g.markCalendarTokenRejected(...a),
+}));
+vi.mock('@/lib/booking-request-email', () => ({
+  sendBookingRequestEmail: (...a: unknown[]) => g.sendBookingRequestEmail(...a),
+}));
+vi.mock('@/lib/observability', () => ({ logError: vi.fn() }));
+
+import {
+  OFFER_TTL_MS,
+  appendPortalText,
+  bookableServices,
+  bookingTodayLine,
+  buildOfferText,
+  buildRequestedText,
+  canTransitionBooking,
+  decideBooking,
+  eventSummary,
+  findLatestBookingOffer,
+  formatBookingSlotLabel,
+  offerCalendarSlots,
+  requestCalendarBooking,
+  resolveBookingService,
+  selectOfferedSlots,
+  CALENDAR_UNAVAILABLE_TEXT,
+  NO_SLOTS_TEXT,
+  type BookingOffer,
+  type CalendarTurnContext,
+} from '@/lib/chatbot-bookings';
+
+const TZ = 'Atlantic/Canary';
+const NOW = new Date('2026-12-07T08:00:00Z'); // lunes, 08:00
+const d = (iso: string) => new Date(iso);
+
+const LABORAL: BusinessHours = {
+  mon: [['09:00', '14:00'], ['16:00', '19:00']],
+  tue: [['09:00', '14:00'], ['16:00', '19:00']],
+  wed: [['09:00', '14:00'], ['16:00', '19:00']],
+  thu: [['09:00', '14:00'], ['16:00', '19:00']],
+  fri: [['09:00', '14:00'], ['16:00', '19:00']],
+  sat: [],
+  sun: [],
+};
+
+function ctx(overrides: Partial<CalendarTurnContext['calendar']> = {}): CalendarTurnContext {
+  return {
+    calendar: {
+      connectionId: 'conn_1',
+      clientProductId: 'cp_1',
+      clientId: 'c1',
+      calendarId: 'primary',
+      defaultDurationMinutes: 30,
+      leadMinutes: 120,
+      bufferMinutes: 0,
+      horizonDays: 14,
+      refreshTokenCiphertext: Buffer.alloc(1),
+      refreshTokenIv: Buffer.alloc(1),
+      refreshTokenTag: Buffer.alloc(1),
+      ...overrides,
+    },
+    hours: LABORAL,
+    timezone: TZ,
+    now: NOW,
+  };
+}
+
+const db = {
+  findMany: vi.fn(),
+  findFirst: vi.fn(),
+  findUnique: vi.fn(),
+  create: vi.fn(),
+  update: vi.fn(),
+  auditCreate: vi.fn(),
+  connectionFindUnique: vi.fn(),
+  clientFindUnique: vi.fn(),
+};
+
+const prisma = {
+  chatbotBooking: {
+    findMany: (...a: unknown[]) => db.findMany(...a),
+    findFirst: (...a: unknown[]) => db.findFirst(...a),
+    findUnique: (...a: unknown[]) => db.findUnique(...a),
+    create: (...a: unknown[]) => db.create(...a),
+    update: (...a: unknown[]) => db.update(...a),
+  },
+  chatbotBookingAudit: { create: (...a: unknown[]) => db.auditCreate(...a) },
+  chatbotCalendarConnection: { findUnique: (...a: unknown[]) => db.connectionFindUnique(...a) },
+  chatbotClient: { findUnique: (...a: unknown[]) => db.clientFindUnique(...a) },
+  $transaction: async (arg: unknown) => (typeof arg === 'function' ? (arg as (tx: unknown) => unknown)(prisma) : Promise.all(arg as unknown[])),
+} as unknown as Parameters<typeof offerCalendarSlots>[0];
+
+beforeEach(() => {
+  for (const fn of Object.values(g)) fn.mockReset();
+  for (const fn of Object.values(db)) fn.mockReset();
+  g.getCalendarAccessToken.mockResolvedValue({ ok: true, accessToken: 'tok' });
+  g.queryBusy.mockResolvedValue({ ok: true, busy: [] });
+  g.insertTentativeEvent.mockResolvedValue({ ok: true, eventId: 'ev_1' });
+  g.confirmEvent.mockResolvedValue({ ok: true });
+  g.deleteEvent.mockResolvedValue({ ok: true });
+  g.sendBookingRequestEmail.mockResolvedValue({ ok: true, messageId: 'm1' });
+  db.findMany.mockResolvedValue([]);
+  db.findFirst.mockResolvedValue(null);
+  db.create.mockResolvedValue({ id: 'bk_1' });
+  db.update.mockResolvedValue({});
+  db.auditCreate.mockResolvedValue({});
+  db.clientFindUnique.mockResolvedValue({ email: 'duena@clinica.example' });
+});
+
+// ---------------------------------------------------------------------------
+// Puras
+// ---------------------------------------------------------------------------
+
+describe('canTransitionBooking', () => {
+  it('solicitada se decide una vez; confirmada solo se cancela; el resto es final', () => {
+    expect(canTransitionBooking('solicitada', 'confirmada')).toBe(true);
+    expect(canTransitionBooking('solicitada', 'rechazada')).toBe(true);
+    expect(canTransitionBooking('solicitada', 'cancelada')).toBe(true);
+    expect(canTransitionBooking('confirmada', 'cancelada')).toBe(true);
+    expect(canTransitionBooking('confirmada', 'rechazada')).toBe(false);
+    expect(canTransitionBooking('rechazada', 'confirmada')).toBe(false);
+    expect(canTransitionBooking('cancelada', 'confirmada')).toBe(false);
+    expect(canTransitionBooking('inventado', 'confirmada')).toBe(false);
+  });
+});
+
+describe('formatBookingSlotLabel y bookingTodayLine', () => {
+  it('hoy, mañana con el día, y fecha completa a partir de pasado mañana', () => {
+    expect(formatBookingSlotLabel(d('2026-12-07T10:00:00Z'), NOW, TZ)).toBe('hoy a las 10:00');
+    expect(formatBookingSlotLabel(d('2026-12-08T09:30:00Z'), NOW, TZ)).toBe('mañana (martes 8) a las 9:30');
+    expect(formatBookingSlotLabel(d('2026-12-09T16:00:00Z'), NOW, TZ)).toBe('miércoles, 9 de diciembre a las 16:00');
+  });
+
+  it('usa la hora del negocio, no la del servidor', () => {
+    // 23:30Z del domingo es lunes 00:30 en Madrid: «hoy» para el negocio.
+    expect(formatBookingSlotLabel(d('2026-12-07T09:00:00Z'), d('2026-12-06T23:30:00Z'), 'Europe/Madrid')).toBe(
+      'hoy a las 10:00',
+    );
+  });
+
+  it('la línea de hoy lleva la fecha ISO para que el modelo pueda calcular', () => {
+    expect(bookingTodayLine(NOW, TZ)).toBe('lunes, 7 de diciembre de 2026 (2026-12-07)');
+  });
+});
+
+describe('selectOfferedSlots', () => {
+  const slots = [
+    { start: d('2026-12-07T10:00:00Z'), end: d('2026-12-07T10:30:00Z') },
+    { start: d('2026-12-07T10:30:00Z'), end: d('2026-12-07T11:00:00Z') },
+    { start: d('2026-12-07T12:00:00Z'), end: d('2026-12-07T12:30:00Z') },
+    { start: d('2026-12-07T16:00:00Z'), end: d('2026-12-07T16:30:00Z') },
+    { start: d('2026-12-08T09:00:00Z'), end: d('2026-12-08T09:30:00Z') },
+    { start: d('2026-12-08T17:00:00Z'), end: d('2026-12-08T17:30:00Z') },
+  ];
+  const starts = (r: { slots: { start: Date }[] }) => r.slots.map((s) => s.start.toISOString());
+
+  it('sin preferencia: los tres primeros separados al menos dos horas', () => {
+    const r = selectOfferedSlots(slots, { desde: null, franja: null }, TZ);
+    expect(starts(r)).toEqual(['2026-12-07T10:00:00.000Z', '2026-12-07T12:00:00.000Z', '2026-12-07T16:00:00.000Z']);
+    expect(r.matchedPreference).toBe(true);
+  });
+
+  it('respeta desde y franja', () => {
+    expect(starts(selectOfferedSlots(slots, { desde: '2026-12-08', franja: null }, TZ))).toEqual([
+      '2026-12-08T09:00:00.000Z',
+      '2026-12-08T17:00:00.000Z',
+    ]);
+    expect(starts(selectOfferedSlots(slots, { desde: null, franja: 'tarde' }, TZ))).toEqual([
+      '2026-12-07T16:00:00.000Z',
+      '2026-12-08T17:00:00.000Z',
+    ]);
+  });
+
+  it('si con la preferencia no hay nada, ofrece los primeros y lo dice', () => {
+    const r = selectOfferedSlots(slots, { desde: '2026-12-20', franja: null }, TZ);
+    expect(r.matchedPreference).toBe(false);
+    expect(r.slots).toHaveLength(3);
+  });
+});
+
+describe('servicios', () => {
+  const services = bookableServices({
+    servicios: [
+      { nombre: '  Limpieza dental ', duracion_min: 45 },
+      { nombre: 'Revisión' },
+      { nombre: '' },
+      { duracion_min: 30 },
+      'basura',
+      { nombre: 'Ortodoncia', duracion_min: -5 },
+    ],
+  });
+
+  it('lee la lista del paso 3 y descarta lo que no sirve', () => {
+    expect(services).toEqual([
+      { name: 'Limpieza dental', durationMinutes: 45 },
+      { name: 'Revisión', durationMinutes: null },
+      { name: 'Ortodoncia', durationMinutes: null },
+    ]);
+    expect(bookableServices(null)).toEqual([]);
+    expect(bookableServices({ servicios: 'no' })).toEqual([]);
+  });
+
+  it('casa el servicio sin tildes ni mayúsculas y usa su duración', () => {
+    expect(resolveBookingService('limpieza DENTAL', services, 30)).toEqual({ name: 'Limpieza dental', durationMinutes: 45 });
+    expect(resolveBookingService('revision', services, 30)).toEqual({ name: 'Revisión', durationMinutes: 30 });
+  });
+
+  it('un servicio que el negocio no tiene no se apunta', () => {
+    expect(resolveBookingService('Blanqueamiento', services, 30)).toEqual({ name: null, durationMinutes: 30 });
+    expect(resolveBookingService(null, services, 30)).toEqual({ name: null, durationMinutes: 30 });
+  });
+});
+
+describe('textos del portal', () => {
+  it('la lista numerada con el servicio y la instrucción', () => {
+    const text = buildOfferText({
+      service: 'Limpieza',
+      slots: [
+        { start: 'a', end: 'b', label: 'hoy a las 10:00' },
+        { start: 'c', end: 'd', label: 'mañana (martes 8) a las 9:00' },
+      ],
+      matchedPreference: true,
+    });
+    expect(text).toBe(
+      'Huecos libres para Limpieza:\n1) hoy a las 10:00\n2) mañana (martes 8) a las 9:00\n\n' +
+        'Dime el número del que prefieras y lo apunto como solicitud; el negocio te la confirmará.',
+    );
+  });
+
+  it('dice que no encontró lo que pidió cuando ofrece otra cosa', () => {
+    expect(buildOfferText({ service: null, slots: [{ start: 'a', end: 'b', label: 'x' }], matchedPreference: false })).toMatch(
+      /^Con esa preferencia no veo huecos libres\. Los primeros que hay:/,
+    );
+  });
+
+  it('el acuse deja claro que no está confirmada, y pide contacto en el chat web', () => {
+    expect(buildRequestedText('hoy a las 10:00', false)).toContain('Todavía no está confirmada');
+    expect(buildRequestedText('hoy a las 10:00', false)).not.toContain('formulario');
+    expect(buildRequestedText('hoy a las 10:00', true)).toContain('formulario');
+  });
+
+  it('el bloque del portal va siempre al final', () => {
+    expect(appendPortalText('Claro.', 'LISTA')).toBe('Claro.\n\nLISTA');
+    expect(appendPortalText('   ', 'LISTA')).toBe('LISTA');
+  });
+
+  it('el título del evento lleva lo mínimo', () => {
+    expect(eventSummary('Solicitud de cita', 'Limpieza', 'Ana')).toBe('Solicitud de cita · Limpieza · Ana');
+    expect(eventSummary('Cita', null, null)).toBe('Cita');
+  });
+});
+
+describe('findLatestBookingOffer', () => {
+  const offer: BookingOffer = {
+    service: 'Limpieza',
+    durationMinutes: 30,
+    createdAt: NOW.toISOString(),
+    slots: [{ start: '2026-12-07T10:00:00.000Z', end: '2026-12-07T10:30:00.000Z', label: 'hoy a las 10:00' }],
+  };
+
+  it('lee la última oferta del bot tal cual se guardó', () => {
+    const entries = [
+      { role: 'user', content: 'cita' },
+      { role: 'assistant', content: 'x', bookingOffer: offer },
+      { role: 'user', content: 'el 1' },
+    ];
+    expect(findLatestBookingOffer(entries, d('2026-12-07T08:05:00Z'))).toEqual(offer);
+  });
+
+  it('una oferta caducada o rota no vale, y no se busca una anterior', () => {
+    const later = new Date(NOW.getTime() + OFFER_TTL_MS + 1);
+    expect(findLatestBookingOffer([{ role: 'assistant', bookingOffer: offer }], later)).toBeNull();
+    expect(
+      findLatestBookingOffer(
+        [
+          { role: 'assistant', bookingOffer: offer },
+          { role: 'assistant', bookingOffer: { ...offer, slots: [{ start: 'no-es-fecha', end: 'x', label: 'l' }] } },
+        ],
+        NOW,
+      ),
+    ).toBeNull();
+  });
+
+  it('sin oferta en la conversación, null', () => {
+    expect(findLatestBookingOffer([{ role: 'assistant', content: 'hola' }, null, 'basura'], NOW)).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Con Google (mockeado)
+// ---------------------------------------------------------------------------
+
+describe('offerCalendarSlots', () => {
+  const request = { service: { name: 'Limpieza', durationMinutes: 30 }, preference: { desde: null, franja: null } };
+
+  it('suma lo ocupado de Google y nuestras solicitudes, y guarda la oferta', async () => {
+    g.queryBusy.mockResolvedValue({ ok: true, busy: [{ start: d('2026-12-07T10:00:00Z'), end: d('2026-12-07T11:00:00Z') }] });
+    db.findMany.mockResolvedValue([{ startsAt: d('2026-12-07T11:00:00Z'), endsAt: d('2026-12-07T11:30:00Z') }]);
+
+    const r = await offerCalendarSlots(prisma, ctx(), request);
+    if (!r.ok) throw new Error('esperaba oferta');
+    // Antelación de 2 h: nada antes de las 10:00. 10–11 ocupado en Google,
+    // 11:00 ocupado por una solicitud nuestra.
+    expect(r.offer.slots.map((s) => s.start)).toEqual([
+      '2026-12-07T11:30:00.000Z',
+      '2026-12-07T13:30:00.000Z',
+      '2026-12-07T16:00:00.000Z',
+    ]);
+    expect(r.offer.slots[0].label).toBe('hoy a las 11:30');
+    expect(r.offer).toMatchObject({ service: 'Limpieza', durationMinutes: 30, createdAt: NOW.toISOString() });
+    expect(r.text).toContain('1) hoy a las 11:30');
+    expect(db.findMany.mock.calls[0][0].where).toMatchObject({
+      clientProductId: 'cp_1',
+      status: { in: ['solicitada', 'confirmada'] },
+    });
+  });
+
+  it('si Google no responde, lo dice y no ofrece nada', async () => {
+    g.queryBusy.mockResolvedValue({ ok: false, error: 'freebusy_failed' });
+    expect(await offerCalendarSlots(prisma, ctx(), request)).toEqual({ ok: false, text: CALENDAR_UNAVAILABLE_TEXT });
+  });
+
+  it('un token rechazado marca la conexión para reconectar', async () => {
+    g.getCalendarAccessToken.mockResolvedValue({ ok: false, error: 'invalid_grant', tokenRejected: true });
+    expect(await offerCalendarSlots(prisma, ctx(), request)).toEqual({ ok: false, text: CALENDAR_UNAVAILABLE_TEXT });
+    expect(g.markCalendarTokenRejected).toHaveBeenCalledTimes(1);
+    expect(g.queryBusy).not.toHaveBeenCalled();
+  });
+
+  it('agenda llena: no hay huecos', async () => {
+    g.queryBusy.mockResolvedValue({ ok: true, busy: [{ start: d('2026-12-01T00:00:00Z'), end: d('2027-01-31T00:00:00Z') }] });
+    expect(await offerCalendarSlots(prisma, ctx(), request)).toEqual({ ok: false, text: NO_SLOTS_TEXT });
+  });
+});
+
+describe('requestCalendarBooking', () => {
+  const offer: BookingOffer = {
+    service: 'Limpieza',
+    durationMinutes: 30,
+    createdAt: NOW.toISOString(),
+    slots: [
+      { start: '2026-12-07T10:00:00.000Z', end: '2026-12-07T10:30:00.000Z', label: 'hoy a las 10:00' },
+      { start: '2026-12-07T12:00:00.000Z', end: '2026-12-07T12:30:00.000Z', label: 'hoy a las 12:00' },
+    ],
+  };
+  const input = {
+    offer,
+    choice: 2,
+    customerName: 'Ana',
+    conversationId: 'conv_1',
+    channel: 'whatsapp',
+    byForm: false,
+    businessName: 'Clínica Orly',
+  };
+
+  it('apunta la solicitud, el evento provisional y avisa al negocio', async () => {
+    const r = await requestCalendarBooking(prisma, ctx(), input);
+    expect(r).toEqual({
+      ok: true,
+      bookingId: 'bk_1',
+      created: true,
+      text: expect.stringContaining('He apuntado tu solicitud de cita para hoy a las 12:00'),
+    });
+    expect(db.create.mock.calls[0][0].data).toMatchObject({
+      clientProductId: 'cp_1',
+      clientId: 'c1',
+      conversationId: 'conv_1',
+      status: 'solicitada',
+      serviceName: 'Limpieza',
+      customerName: 'Ana',
+      startsAt: d('2026-12-07T12:00:00Z'),
+      endsAt: d('2026-12-07T12:30:00Z'),
+      timezone: TZ,
+    });
+    expect(db.auditCreate.mock.calls[0][0].data).toMatchObject({
+      bookingId: 'bk_1',
+      action: 'created',
+      toStatus: 'solicitada',
+      actorId: 'bot:whatsapp',
+    });
+    expect(g.insertTentativeEvent.mock.calls[0][2]).toMatchObject({
+      summary: 'Solicitud de cita · Limpieza · Ana',
+      bookingId: 'bk_1',
+    });
+    expect(db.update).toHaveBeenCalledWith({ where: { id: 'bk_1' }, data: { externalEventId: 'ev_1' } });
+    await vi.waitFor(() => expect(g.sendBookingRequestEmail).toHaveBeenCalledTimes(1));
+    expect(g.sendBookingRequestEmail.mock.calls[0][0]).toMatchObject({
+      to: 'duena@clinica.example',
+      label: 'hoy a las 12:00',
+      calendarEventCreated: true,
+    });
+  });
+
+  it('repetir «el 2» no la apunta dos veces', async () => {
+    db.findFirst.mockResolvedValue({ id: 'bk_prev' });
+    const r = await requestCalendarBooking(prisma, ctx(), input);
+    expect(r).toMatchObject({ ok: true, bookingId: 'bk_prev', created: false });
+    expect(r.text).toContain('Ya tengo apuntada');
+    expect(db.create).not.toHaveBeenCalled();
+    expect(g.insertTentativeEvent).not.toHaveBeenCalled();
+  });
+
+  it('un número fuera de la lista no apunta nada', async () => {
+    const r = await requestCalendarBooking(prisma, ctx(), { ...input, choice: 3 });
+    expect(r).toMatchObject({ ok: false, reason: 'invalid_choice' });
+    expect(r.text).toContain('del 1 al 2');
+    expect(db.create).not.toHaveBeenCalled();
+  });
+
+  it('si el hueco se ocupó entretanto, ofrece otros y no apunta', async () => {
+    g.queryBusy.mockResolvedValue({ ok: true, busy: [{ start: d('2026-12-07T12:00:00Z'), end: d('2026-12-07T13:00:00Z') }] });
+    const r = await requestCalendarBooking(prisma, ctx(), input);
+    expect(r).toMatchObject({ ok: false, reason: 'slot_taken' });
+    expect(r.text).toMatch(/^Ese hueco se acaba de ocupar\. Huecos libres para Limpieza:/);
+    if (r.ok || r.reason !== 'slot_taken') throw new Error('esperaba slot_taken');
+    expect(r.offer?.slots.map((s) => s.start)).not.toContain('2026-12-07T12:00:00.000Z');
+    expect(db.create).not.toHaveBeenCalled();
+  });
+
+  it('si Google no acepta el evento, la solicitud queda igual y el correo lo dice', async () => {
+    g.insertTentativeEvent.mockResolvedValue({ ok: false, error: 'event_insert_http_403' });
+    const r = await requestCalendarBooking(prisma, ctx(), input);
+    expect(r).toMatchObject({ ok: true, created: true });
+    expect(db.update).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(g.sendBookingRequestEmail).toHaveBeenCalledTimes(1));
+    expect(g.sendBookingRequestEmail.mock.calls[0][0].calendarEventCreated).toBe(false);
+  });
+
+  it('en el chat web pide el contacto en el formulario', async () => {
+    const r = await requestCalendarBooking(prisma, ctx(), { ...input, byForm: true });
+    expect(r.text).toContain('formulario');
+  });
+
+  it('sin agenda disponible no apunta nada', async () => {
+    g.queryBusy.mockResolvedValue({ ok: false, error: 'freebusy_failed' });
+    expect(await requestCalendarBooking(prisma, ctx(), input)).toEqual({
+      ok: false,
+      reason: 'calendar_unavailable',
+      text: CALENDAR_UNAVAILABLE_TEXT,
+    });
+    expect(db.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('decideBooking', () => {
+  const booking = {
+    id: 'bk_1',
+    clientId: 'c1',
+    clientProductId: 'cp_1',
+    status: 'solicitada',
+    calendarId: 'primary',
+    externalEventId: 'ev_1',
+    serviceName: 'Limpieza',
+    customerName: 'Ana',
+  };
+  const connection = {
+    id: 'conn_1',
+    clientProductId: 'cp_1',
+    clientId: 'c1',
+    status: 'active',
+    refreshTokenCiphertext: Buffer.alloc(1),
+    refreshTokenIv: Buffer.alloc(1),
+    refreshTokenTag: Buffer.alloc(1),
+  };
+
+  beforeEach(() => {
+    db.findUnique.mockResolvedValue(booking);
+    db.connectionFindUnique.mockResolvedValue(connection);
+  });
+
+  it('confirmar: estado, auditoría y el evento pasa a confirmado', async () => {
+    expect(await decideBooking(prisma, { clientId: 'c1', bookingId: 'bk_1', decision: 'confirm' })).toEqual({
+      ok: true,
+      status: 'confirmada',
+      calendarSynced: true,
+    });
+    expect(db.update.mock.calls[0][0].data).toMatchObject({ status: 'confirmada' });
+    expect(db.auditCreate.mock.calls[0][0].data).toMatchObject({
+      action: 'confirmed',
+      fromStatus: 'solicitada',
+      toStatus: 'confirmada',
+      actorId: 'client:c1',
+    });
+    expect(g.confirmEvent).toHaveBeenCalledWith('tok', 'primary', 'ev_1', 'Cita · Limpieza · Ana');
+  });
+
+  it('rechazar borra el evento provisional', async () => {
+    const r = await decideBooking(prisma, { clientId: 'c1', bookingId: 'bk_1', decision: 'reject' });
+    expect(r).toEqual({ ok: true, status: 'rechazada', calendarSynced: true });
+    expect(g.deleteEvent).toHaveBeenCalledWith('tok', 'primary', 'ev_1');
+  });
+
+  it('la cita de otro cliente no existe', async () => {
+    expect(await decideBooking(prisma, { clientId: 'otro', bookingId: 'bk_1', decision: 'confirm' })).toEqual({
+      ok: false,
+      error: 'not_found',
+    });
+    expect(db.update).not.toHaveBeenCalled();
+  });
+
+  it('una ya rechazada no se confirma', async () => {
+    db.findUnique.mockResolvedValue({ ...booking, status: 'rechazada' });
+    expect(await decideBooking(prisma, { clientId: 'c1', bookingId: 'bk_1', decision: 'confirm' })).toEqual({
+      ok: false,
+      error: 'invalid_transition',
+    });
+  });
+
+  it('si Google falla, la decisión vale igual y se avisa de que no se sincronizó', async () => {
+    g.getCalendarAccessToken.mockResolvedValue({ ok: false, error: 'invalid_grant', tokenRejected: true });
+    const r = await decideBooking(prisma, { clientId: 'c1', bookingId: 'bk_1', decision: 'confirm' });
+    expect(r).toEqual({ ok: true, status: 'confirmada', calendarSynced: false });
+    expect(db.update).toHaveBeenCalled();
+    expect(g.markCalendarTokenRejected).toHaveBeenCalledWith(prisma, {
+      connectionId: 'conn_1',
+      clientProductId: 'cp_1',
+      clientId: 'c1',
+    });
+  });
+
+  it('sin evento en Google no hay nada que sincronizar', async () => {
+    db.findUnique.mockResolvedValue({ ...booking, externalEventId: null });
+    const r = await decideBooking(prisma, { clientId: 'c1', bookingId: 'bk_1', decision: 'cancel' });
+    expect(r).toEqual({ ok: true, status: 'cancelada', calendarSynced: false });
+    expect(g.deleteEvent).not.toHaveBeenCalled();
+  });
+});

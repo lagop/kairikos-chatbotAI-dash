@@ -1,7 +1,7 @@
 import 'server-only';
 import type { PrismaClient, Prisma } from '@prisma/client';
 import { buildChatbotContext, type BotInstanceRef } from './chatbot-config';
-import { generateBotReply, type ContactCapture, type ConversationTurn } from './chatbot-reply-ai';
+import { generateBotReply, toBusinessHours, type ContactCapture, type ConversationTurn } from './chatbot-reply-ai';
 import { containsContactData, contactNoticeText, withContactNotice } from './contact-notice';
 import { retrieveKnowledge } from './chatbot-knowledge';
 import { botShouldReply } from './chatbot-handoff';
@@ -11,6 +11,19 @@ import { consumeMessageAllowance } from './chatbot-usage';
 import { notifyChatbotCapReached } from './chatbot-cap-email';
 import { isReservedSessionId } from './conversation-session-id';
 import { loadBookingLinkForBot, withBookingLink } from './chatbot-booking-link';
+import { loadCalendarForBot, type CalendarForBot } from './chatbot-calendar';
+import {
+  appendPortalText,
+  bookableServices,
+  bookingTodayLine,
+  findLatestBookingOffer,
+  offerCalendarSlots,
+  requestCalendarBooking,
+  resolveBookingService,
+  type BookingOffer,
+  type CalendarTurnContext,
+} from './chatbot-bookings';
+import type { BotConfig } from './chatbot-config';
 
 // =============================================================================
 // Fase 1.2 — orquestación de un turno de conversación.
@@ -53,6 +66,26 @@ export interface TranscriptEntry {
   role: 'user' | 'assistant';
   content: string;
   at: string;
+  /** Citas, fase A — los huecos que el servidor añadió a este turno del bot,
+   *  tal cual los vio la persona. «El 2» del turno siguiente se resuelve
+   *  contra esto, nunca recalculando (ver findLatestBookingOffer). */
+  bookingOffer?: BookingOffer;
+}
+
+/** Citas, fase A — la agenda solo se usa si además el chatbot tiene horario y
+ *  zona horaria en el paso 5: sin ellos no hay forma de saber qué es un hueco,
+ *  y el turno sigue como siempre. Pura. */
+export function calendarTurnContext(
+  calendar: CalendarForBot | null,
+  config: BotConfig,
+  now: Date,
+): CalendarTurnContext | null {
+  if (!calendar) return null;
+  const horario = config.horario ?? {};
+  const timezone = typeof horario.timezone === 'string' && horario.timezone ? horario.timezone : null;
+  const hours = toBusinessHours(horario);
+  if (!timezone || !hours || Object.values(hours).every((day) => day.length === 0)) return null;
+  return { calendar, hours, timezone, now };
 }
 
 export interface ReplyToIncomingMessageInput {
@@ -327,11 +360,18 @@ export async function replyToIncomingMessage(
   // Promise.all. Es de UN chatbot, así que sin instancia no se busca.
   // loadBookingLinkForBot nunca lanza: sin enlace, sin permiso o con la
   // consulta caída devuelve null, y entonces el turno es el de siempre.
-  const [context, knowledge, bookingLink] = await Promise.all([
+  //
+  // Citas, fase A — la agenda, igual: de UN chatbot, en el mismo Promise.all,
+  // y loadCalendarForBot nunca lanza. Sin agenda encendida, el turno es el de
+  // siempre.
+  const [context, knowledge, bookingLink, calendarHandle] = await Promise.all([
     buildChatbotContext(prisma, input.clientId, input.instance),
     retrieveKnowledge(prisma, input.clientId, input.message, undefined, input.instance?.clientProductId ?? null),
     input.instance ? loadBookingLinkForBot(prisma, input.instance.clientProductId) : Promise.resolve(null),
+    input.instance ? loadCalendarForBot(prisma, input.instance.clientProductId) : Promise.resolve(null),
   ]);
+  const calendarTurn = calendarTurnContext(calendarHandle, context.config, now);
+  const services = calendarTurn ? bookableServices(context.config.servicios) : [];
 
   const generated = await generateBotReply({
     businessName: context.businessName,
@@ -343,6 +383,9 @@ export async function replyToIncomingMessage(
     ...(input.visitorContext ? { visitorContext: input.visitorContext } : {}),
     ...(input.contactCapture ? { contactCapture: input.contactCapture } : {}),
     ...(bookingLink ? { bookingLink } : {}),
+    ...(calendarTurn
+      ? { calendarBooking: { services: services.map((s) => s.name), today: bookingTodayLine(now, calendarTurn.timezone) } }
+      : {}),
   });
 
   // El aviso de privacidad de los datos de contacto (contact-notice.ts). Se
@@ -355,17 +398,66 @@ export async function replyToIncomingMessage(
   let contactNoticeShownAt: Date | null = null;
   let reply = generated.ok && !('skipped' in generated) ? generated.reply : '';
   let offeredBookingLink: string | null = null;
+  let bookingOffer: BookingOffer | null = null;
+  // Citas, fase A — en la web, después de apuntar una solicitud (o si la
+  // agenda no contesta) hace falta el contacto: se abre el formulario.
+  let calendarWantsContact = false;
   if (generated.ok && !('skipped' in generated)) {
+    // Citas, fase A — la lista de huecos y el acuse los escribe el servidor
+    // (chatbot-bookings.ts), debajo del texto del modelo y antes del aviso
+    // de contacto, que va siempre el último. Sin agenda, `cita` y
+    // `reservar` se ignoran aunque el modelo los marque.
+    if (calendarTurn && (generated.reservar || generated.cita)) {
+      const byForm = input.contactCapture === 'form';
+      const lastOffer = findLatestBookingOffer(priorTranscript, now);
+      if (generated.reservar && lastOffer && existing) {
+        const result = await requestCalendarBooking(prisma, calendarTurn, {
+          offer: lastOffer,
+          choice: generated.reservar.hueco,
+          customerName: generated.reservar.nombre,
+          conversationId: existing.id,
+          channel: input.channel,
+          byForm,
+          businessName: context.businessName,
+        });
+        reply = appendPortalText(reply, result.text);
+        if (!result.ok && result.reason === 'slot_taken') bookingOffer = result.offer;
+        if (!result.ok && result.reason === 'invalid_choice') bookingOffer = lastOffer;
+        calendarWantsContact = result.ok ? byForm : result.reason === 'calendar_unavailable' && byForm;
+      } else {
+        // Una búsqueda, o una elección sin oferta vigente (caducó, o el
+        // modelo marcó `reservar` sin que se ofreciera nada): se ofrecen
+        // huecos, nunca se apunta uno que la persona no ha visto.
+        const search = generated.cita ?? { servicio: lastOffer?.service ?? null, desde: null, franja: null };
+        const service = resolveBookingService(search.servicio, services, calendarTurn.calendar.defaultDurationMinutes);
+        const result = await offerCalendarSlots(prisma, calendarTurn, {
+          service,
+          preference: { desde: search.desde, franja: search.franja },
+        });
+        if (result.ok) {
+          reply = appendPortalText(reply, result.text);
+          bookingOffer = result.offer;
+        } else if (bookingLink) {
+          // La agenda no contesta o no hay huecos: si hay enlace de la fase 0,
+          // ese es el respaldo, y lo pega el servidor como siempre.
+          reply = withBookingLink(appendPortalText(reply, result.text), bookingLink);
+          offeredBookingLink = bookingLink;
+        } else {
+          reply = appendPortalText(reply, result.text);
+          calendarWantsContact = byForm;
+        }
+      }
+    }
     // El enlace lo pega el servidor, nunca el modelo (ver
     // chatbot-booking-link.ts). Antes del aviso de contacto, que va siempre
     // el último. Si el modelo marca la oferta pero este chatbot no tiene
     // enlace, no pasa nada: no hay URL que añadir.
-    if (bookingLink && generated.offerBookingLink) {
+    if (bookingLink && generated.offerBookingLink && !offeredBookingLink) {
       reply = withBookingLink(reply, bookingLink);
       offeredBookingLink = bookingLink;
     }
     if (input.contactCapture === 'form') {
-      askContact = contactRequested || generated.escalate;
+      askContact = contactRequested || generated.escalate || calendarWantsContact;
     } else if (contactRequested && !existing?.contactNoticeShownAt) {
       reply = withContactNotice(reply, contactNoticeText(context.config, context.businessName));
       contactNoticeShownAt = now;
@@ -382,7 +474,12 @@ export async function replyToIncomingMessage(
   let escalateReason: string | null = null;
 
   if (generated.ok && !('skipped' in generated)) {
-    entries.push({ role: 'assistant', content: reply, at: now.toISOString() } satisfies TranscriptEntry);
+    entries.push({
+      role: 'assistant',
+      content: reply,
+      at: now.toISOString(),
+      ...(bookingOffer ? { bookingOffer } : {}),
+    } satisfies TranscriptEntry);
     if (generated.escalate) {
       outcome = 'escalated';
       handoffRequestedAt ??= now;

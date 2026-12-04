@@ -115,6 +115,9 @@ services:
       GOOGLE_SEO_OAUTH_CLIENT_SECRET: ${GOOGLE_SEO_OAUTH_CLIENT_SECRET:-}
       GOOGLE_SEO_OAUTH_REDIRECT_URI: ${GOOGLE_SEO_OAUTH_REDIRECT_URI:-}
       GOOGLE_SEO_TOKEN_ENCRYPTION_KEY: ${GOOGLE_SEO_TOKEN_ENCRYPTION_KEY:-}
+      # Citas, fase A — cifra el refresh token de la agenda de cada chatbot.
+      # Degrada como las de arriba: sin ella, la agenda no se ofrece.
+      CALENDAR_TOKEN_ENCRYPTION_KEY: ${CALENDAR_TOKEN_ENCRYPTION_KEY:-}
       # Cifra la Application Password de WordPress en SeoProfile. SIN valor
       # por defecto a propósito, al contrario que las tres de arriba: éstas
       # degradan (la conexión OAuth simplemente no se ofrece), pero

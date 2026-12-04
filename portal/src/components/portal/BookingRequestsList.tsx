@@ -1,0 +1,151 @@
+'use client';
+
+import { useState } from 'react';
+import Link from 'next/link';
+
+// =============================================================================
+// Citas, fase A (04/12/2026) — la lista de solicitudes con sus botones. La
+// decisión la valida la ruta (/api/portal/chatbot/bookings/:id), que también
+// cambia el evento en Google; aquí solo se pinta lo que contesta.
+//
+// Las transiciones permitidas se repiten inline (viven en un lib server-only,
+// chatbot-bookings.ts): pendiente → confirmar / rechazar; confirmada → cancelar.
+// =============================================================================
+
+export interface BookingRequestRow {
+  id: string;
+  status: string;
+  serviceName: string | null;
+  customerName: string | null;
+  startsAt: string;
+  endsAt: string;
+  timezone: string;
+  channel: string | null;
+  conversationId: string | null;
+  hasCalendarEvent: boolean;
+}
+
+const STATUS_LABEL: Record<string, string> = {
+  solicitada: 'Pendiente',
+  confirmada: 'Confirmada',
+  rechazada: 'Rechazada',
+  cancelada: 'Cancelada',
+};
+
+const CHANNEL_LABEL: Record<string, string> = {
+  web: 'Chat de la web',
+  whatsapp: 'WhatsApp',
+  telegram: 'Telegram',
+  messenger: 'Messenger',
+  instagram: 'Instagram',
+};
+
+function when(row: BookingRequestRow): string {
+  const opts: Intl.DateTimeFormatOptions = { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' };
+  try {
+    return new Intl.DateTimeFormat('es-ES', { ...opts, timeZone: row.timezone }).format(new Date(row.startsAt));
+  } catch {
+    return new Intl.DateTimeFormat('es-ES', opts).format(new Date(row.startsAt));
+  }
+}
+
+type Decision = 'confirm' | 'reject' | 'cancel';
+
+export function BookingRequestsList({ initial }: { initial: BookingRequestRow[] }) {
+  const [rows, setRows] = useState(initial);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [notes, setNotes] = useState<Record<string, { kind: 'ok' | 'error'; text: string }>>({});
+
+  async function decide(row: BookingRequestRow, decision: Decision) {
+    if (decision !== 'confirm' && !window.confirm(decision === 'reject' ? '¿Rechazar esta solicitud?' : '¿Cancelar esta cita?')) {
+      return;
+    }
+    setBusyId(row.id);
+    try {
+      const res = await fetch(`/api/portal/chatbot/bookings/${row.id}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ decision }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { status?: string; calendarSynced?: boolean; error?: string };
+      if (!res.ok || !body.status) {
+        setNotes((n) => ({
+          ...n,
+          [row.id]: {
+            kind: 'error',
+            text: body.error === 'invalid_transition' ? 'Esta solicitud ya cambió de estado. Recarga la página.' : 'No se ha podido guardar.',
+          },
+        }));
+        return;
+      }
+      setRows((all) => all.map((r) => (r.id === row.id ? { ...r, status: body.status! } : r)));
+      const reminder = 'Recuerda avisar tú al cliente: el chatbot no lo hace.';
+      setNotes((n) => ({
+        ...n,
+        [row.id]: body.calendarSynced
+          ? { kind: 'ok', text: `Hecho. ${reminder}` }
+          : {
+              kind: 'error',
+              text: `Guardado, pero no se ha podido cambiar el evento en tu Google Calendar: hazlo a mano. ${reminder}`,
+            },
+      }));
+    } catch {
+      setNotes((n) => ({ ...n, [row.id]: { kind: 'error', text: 'Error de red. Inténtalo de nuevo.' } }));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  return (
+    <ul className="space-y-3" data-testid="booking-requests">
+      {rows.map((row) => {
+        const note = notes[row.id];
+        const busy = busyId === row.id;
+        return (
+          <li key={row.id} id={row.id} className="card space-y-3">
+            <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between">
+              <p className="font-semibold text-kairikos-text first-letter:uppercase">{when(row)}</p>
+              <span className="text-xs font-medium uppercase tracking-wide text-kairikos-muted">
+                {STATUS_LABEL[row.status] ?? row.status}
+              </span>
+            </div>
+            <p className="text-sm text-kairikos-muted">
+              {[row.serviceName, row.customerName, row.channel ? CHANNEL_LABEL[row.channel] ?? row.channel : null]
+                .filter(Boolean)
+                .join(' · ') || 'Sin servicio ni nombre'}
+              {!row.hasCalendarEvent && row.status === 'solicitada' ? ' · No está en tu Google Calendar' : ''}
+            </p>
+            {row.conversationId ? (
+              <Link href={`/portal/conversations/${row.conversationId}`} className="text-sm text-kairikos-accent2 hover:underline">
+                Ver la conversación y el contacto →
+              </Link>
+            ) : null}
+            {note ? (
+              <p role="status" className={`text-sm ${note.kind === 'ok' ? 'text-kairikos-success' : 'text-kairikos-danger'}`}>
+                {note.text}
+              </p>
+            ) : null}
+            {row.status === 'solicitada' || row.status === 'confirmada' ? (
+              <div className="flex flex-col gap-2 sm:flex-row">
+                {row.status === 'solicitada' ? (
+                  <>
+                    <button type="button" className="btn-primary" disabled={busy} onClick={() => void decide(row, 'confirm')}>
+                      Confirmar
+                    </button>
+                    <button type="button" className="btn-ghost" disabled={busy} onClick={() => void decide(row, 'reject')}>
+                      Rechazar
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" className="btn-ghost" disabled={busy} onClick={() => void decide(row, 'cancel')}>
+                    Cancelar cita
+                  </button>
+                )}
+              </div>
+            ) : null}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}

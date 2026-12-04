@@ -29,6 +29,8 @@ import {
   isChatbotReplyConfigured,
   tratamientoPorIdioma,
   BOOKING_LINK_RULE,
+  calendarBookingRule,
+  parseBookingFields,
 } from '@/lib/chatbot-reply-ai';
 import type { BotConfig } from '@/lib/chatbot-config';
 
@@ -580,5 +582,89 @@ describe('citas, fase 0 — enlace de reservas', () => {
     const sentWithout = JSON.parse(mockState.fetch.mock.calls[1][1].body as string) as { system: string };
     expect(sentWithout.system).not.toContain(BOOKING_LINK_RULE);
     expect(sentWithout.system).toBe(buildSystemPrompt(base, schedule));
+  });
+});
+
+// =============================================================================
+// Citas, fase A (04/12/2026) — la agenda conectada. Mismo criterio que la
+// fase 0: sin agenda, el prompt no cambia ni un byte. Con agenda, el modelo
+// solo marca `cita`/`reservar` y nunca ve una hora libre.
+// =============================================================================
+
+describe('citas, fase A — agenda conectada', () => {
+  const NOW = new Date('2026-09-07T10:00:00Z');
+  const LINK = 'https://cal.com/clinica-orly';
+  const CALENDAR = { services: ['Limpieza dental', 'Revisión'], today: 'lunes, 7 de septiembre de 2026 (2026-09-07)' };
+  const base = { businessName: 'Clínica Orly', config: makeConfig(), history: [], message: 'quiero cita', now: NOW };
+  const schedule = resolveScheduleState(base.config, NOW);
+
+  it('sin agenda (ausente o null) el prompt es el mismo, con o sin enlace', () => {
+    expect(buildSystemPrompt({ ...base, calendarBooking: null }, schedule)).toBe(buildSystemPrompt(base, schedule));
+    expect(buildSystemPrompt({ ...base, bookingLink: LINK, calendarBooking: null }, schedule)).toBe(
+      buildSystemPrompt({ ...base, bookingLink: LINK }, schedule),
+    );
+    const before = buildSystemPrompt(base, schedule);
+    expect(before).not.toContain('"cita"');
+    expect(before).not.toContain('reservar');
+    expect(before).toContain('{"reply": string, "escalate": boolean, "escalateReason": string | null, "askContact": boolean}');
+  });
+
+  it('con agenda: su regla y sus campos en lugar de los del enlace', () => {
+    const prompt = buildSystemPrompt({ ...base, bookingLink: LINK, calendarBooking: CALENDAR }, schedule);
+    expect(prompt).toContain(calendarBookingRule(9, CALENDAR, false));
+    expect(prompt).not.toContain(BOOKING_LINK_RULE);
+    expect(prompt).not.toContain('offerBookingLink');
+    expect(prompt).toContain('"cita": {"servicio": string | null');
+    expect(prompt).toContain('"reservar": {"hueco": number, "nombre": string | null} | null}');
+    expect(prompt).toContain('nunca los dos a la vez');
+    expect(prompt).toContain('"Limpieza dental", "Revisión"');
+    expect(prompt).toContain('Hoy es lunes, 7 de septiembre de 2026 (2026-09-07)');
+  });
+
+  it('la regla prohíbe inventar huecos y dar la cita por confirmada', () => {
+    const rule = calendarBookingRule(9, CALENDAR, false);
+    expect(rule).toMatch(/^9. Citas:/);
+    expect(rule).toContain('NUNCA escribas días ni horas como disponibles');
+    expect(rule).toContain('la confirma el negocio');
+    expect(rule).not.toContain('no se lo pidas');
+    expect(calendarBookingRule(9, CALENDAR, true)).toContain('no se lo pidas');
+    expect(calendarBookingRule(9, { ...CALENDAR, services: [] }, false)).toContain('(ninguno)');
+  });
+
+  it('parseBookingFields: búsqueda bien formada', () => {
+    expect(parseBookingFields({ cita: { servicio: '  Limpieza   dental ', desde: '2026-12-09', franja: 'tarde' } })).toEqual({
+      cita: { servicio: 'Limpieza dental', desde: '2026-12-09', franja: 'tarde' },
+    });
+    expect(parseBookingFields({ cita: { servicio: null, desde: 'el martes', franja: 'noche' } })).toEqual({
+      cita: { servicio: null, desde: null, franja: null },
+    });
+    expect(parseBookingFields({ cita: {} })).toEqual({ cita: { servicio: null, desde: null, franja: null } });
+  });
+
+  it('parseBookingFields: elegir un hueco gana a buscar, y solo con un número válido', () => {
+    expect(parseBookingFields({ reservar: { hueco: 2, nombre: 'Ana' }, cita: { servicio: 'x' } })).toEqual({
+      reservar: { hueco: 2, nombre: 'Ana' },
+    });
+    expect(parseBookingFields({ reservar: { hueco: 0 } })).toEqual({});
+    expect(parseBookingFields({ reservar: { hueco: 1.5 } })).toEqual({});
+    expect(parseBookingFields({ reservar: { hueco: '2' } })).toEqual({});
+    expect(parseBookingFields({ reservar: { hueco: 11 } })).toEqual({});
+    expect(parseBookingFields({ reservar: { hueco: 3, nombre: 'x'.repeat(200) } }).reservar?.nombre).toHaveLength(80);
+  });
+
+  it('parseBookingFields: nada de nada con null, arrays o ausencia', () => {
+    expect(parseBookingFields({})).toEqual({});
+    expect(parseBookingFields({ cita: null, reservar: null })).toEqual({});
+    expect(parseBookingFields({ cita: ['x'], reservar: [1] })).toEqual({});
+  });
+
+  it('la respuesta de un bot sin agenda no cambia de forma', () => {
+    expect(parseBotReplyResponse('{"reply":"Hola","escalate":false,"escalateReason":null,"askContact":false,"cita":null,"reservar":null}')).toEqual({
+      reply: 'Hola', escalate: false, escalateReason: null, askContact: false,
+    });
+    expect(parseBotReplyResponse('{"reply":"Te busco hueco.","escalate":false,"askContact":false,"cita":{"servicio":"Revisión","desde":null,"franja":"manana"}}')).toEqual({
+      reply: 'Te busco hueco.', escalate: false, escalateReason: null, askContact: false,
+      cita: { servicio: 'Revisión', desde: null, franja: 'manana' },
+    });
   });
 });

@@ -217,6 +217,8 @@ model ChatbotClient {
   knowledgeDocuments             ChatbotKnowledgeDocument[]
   knowledgeDocumentAudits        ChatbotKnowledgeDocumentAudit[]
   chatbotBookingLinks            ChatbotBookingLink[]
+  chatbotCalendarConnections     ChatbotCalendarConnection[]
+  chatbotBookings                ChatbotBooking[]
   webProjectMilestones           WebProjectMilestone[]
   leadWebhook                    LeadWebhook?
 
@@ -939,6 +941,10 @@ model ClientProduct {
   chatWebEmbeds              ChatWebEmbed[]
   // Citas, fase 0 (04/12/2026) — el enlace de reservas de ESTE chatbot.
   chatbotBookingLink         ChatbotBookingLink?
+  // Citas, fase A — su agenda de Google, el historial y las solicitudes.
+  chatbotCalendarConnection  ChatbotCalendarConnection?
+  chatbotCalendarAudits      ChatbotCalendarAudit[]
+  chatbotBookings            ChatbotBooking[]
   conversationDigests        ConversationDigest[]
   conversationDigestSchedule ConversationDigestSchedule?
   chatbotUsage               ChatbotUsage?
@@ -1403,9 +1409,11 @@ model ChatbotConversation {
   // en ese turno. Una vez por conversación.
   contactNoticeShownAt DateTime? @map("contact_notice_shown_at")
 
-  client ChatbotClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  tenant Tenant?       @relation(fields: [tenantId], references: [id], onDelete: SetNull)
-  leads  Lead[]
+  client   ChatbotClient    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  tenant   Tenant?          @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+  leads    Lead[]
+  // Citas, fase A — las solicitudes de cita que salieron de esta conversación.
+  bookings ChatbotBooking[]
 
   @@unique([clientId, externalSessionId])
   @@index([clientId, startedAt])
@@ -1583,6 +1591,136 @@ model ChatbotBookingLinkAudit {
 
   @@index([bookingLinkId, changedAt])
   @@map("chatbot_booking_link_audit")
+}
+
+// =============================================================================
+// Citas, fase A (04/12/2026) — el chatbot mira el Google Calendar del negocio,
+// ofrece huecos libres de verdad y deja la cita como SOLICITUD que el negocio
+// confirma. Plan en docs/plan-citas-chatbot.md.
+//
+// Una conexión por chatbot (client_product_id: el chatbot es multi-instancia,
+// y dos negocios del mismo cliente tienen dos agendas). Es la cuarta copia del
+// patrón de Google del portal (Ficha, Search Console, GA4): cliente OAuth
+// propio, refresh token cifrado con su propia clave
+// (CALENDAR_TOKEN_ENCRYPTION_KEY) y el par del cliente OAuth en Ajustes →
+// Integraciones ('google_calendar').
+//
+// Los ajustes de la reserva viven en la misma fila porque no significan nada
+// sin una agenda conectada. `enabled` nace en false: conectar no basta, el
+// negocio revisa duración y antelación y lo enciende. Sin conexión, o con
+// enabled false, el turno del bot es exactamente el de antes.
+// =============================================================================
+model ChatbotCalendarConnection {
+  id                     String   @id @default(uuid()) @db.Uuid
+  clientProductId        String   @unique @map("client_product_id") @db.Uuid
+  clientId               String   @map("client_id")
+  /// 'google'. Outlook sería la fase B.
+  provider               String   @default("google")
+  googleAccountEmail     String?  @map("google_account_email")
+  /// El calendario donde se miran los huecos y se apuntan las solicitudes.
+  /// 'primary' al conectar; el negocio puede elegir otro de los suyos.
+  calendarId             String   @default("primary") @map("calendar_id")
+  calendarName           String?  @map("calendar_name")
+  refreshTokenCiphertext Bytes    @map("refresh_token_ciphertext")
+  refreshTokenIv         Bytes    @map("refresh_token_iv")
+  refreshTokenTag        Bytes    @map("refresh_token_tag")
+  scopes                 String[]
+  /// 'active' | 'error' (Google rechazó el token: hay que volver a conectar).
+  status                 String   @default("active")
+  lastError              String?  @map("last_error")
+  enabled                Boolean  @default(false)
+  /// Para los servicios del paso 3 sin `duracion_min`.
+  defaultDurationMinutes Int      @default(30) @map("default_duration_minutes")
+  leadMinutes            Int      @default(120) @map("lead_minutes")
+  bufferMinutes          Int      @default(0) @map("buffer_minutes")
+  horizonDays            Int      @default(14) @map("horizon_days")
+
+  connectedAt DateTime @default(now()) @map("connected_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  clientProduct ClientProduct @relation(fields: [clientProductId], references: [id], onDelete: Cascade)
+  client        ChatbotClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([clientId])
+  @@map("chatbot_calendar_connection")
+}
+
+/// Append-only. Cuelga de la contratación y no de la conexión: desconectar
+/// borra la conexión (y con ella el token), y el historial tiene que quedar.
+/// Nunca lleva el token ni nada derivado de él: solo metadatos.
+model ChatbotCalendarAudit {
+  id              String   @id @default(uuid()) @db.Uuid
+  clientProductId String   @map("client_product_id") @db.Uuid
+  clientId        String   @map("client_id")
+  /// 'connected' | 'disconnected' | 'settings_changed' | 'token_rejected'.
+  action          String
+  before          Json?
+  after           Json?
+  /// 'client:<clientId>' o 'system' (Google rechazó el token).
+  actorId         String   @map("actor_id")
+  changedAt       DateTime @default(now()) @map("changed_at")
+
+  clientProduct ClientProduct @relation(fields: [clientProductId], references: [id], onDelete: Cascade)
+
+  @@index([clientProductId, changedAt])
+  @@map("chatbot_calendar_audit")
+}
+
+// Una cita pedida desde el chatbot. Nace 'solicitada' con un evento PROVISIONAL
+// (tentative) en el calendario del negocio, que la confirma o la rechaza desde
+// el portal. Estados (texto libre, transiciones en lib/chatbot-bookings.ts):
+//   'solicitada' → 'confirmada' | 'rechazada' | 'cancelada'
+//   'confirmada' → 'cancelada'
+//
+// Datos mínimos a propósito (en una clínica el motivo de la cita es un dato de
+// salud): servicio elegido de la lista del paso 3 y el nombre si lo dio. El
+// contacto está en la conversación (conversationId), no se copia aquí.
+model ChatbotBooking {
+  id              String    @id @default(uuid()) @db.Uuid
+  clientProductId String    @map("client_product_id") @db.Uuid
+  clientId        String    @map("client_id")
+  conversationId  String?   @map("conversation_id")
+  channel         String?
+  status          String    @default("solicitada")
+  serviceName     String?   @map("service_name")
+  customerName    String?   @map("customer_name")
+  startsAt        DateTime  @map("starts_at")
+  endsAt          DateTime  @map("ends_at")
+  timezone        String
+  calendarId      String    @map("calendar_id")
+  /// El id del evento en Google. NULL si el evento no llegó a crearse.
+  externalEventId String?   @map("external_event_id")
+  decidedAt       DateTime? @map("decided_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  clientProduct ClientProduct         @relation(fields: [clientProductId], references: [id], onDelete: Cascade)
+  client        ChatbotClient         @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  conversation  ChatbotConversation?  @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  audits        ChatbotBookingAudit[]
+
+  @@index([clientProductId, status, startsAt])
+  @@index([clientId])
+  @@map("chatbot_booking")
+}
+
+/// Append-only. Escriben el bot (al crear) y el cliente (al decidir).
+model ChatbotBookingAudit {
+  id         String   @id @default(uuid()) @db.Uuid
+  bookingId  String   @map("booking_id") @db.Uuid
+  clientId   String   @map("client_id")
+  /// 'created' | 'confirmed' | 'rejected' | 'cancelled'.
+  action     String
+  fromStatus String?  @map("from_status")
+  toStatus   String   @map("to_status")
+  /// 'bot' (con channel) | 'client:<clientId>'.
+  actorId    String   @map("actor_id")
+  changedAt  DateTime @default(now()) @map("changed_at")
+
+  booking ChatbotBooking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@index([bookingId, changedAt])
+  @@map("chatbot_booking_audit")
 }
 
 // =============================================================================
