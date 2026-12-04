@@ -6,6 +6,8 @@ import { findAvailableSlots, isSlotStillFree, type BusyInterval, type Slot } fro
 import { calendarProvider } from './calendar-provider';
 import { getCalendarAccess, type BookingMode, type CalendarForBot } from './chatbot-calendar';
 import { sendBookingRequestEmail } from './booking-request-email';
+import { localParts, formatBookingSlotLabel } from './booking-labels';
+import { notifyBookingCustomer, type NoticeOutcome } from './chatbot-booking-notices';
 
 // =============================================================================
 // Citas, fase A (04/12/2026) — huecos libres y solicitudes de cita desde el
@@ -97,91 +99,9 @@ export function canTransitionBooking(from: string, to: string): boolean {
  *  pedirían el mismo. */
 const ACTIVE_STATUSES: BookingStatus[] = ['solicitada', 'confirmada'];
 
-// ---------------------------------------------------------------------------
-// Fechas en la hora del negocio (puras)
-// ---------------------------------------------------------------------------
-
-interface LocalParts {
-  date: string;
-  hour: number;
-  minute: number;
-}
-
-const partsFormatters = new Map<string, Intl.DateTimeFormat>();
-
-function localParts(at: Date, timezone: string): LocalParts {
-  let f = partsFormatters.get(timezone);
-  if (!f) {
-    try {
-      f = new Intl.DateTimeFormat('en-CA', {
-        timeZone: timezone,
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit',
-        hourCycle: 'h23',
-      });
-    } catch {
-      f = new Intl.DateTimeFormat('en-CA', {
-        timeZone: 'UTC',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit',
-        hourCycle: 'h23',
-      });
-    }
-    partsFormatters.set(timezone, f);
-  }
-  const parts = f.formatToParts(at);
-  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
-  return {
-    date: `${get('year')}-${get('month')}-${get('day')}`,
-    hour: Number(get('hour') || '0') % 24,
-    minute: Number(get('minute') || '0'),
-  };
-}
-
-function spanishDate(at: Date, timezone: string, withYear = false): string {
-  const options: Intl.DateTimeFormatOptions = {
-    weekday: 'long',
-    day: 'numeric',
-    month: 'long',
-    ...(withYear ? { year: 'numeric' } : {}),
-  };
-  try {
-    return new Intl.DateTimeFormat('es-ES', { ...options, timeZone: timezone }).format(at);
-  } catch {
-    return new Intl.DateTimeFormat('es-ES', { ...options, timeZone: 'UTC' }).format(at);
-  }
-}
-
-/** «hoy a las 17:30», «mañana (viernes 5) a las 9:00», «martes, 9 de
- *  diciembre a las 10:00». Con fecha completa a partir de pasado mañana: con
- *  dos semanas de horizonte, «el martes» no dice cuál. */
-export function formatBookingSlotLabel(start: Date, now: Date, timezone: string): string {
-  const slot = localParts(start, timezone);
-  const time = `${slot.hour}:${String(slot.minute).padStart(2, '0')}`;
-  if (slot.date === localParts(now, timezone).date) return `hoy a las ${time}`;
-  // Mañana es el día local siguiente: se compara por fecha, no sumando 24 h
-  // a ciegas, que el día del cambio de hora no da el día siguiente.
-  const tomorrow = localParts(new Date(now.getTime() + 24 * 60 * 60_000), timezone).date;
-  if (slot.date === tomorrow) {
-    const dayName = spanishDate(start, timezone).split(',')[0];
-    const dayNumber = Number(slot.date.slice(8, 10));
-    return `mañana (${dayName} ${dayNumber}) a las ${time}`;
-  }
-  return `${spanishDate(start, timezone)} a las ${time}`;
-}
-
-/** La línea de «hoy» para el prompt, para que el modelo pueda traducir «el
- *  martes que viene» a una fecha: «jueves, 4 de diciembre de 2026
- *  (2026-12-04)». */
-export function bookingTodayLine(now: Date, timezone: string): string {
-  return `${spanishDate(now, timezone, true)} (${localParts(now, timezone).date})`;
-}
+// Las fechas en la hora del negocio viven en booking-labels.ts (fase C); se
+// reexportan para quien ya las importaba de aquí.
+export { formatBookingSlotLabel, bookingTodayLine } from './booking-labels';
 
 // ---------------------------------------------------------------------------
 // Elegir qué ofrecer (pura)
@@ -702,7 +622,14 @@ const DECISION_TARGET: Record<BookingDecision, BookingStatus> = {
 };
 
 export type DecideBookingResult =
-  | { ok: true; status: BookingStatus; calendarSynced: boolean }
+  | {
+      ok: true;
+      status: BookingStatus;
+      calendarSynced: boolean;
+      /** Fase C. Cómo le llegó la decisión a la persona; null si no se le
+       *  avisó porque la cita ya había pasado. */
+      customerNotice: NoticeOutcome | null;
+    }
   | { ok: false; error: 'not_found' | 'invalid_transition' };
 
 /**
@@ -711,8 +638,10 @@ export type DecideBookingResult =
  * agenda desconectada. En ese caso `calendarSynced: false` y la pantalla le
  * dice que cambie el evento a mano.
  *
- * El chatbot NO avisa a la persona en la fase A: el negocio la contacta (su
- * contacto está en la conversación). Avisar por el mismo canal es la fase C.
+ * Fase C: después se avisa a la persona por su canal (chatbot-booking-notices.ts)
+ * y el resultado se guarda en la cita y vuelve a la pantalla, que le dice al
+ * negocio si tiene que avisar él (web, ventana de 24 h cerrada, plantilla aún
+ * sin aprobar). Un aviso fallido no deshace la decisión.
  */
 export async function decideBooking(
   prisma: PrismaClient,
@@ -739,7 +668,21 @@ export async function decideBooking(
   ]);
 
   const calendarSynced = await syncDecisionToCalendar(prisma, booking, target);
-  return { ok: true, status: target, calendarSynced };
+
+  // Una cita que ya pasó no se avisa: cancelarla es ordenar la lista.
+  let customerNotice: NoticeOutcome | null = null;
+  if (booking.startsAt.getTime() > now.getTime()) {
+    const notice = await notifyBookingCustomer(prisma, {
+      bookingId: booking.id,
+      kind: target === 'confirmada' ? 'confirmed' : 'unavailable',
+      now,
+    });
+    customerNotice = notice.outcome;
+    await prisma.chatbotBooking
+      .update({ where: { id: booking.id }, data: { noticeOutcome: notice.outcome } })
+      .catch((err: unknown) => logError('chatbot_bookings.notice_outcome_failed', err, { bookingId: booking.id }, 'warn'));
+  }
+  return { ok: true, status: target, calendarSynced, customerNotice };
 }
 
 async function syncDecisionToCalendar(
@@ -797,6 +740,9 @@ export interface BookingListItem {
   conversationId: string | null;
   hasCalendarEvent: boolean;
   createdAt: string;
+  /** Fase C — ver chatbot-booking-notices.ts. */
+  noticeOutcome: string | null;
+  reminderOutcome: string | null;
 }
 
 /** Las solicitudes de un cliente para la pantalla de citas: las pendientes y
@@ -822,5 +768,7 @@ export async function listBookingsForClient(prisma: PrismaClient, clientId: stri
     conversationId: r.conversationId,
     hasCalendarEvent: Boolean(r.externalEventId),
     createdAt: r.createdAt.toISOString(),
+    noticeOutcome: r.noticeOutcome,
+    reminderOutcome: r.reminderOutcome,
   }));
 }

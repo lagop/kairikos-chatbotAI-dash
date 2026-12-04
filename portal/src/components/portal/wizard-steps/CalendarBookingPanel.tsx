@@ -27,6 +27,8 @@ export type CalendarProviderKey = 'google' | 'microsoft';
 export interface CalendarBookingPanelConnection {
   provider: CalendarProviderKey;
   bookingMode: 'solicitud' | 'directa';
+  /** Fase C: 2 | 24 | 48, o null sin recordatorio. */
+  reminderHours: number | null;
   enabled: boolean;
   calendarId: string;
   calendarName: string | null;
@@ -52,6 +54,15 @@ const LIMITS = {
   bufferMinutes: { min: 0, max: 240 },
   horizonDays: { min: 1, max: 60 },
 } as const;
+
+// Fase C. Los valores son REMINDER_HOURS_OPTIONS de chatbot-calendar.ts
+// (server-only), repetidos aquí por la misma regla que LIMITS.
+const REMINDER_CHOICES = [
+  { value: 'none', label: 'No recordar' },
+  { value: '2', label: '2 horas antes' },
+  { value: '24', label: 'El día antes (24 horas)' },
+  { value: '48', label: 'Dos días antes (48 horas)' },
+] as const;
 
 const PROVIDER_LABELS: Record<CalendarProviderKey, string> = {
   google: 'Google Calendar',
@@ -95,6 +106,7 @@ export function CalendarBookingPanel({ clientProductId, oauthConfigured, connect
     bufferMinutes: connection?.bufferMinutes ?? 0,
     horizonDays: connection?.horizonDays ?? 14,
     bookingMode: connection?.bookingMode ?? ('solicitud' as 'solicitud' | 'directa'),
+    reminderHours: connection === null ? 24 : connection.reminderHours,
   }));
 
   const connected = connection !== null;
@@ -363,6 +375,30 @@ export function CalendarBookingPanel({ clientProductId, oauthConfigured, connect
               </span>
             </label>
           </fieldset>
+
+          <label className="block space-y-1.5">
+            <span className="text-sm font-medium text-kairikos-text">Recordar la cita al cliente</span>
+            <select
+              className="input w-full"
+              value={form.reminderHours === null ? 'none' : String(form.reminderHours)}
+              onChange={(e) =>
+                setForm((f) => ({ ...f, reminderHours: e.target.value === 'none' ? null : Number(e.target.value) }))
+              }
+              disabled={disabled}
+              data-testid="calendar-reminderHours"
+            >
+              {REMINDER_CHOICES.map((c) => (
+                <option key={c.value} value={c.value}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+            <span className="block text-xs text-kairikos-muted">
+              Por el mismo chat por el que pidió la cita. Telegram siempre; WhatsApp con una plantilla que Meta tiene
+              que aprobar (se pide sola al encender la agenda); Messenger e Instagram solo si te escribió en las
+              últimas 24 horas. En el chat de la web no se puede: ahí avisas tú.
+            </span>
+          </label>
 
           <label className="flex items-start gap-3 text-sm">
             <input

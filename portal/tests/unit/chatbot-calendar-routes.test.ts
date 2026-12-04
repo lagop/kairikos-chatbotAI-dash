@@ -168,6 +168,14 @@ describe('/api/portal/chatbot/calendar', () => {
     expect((await calendarRoute.PATCH(jsonReq('/api/portal/chatbot/calendar', 'PATCH', { bookingMode: 'auto' }))).status).toBe(400);
   });
 
+  it('PATCH: el recordatorio (fase C) solo admite 2, 24, 48 o null', async () => {
+    expect((await calendarRoute.PATCH(jsonReq('/api/portal/chatbot/calendar', 'PATCH', { reminderHours: 48 }))).status).toBe(200);
+    expect(m.saveCalendarSettings.mock.calls[0][1].settings).toEqual({ reminderHours: 48 });
+    expect((await calendarRoute.PATCH(jsonReq('/api/portal/chatbot/calendar', 'PATCH', { reminderHours: null }))).status).toBe(200);
+    expect((await calendarRoute.PATCH(jsonReq('/api/portal/chatbot/calendar', 'PATCH', { reminderHours: 12 }))).status).toBe(400);
+    expect((await calendarRoute.PATCH(jsonReq('/api/portal/chatbot/calendar', 'PATCH', { reminderHours: '24' }))).status).toBe(400);
+  });
+
   it('PATCH: rechaza campos de más (un clientId incluido) y valores fuera de rango', async () => {
     expect((await calendarRoute.PATCH(jsonReq('/api/portal/chatbot/calendar', 'PATCH', { clientId: 'otro' }))).status).toBe(400);
     expect((await calendarRoute.PATCH(jsonReq('/api/portal/chatbot/calendar', 'PATCH', { horizonDays: 365 }))).status).toBe(400);

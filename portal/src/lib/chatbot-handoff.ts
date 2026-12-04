@@ -125,7 +125,7 @@ export async function sendAgentMessage(
   const recipient = parseRecipient(conversation.channel, conversation.externalSessionId);
   if (!recipient) return { ok: false, error: 'no_recipient' };
 
-  const delivery = await deliver(
+  const delivery = await deliverOnChannel(
     prisma,
     conversation.clientId,
     conversation.channel,
@@ -169,8 +169,12 @@ export async function sendAgentMessage(
  *
  * Una conversación sin chatbot atribuido (anterior a la conversión) se
  * entrega como siempre, por cliente y canal.
+ *
+ * Citas, fase C (04/12/2026): exportada para los avisos de cita
+ * (chatbot-booking-notices.ts), que salen por el mismo canal y la misma
+ * conexión. Una sola copia de «por qué número sale esto».
  */
-async function deliver(
+export async function deliverOnChannel(
   prisma: PrismaClient,
   clientId: string,
   channel: HandoffChannel,

@@ -1640,6 +1640,9 @@ model ChatbotCalendarConnection {
   /// 'directa' (queda confirmada al momento, solo si el evento llega al
   /// calendario). Nace en 'solicitud': la reserva directa la elige el negocio.
   bookingMode            String   @default("solicitud") @map("booking_mode")
+  /// Fase C. Cuántas horas antes de la cita se le recuerda a la persona por
+  /// su canal: 2 | 24 | 48, o NULL para no recordar. Nace en 24.
+  reminderHours          Int?     @default(24) @map("reminder_hours")
 
   connectedAt DateTime @default(now()) @map("connected_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
@@ -1701,6 +1704,18 @@ model ChatbotBooking {
   /// El id del evento en el calendario. NULL si el evento no llegó a crearse.
   externalEventId  String?   @map("external_event_id")
   decidedAt        DateTime? @map("decided_at")
+  /// Fase C. Cómo le llegó a la persona la última decisión del negocio
+  /// (confirmar, rechazar, cancelar): un NoticeOutcome de
+  /// chatbot-booking-notices.ts ('sent_text' | 'sent_template' | 'skipped_…' |
+  /// 'failed'). NULL si nunca se intentó.
+  noticeOutcome    String?   @map("notice_outcome")
+  /// Fase C. Cuándo lo reclamó el barrido de recordatorios. Se escribe ANTES
+  /// de enviar y una sola vez: un recordatorio fallido no se reintenta, porque
+  /// un reintento tras un envío que sí salió lo mandaría dos veces.
+  reminderAt       DateTime? @map("reminder_at")
+  /// Fase C. El NoticeOutcome del recordatorio, o 'skipped_too_late' /
+  /// 'skipped_confirmed_late' si no tocaba mandarlo.
+  reminderOutcome  String?   @map("reminder_outcome")
   createdAt        DateTime  @default(now()) @map("created_at")
   updatedAt        DateTime  @updatedAt @map("updated_at")
 
@@ -1710,6 +1725,8 @@ model ChatbotBooking {
   audits        ChatbotBookingAudit[]
 
   @@index([clientProductId, status, startsAt])
+  // Fase C — el barrido de recordatorios: confirmadas que empiezan pronto.
+  @@index([status, startsAt])
   @@index([clientId])
   @@map("chatbot_booking")
 }

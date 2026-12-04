@@ -67,6 +67,11 @@ export const CALENDAR_SETTINGS_LIMITS = {
   horizonDays: { min: 1, max: 60 },
 } as const;
 
+/** Fase C. Cuántas horas antes se recuerda la cita a la persona; null = no
+ *  se recuerda. Una lista cerrada, no un número libre: el barrido de
+ *  recordatorios mira como mucho el mayor de estos valores hacia delante. */
+export const REMINDER_HOURS_OPTIONS = [2, 24, 48] as const;
+
 export interface CalendarSettings {
   enabled: boolean;
   calendarId: string;
@@ -76,6 +81,7 @@ export interface CalendarSettings {
   bufferMinutes: number;
   horizonDays: number;
   bookingMode: BookingMode;
+  reminderHours: number | null;
 }
 
 export interface CalendarForBot extends StoredCalendarToken {
@@ -241,6 +247,7 @@ export async function getCalendarPanelState(prisma: PrismaClient, clientProductI
             bufferMinutes: row.bufferMinutes,
             horizonDays: row.horizonDays,
             bookingMode: toBookingMode(row.bookingMode),
+            reminderHours: row.reminderHours,
             status: row.status,
             accountEmail: row.accountEmail,
             connectedAt: row.connectedAt.toISOString(),
@@ -348,6 +355,13 @@ export function validCalendarSettings(input: SaveCalendarSettingsInput): boolean
   }
   if (input.calendarName !== undefined && input.calendarName !== null && input.calendarName.length > 300) return false;
   if (input.bookingMode !== undefined && !(BOOKING_MODES as readonly string[]).includes(input.bookingMode)) return false;
+  if (
+    input.reminderHours !== undefined &&
+    input.reminderHours !== null &&
+    !(REMINDER_HOURS_OPTIONS as readonly number[]).includes(input.reminderHours)
+  ) {
+    return false;
+  }
   return (
     clampOk(input.defaultDurationMinutes, L.defaultDurationMinutes) &&
     clampOk(input.leadMinutes, L.leadMinutes) &&
@@ -365,6 +379,7 @@ const SETTING_KEYS = [
   'bufferMinutes',
   'horizonDays',
   'bookingMode',
+  'reminderHours',
 ] as const;
 
 export async function saveCalendarSettings(

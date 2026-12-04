@@ -68,6 +68,7 @@ const ROW = {
   clientId: 'c1',
   provider: 'google',
   bookingMode: 'solicitud',
+  reminderHours: 24,
   enabled: true,
   status: 'active',
   calendarId: 'primary',
@@ -199,6 +200,7 @@ describe('getCalendarPanelState', () => {
     expect(state.connection).toMatchObject({
       provider: 'google',
       bookingMode: 'solicitud',
+      reminderHours: 24,
       enabled: true,
       calendarId: 'primary',
       status: 'active',
@@ -277,6 +279,10 @@ describe('ajustes', () => {
     expect(validCalendarSettings({ calendarId: '' })).toBe(false);
     expect(validCalendarSettings({ bookingMode: 'directa' })).toBe(true);
     expect(validCalendarSettings({ bookingMode: 'automatica' as never })).toBe(false);
+    // Fase C: una lista cerrada, o null para no recordar.
+    expect(validCalendarSettings({ reminderHours: 24 })).toBe(true);
+    expect(validCalendarSettings({ reminderHours: null })).toBe(true);
+    expect(validCalendarSettings({ reminderHours: 12 })).toBe(false);
   });
 
   it('guarda solo lo que cambia y lo audita con antes y después', async () => {
@@ -300,6 +306,13 @@ describe('ajustes', () => {
     await saveCalendarSettings(prisma, { clientId: 'c1', clientProductId: 'cp_1', settings: { bookingMode: 'directa' } });
     expect(db.connUpdate).toHaveBeenCalledWith({ where: { id: 'conn_1' }, data: { bookingMode: 'directa' } });
     expect(db.auditCreate.mock.calls[0][0].data).toMatchObject({ before: { bookingMode: 'solicitud' }, after: { bookingMode: 'directa' } });
+  });
+
+  it('fase C: apagar los recordatorios se guarda y se audita', async () => {
+    db.connFindUnique.mockResolvedValue(ROW);
+    await saveCalendarSettings(prisma, { clientId: 'c1', clientProductId: 'cp_1', settings: { reminderHours: null } });
+    expect(db.connUpdate).toHaveBeenCalledWith({ where: { id: 'conn_1' }, data: { reminderHours: null } });
+    expect(db.auditCreate.mock.calls[0][0].data).toMatchObject({ before: { reminderHours: 24 }, after: { reminderHours: null } });
   });
 
   it('sin cambios no escribe nada', async () => {

@@ -21,6 +21,7 @@ const g = vi.hoisted(() => ({
   confirmEvent: vi.fn(),
   deleteEvent: vi.fn(),
   sendBookingRequestEmail: vi.fn(),
+  notifyBookingCustomer: vi.fn(),
 }));
 
 // Fase B — el proveedor es un objeto: se comprueba cuál se pidió
@@ -44,6 +45,11 @@ vi.mock('@/lib/chatbot-calendar', () => ({
 }));
 vi.mock('@/lib/booking-request-email', () => ({
   sendBookingRequestEmail: (...a: unknown[]) => g.sendBookingRequestEmail(...a),
+}));
+// Fase C — el aviso a la persona tiene sus tests en
+// chatbot-booking-notices.test.ts; aquí, que se pide y que se guarda.
+vi.mock('@/lib/chatbot-booking-notices', () => ({
+  notifyBookingCustomer: (...a: unknown[]) => g.notifyBookingCustomer(...a),
 }));
 vi.mock('@/lib/observability', () => ({ logError: vi.fn() }));
 
@@ -141,6 +147,7 @@ beforeEach(() => {
   g.confirmEvent.mockResolvedValue({ ok: true });
   g.deleteEvent.mockResolvedValue({ ok: true });
   g.sendBookingRequestEmail.mockResolvedValue({ ok: true, messageId: 'm1' });
+  g.notifyBookingCustomer.mockResolvedValue({ outcome: 'sent_text' });
   db.findMany.mockResolvedValue([]);
   db.findFirst.mockResolvedValue(null);
   db.create.mockResolvedValue({ id: 'bk_1' });
@@ -592,6 +599,8 @@ describe('decideBooking', () => {
     externalEventId: 'ev_1',
     serviceName: 'Limpieza',
     customerName: 'Ana',
+    // decideBooking usa el reloj real: una cita futura de verdad.
+    startsAt: new Date('2099-01-05T10:00:00Z'),
   };
   const connection = {
     id: 'conn_1',
@@ -614,6 +623,7 @@ describe('decideBooking', () => {
       ok: true,
       status: 'confirmada',
       calendarSynced: true,
+      customerNotice: 'sent_text',
     });
     expect(db.update.mock.calls[0][0].data).toMatchObject({ status: 'confirmada' });
     expect(db.auditCreate.mock.calls[0][0].data).toMatchObject({
@@ -627,7 +637,7 @@ describe('decideBooking', () => {
 
   it('rechazar borra el evento provisional', async () => {
     const r = await decideBooking(prisma, { clientId: 'c1', bookingId: 'bk_1', decision: 'reject' });
-    expect(r).toEqual({ ok: true, status: 'rechazada', calendarSynced: true });
+    expect(r).toEqual({ ok: true, status: 'rechazada', calendarSynced: true, customerNotice: 'sent_text' });
     expect(g.deleteEvent).toHaveBeenCalledWith('tok', 'primary', 'ev_1');
   });
 
@@ -650,7 +660,7 @@ describe('decideBooking', () => {
   it('si el calendario falla, la decisión vale igual y se avisa de que no se sincronizó', async () => {
     g.getCalendarAccess.mockResolvedValue({ ok: false, error: 'invalid_grant', tokenRejected: true });
     const r = await decideBooking(prisma, { clientId: 'c1', bookingId: 'bk_1', decision: 'confirm' });
-    expect(r).toEqual({ ok: true, status: 'confirmada', calendarSynced: false });
+    expect(r).toEqual({ ok: true, status: 'confirmada', calendarSynced: false, customerNotice: 'sent_text' });
     expect(db.update).toHaveBeenCalled();
     expect(g.getCalendarAccess).toHaveBeenCalledWith(prisma, expect.objectContaining({ connectionId: 'conn_1', provider: 'google' }));
   });
@@ -658,7 +668,7 @@ describe('decideBooking', () => {
   it('si el negocio se pasó al otro proveedor, el evento viejo no se toca con el token nuevo', async () => {
     db.connectionFindUnique.mockResolvedValue({ ...connection, provider: 'microsoft' });
     const r = await decideBooking(prisma, { clientId: 'c1', bookingId: 'bk_1', decision: 'reject' });
-    expect(r).toEqual({ ok: true, status: 'rechazada', calendarSynced: false });
+    expect(r).toEqual({ ok: true, status: 'rechazada', calendarSynced: false, customerNotice: 'sent_text' });
     expect(g.getCalendarAccess).not.toHaveBeenCalled();
     expect(g.deleteEvent).not.toHaveBeenCalled();
   });
@@ -666,14 +676,39 @@ describe('decideBooking', () => {
   it('cancelar una reservada directamente borra su evento', async () => {
     db.findUnique.mockResolvedValue({ ...booking, status: 'confirmada' });
     const r = await decideBooking(prisma, { clientId: 'c1', bookingId: 'bk_1', decision: 'cancel' });
-    expect(r).toEqual({ ok: true, status: 'cancelada', calendarSynced: true });
+    expect(r).toEqual({ ok: true, status: 'cancelada', calendarSynced: true, customerNotice: 'sent_text' });
     expect(g.deleteEvent).toHaveBeenCalledWith('tok', 'primary', 'ev_1');
   });
 
   it('sin evento en Google no hay nada que sincronizar', async () => {
     db.findUnique.mockResolvedValue({ ...booking, externalEventId: null });
     const r = await decideBooking(prisma, { clientId: 'c1', bookingId: 'bk_1', decision: 'cancel' });
-    expect(r).toEqual({ ok: true, status: 'cancelada', calendarSynced: false });
+    expect(r).toEqual({ ok: true, status: 'cancelada', calendarSynced: false, customerNotice: 'sent_text' });
     expect(g.deleteEvent).not.toHaveBeenCalled();
+  });
+
+  // Fase C
+  it('avisa a la persona: «confirmada» al confirmar, «no va a poder ser» al rechazar o cancelar', async () => {
+    await decideBooking(prisma, { clientId: 'c1', bookingId: 'bk_1', decision: 'confirm' });
+    expect(g.notifyBookingCustomer).toHaveBeenLastCalledWith(prisma, expect.objectContaining({ bookingId: 'bk_1', kind: 'confirmed' }));
+    await decideBooking(prisma, { clientId: 'c1', bookingId: 'bk_1', decision: 'reject' });
+    expect(g.notifyBookingCustomer).toHaveBeenLastCalledWith(prisma, expect.objectContaining({ kind: 'unavailable' }));
+    db.findUnique.mockResolvedValue({ ...booking, status: 'confirmada' });
+    await decideBooking(prisma, { clientId: 'c1', bookingId: 'bk_1', decision: 'cancel' });
+    expect(g.notifyBookingCustomer).toHaveBeenLastCalledWith(prisma, expect.objectContaining({ kind: 'unavailable' }));
+  });
+
+  it('guarda cómo le llegó el aviso, y si no le llegó la decisión vale igual', async () => {
+    g.notifyBookingCustomer.mockResolvedValue({ outcome: 'skipped_outside_window' });
+    const r = await decideBooking(prisma, { clientId: 'c1', bookingId: 'bk_1', decision: 'confirm' });
+    expect(r).toMatchObject({ ok: true, status: 'confirmada', customerNotice: 'skipped_outside_window' });
+    expect(db.update).toHaveBeenLastCalledWith({ where: { id: 'bk_1' }, data: { noticeOutcome: 'skipped_outside_window' } });
+  });
+
+  it('una cita que ya pasó no se avisa', async () => {
+    db.findUnique.mockResolvedValue({ ...booking, status: 'confirmada', startsAt: new Date('2020-01-01T10:00:00Z') });
+    const r = await decideBooking(prisma, { clientId: 'c1', bookingId: 'bk_1', decision: 'cancel' });
+    expect(r).toMatchObject({ ok: true, status: 'cancelada', customerNotice: null });
+    expect(g.notifyBookingCustomer).not.toHaveBeenCalled();
   });
 });

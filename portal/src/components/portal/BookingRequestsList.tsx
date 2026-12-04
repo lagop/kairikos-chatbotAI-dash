@@ -10,6 +10,10 @@ import Link from 'next/link';
 //
 // Las transiciones permitidas se repiten inline (viven en un lib server-only,
 // chatbot-bookings.ts): pendiente → confirmar / rechazar; confirmada → cancelar.
+//
+// Fase C: después de decidir, el portal avisa a la persona por su canal
+// (chatbot-booking-notices.ts). Aquí se dice si le llegó o si tiene que avisar
+// el negocio, con los mismos valores de NoticeOutcome repetidos inline.
 // =============================================================================
 
 export interface BookingRequestRow {
@@ -23,6 +27,8 @@ export interface BookingRequestRow {
   channel: string | null;
   conversationId: string | null;
   hasCalendarEvent: boolean;
+  noticeOutcome: string | null;
+  reminderOutcome: string | null;
 }
 
 const STATUS_LABEL: Record<string, string> = {
@@ -49,6 +55,40 @@ function when(row: BookingRequestRow): string {
   }
 }
 
+/** Qué pasó con el aviso a la persona, dicho para el negocio. null = no hay
+ *  nada que decir. */
+function noticeText(outcome: string | null): { kind: 'ok' | 'error'; text: string } | null {
+  switch (outcome) {
+    case 'sent_text':
+    case 'sent_template':
+      return { kind: 'ok', text: 'Se lo hemos dicho al cliente por su chat.' };
+    case 'skipped_no_channel':
+    case 'skipped_no_recipient':
+      return { kind: 'error', text: 'Avísale tú: por este chat no se le puede escribir. Su contacto está en la conversación.' };
+    case 'skipped_outside_window':
+      return {
+        kind: 'error',
+        text: 'Avísale tú: hace más de 24 horas que no escribe, y este canal no deja mandarle mensajes hasta que vuelva a hacerlo.',
+      };
+    case 'skipped_template_not_approved':
+      return { kind: 'error', text: 'Avísale tú: Meta aún no ha aprobado el mensaje de aviso de citas para tu WhatsApp.' };
+    case 'failed':
+      return { kind: 'error', text: 'Avísale tú: el mensaje al cliente no ha salido.' };
+    default:
+      return null;
+  }
+}
+
+const REMINDER_LABEL: Record<string, string> = {
+  sent_text: 'Recordatorio enviado',
+  sent_template: 'Recordatorio enviado',
+  skipped_no_channel: 'Sin recordatorio: chat de la web',
+  skipped_no_recipient: 'Sin recordatorio: sin destinatario',
+  skipped_outside_window: 'Sin recordatorio: más de 24 h sin escribir',
+  skipped_template_not_approved: 'Sin recordatorio: plantilla de WhatsApp sin aprobar',
+  failed: 'El recordatorio no salió',
+};
+
 type Decision = 'confirm' | 'reject' | 'cancel';
 
 export function BookingRequestsList({ initial }: { initial: BookingRequestRow[] }) {
@@ -67,7 +107,12 @@ export function BookingRequestsList({ initial }: { initial: BookingRequestRow[] 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ decision }),
       });
-      const body = (await res.json().catch(() => ({}))) as { status?: string; calendarSynced?: boolean; error?: string };
+      const body = (await res.json().catch(() => ({}))) as {
+        status?: string;
+        calendarSynced?: boolean;
+        customerNotice?: string | null;
+        error?: string;
+      };
       if (!res.ok || !body.status) {
         setNotes((n) => ({
           ...n,
@@ -78,16 +123,19 @@ export function BookingRequestsList({ initial }: { initial: BookingRequestRow[] 
         }));
         return;
       }
-      setRows((all) => all.map((r) => (r.id === row.id ? { ...r, status: body.status! } : r)));
-      const reminder = 'Recuerda avisar tú al cliente: el chatbot no lo hace.';
+      setRows((all) =>
+        all.map((r) => (r.id === row.id ? { ...r, status: body.status!, noticeOutcome: body.customerNotice ?? r.noticeOutcome } : r)),
+      );
+      const notice = noticeText(body.customerNotice ?? null);
+      const calendarPart = body.calendarSynced
+        ? 'Hecho.'
+        : 'Guardado, pero no se ha podido cambiar el evento en tu calendario: hazlo a mano.';
       setNotes((n) => ({
         ...n,
-        [row.id]: body.calendarSynced
-          ? { kind: 'ok', text: `Hecho. ${reminder}` }
-          : {
-              kind: 'error',
-              text: `Guardado, pero no se ha podido cambiar el evento en tu calendario: hazlo a mano. ${reminder}`,
-            },
+        [row.id]: {
+          kind: body.calendarSynced && notice?.kind !== 'error' ? 'ok' : 'error',
+          text: notice ? `${calendarPart} ${notice.text}` : calendarPart,
+        },
       }));
     } catch {
       setNotes((n) => ({ ...n, [row.id]: { kind: 'error', text: 'Error de red. Inténtalo de nuevo.' } }));
@@ -114,11 +162,17 @@ export function BookingRequestsList({ initial }: { initial: BookingRequestRow[] 
                 .filter(Boolean)
                 .join(' · ') || 'Sin servicio ni nombre'}
               {!row.hasCalendarEvent && row.status !== 'rechazada' && row.status !== 'cancelada' ? ' · No está en tu calendario' : ''}
+              {row.status === 'confirmada' && row.reminderOutcome && REMINDER_LABEL[row.reminderOutcome]
+                ? ` · ${REMINDER_LABEL[row.reminderOutcome]}`
+                : ''}
             </p>
             {row.conversationId ? (
               <Link href={`/portal/conversations/${row.conversationId}`} className="text-sm text-kairikos-accent2 hover:underline">
                 Ver la conversación y el contacto →
               </Link>
+            ) : null}
+            {!note && row.status !== 'solicitada' && noticeText(row.noticeOutcome)?.kind === 'error' ? (
+              <p className="text-sm text-kairikos-danger">{noticeText(row.noticeOutcome)!.text}</p>
             ) : null}
             {note ? (
               <p role="status" className={`text-sm ${note.kind === 'ok' ? 'text-kairikos-success' : 'text-kairikos-danger'}`}>

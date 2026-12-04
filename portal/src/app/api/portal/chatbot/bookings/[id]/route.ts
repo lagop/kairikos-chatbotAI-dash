@@ -17,6 +17,9 @@ export const runtime = 'nodejs';
 // la transición está permitida, y después cambia el evento en Google. Si
 // Google falla, el estado cambia igual y `calendarSynced: false` le dice a la
 // pantalla que avise de cambiarlo a mano.
+//
+// Fase C: después se avisa a la persona por su chat, y `customerNotice` le
+// dice a la pantalla si le llegó o si tiene que avisar el negocio.
 // =============================================================================
 
 const BodySchema = z.object({ decision: z.enum(['confirm', 'reject', 'cancel']) });

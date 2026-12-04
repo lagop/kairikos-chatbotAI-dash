@@ -5,6 +5,7 @@ import { requirePortalChatbotInstance } from '@/lib/portal-chatbot-instance';
 import {
   BOOKING_MODES,
   CALENDAR_SETTINGS_LIMITS as L,
+  REMINDER_HOURS_OPTIONS,
   disconnectCalendar,
   getCalendarAccess,
   getCalendarPanelState,
@@ -40,6 +41,11 @@ const PatchSchema = z
     bufferMinutes: int(L.bufferMinutes),
     horizonDays: int(L.horizonDays),
     bookingMode: z.enum(BOOKING_MODES),
+    reminderHours: z
+      .number()
+      .int()
+      .refine((h) => (REMINDER_HOURS_OPTIONS as readonly number[]).includes(h))
+      .nullable(),
   })
   .partial()
   .strict();

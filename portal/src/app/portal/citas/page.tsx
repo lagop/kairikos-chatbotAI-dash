@@ -32,7 +32,8 @@ export const metadata: Metadata = {
 const HEADING = {
   eyebrow: 'Chatbot',
   title: 'Citas',
-  description: 'Las citas que ha apuntado tu chatbot. Confirma o rechaza las solicitudes; cancela las que no puedas atender.',
+  description:
+    'Las citas que ha apuntado tu chatbot. Confirma o rechaza las solicitudes; cancela las que no puedas atender. El chatbot se lo dice al cliente por su chat cuando el canal lo permite.',
 };
 
 export default async function BookingRequestsPage() {
