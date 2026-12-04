@@ -27,7 +27,9 @@ describe('buildBookingRequestEmail', () => {
     expect(text).toContain('/portal/citas');
     expect(text).toContain('/portal/conversations/conv_1');
     expect(text).toContain('evento provisional');
-    expect(text).toContain('El chatbot NO le avisa');
+    // Fase C: el chatbot avisa a la persona por su chat cuando puede.
+    expect(text).toContain('el chatbot se lo dice por su chat si el canal lo permite');
+    expect(text).not.toContain('NO le avisa');
     // El nombre del negocio va escapado en el HTML.
     expect(html).toContain('Clínica &lt;Orly&gt;');
     expect(html).not.toContain('<Orly>');
@@ -52,13 +54,40 @@ describe('sendBookingRequestEmail', () => {
   });
 });
 
+describe('la persona cancela desde el chat', () => {
+  const CANCELLED = { ...VARS, cancelledByCustomer: true, calendarEventDeleted: true };
+
+  it('dice quién canceló, cuándo era y que el evento ya no está', () => {
+    const { subject, text, html } = buildBookingRequestEmail(CANCELLED);
+    expect(subject).toBe('Cita cancelada por el cliente: martes, 9 de diciembre a las 10:00');
+    expect(text).toContain('Se ha cancelado desde WhatsApp la cita de Ana: martes, 9 de diciembre a las 10:00 (Limpieza).');
+    expect(text).toContain('La hemos quitado de tu calendario.');
+    expect(text).toContain('No tienes que hacer nada más.');
+    expect(text).toContain('Ver tus citas:');
+    expect(html).toContain('Clínica &lt;Orly&gt;');
+  });
+
+  it('si el evento no se pudo quitar, pide borrarlo a mano', () => {
+    const { text } = buildBookingRequestEmail({ ...CANCELLED, calendarEventDeleted: false });
+    expect(text).toContain('no se ha podido quitar de tu calendario. Bórrala a mano.');
+    expect(text).toContain('el chatbot no ofrecerá ese hueco');
+  });
+
+  it('sin evento ni conversación: nada que borrar y sin enlace roto', () => {
+    const { text, html } = buildBookingRequestEmail({ ...CANCELLED, calendarEventCreated: false, conversationId: '' });
+    expect(text).toContain('No estaba en tu calendario.');
+    expect(text).not.toContain('/portal/conversations/');
+    expect(html).not.toContain('Ver la conversación');
+  });
+});
+
 describe('fase B — reserva directa', () => {
-  it('confirmada: es un aviso, no una petición, y recuerda que no avisa si se cancela', () => {
+  it('confirmada: es un aviso, no una petición', () => {
     const { subject, text } = buildBookingRequestEmail({ ...VARS, confirmed: true });
     expect(subject).toBe('Nueva cita confirmada: martes, 9 de diciembre a las 10:00');
     expect(text).toContain('Ya está confirmada.');
     expect(text).toContain('Ya está en tu calendario');
-    expect(text).toContain('NO le avisa si la cancelas');
+    expect(text).toContain('Si la cancelas, el chatbot se lo dice por su chat');
     expect(text).toContain('Ver o cancelar:');
     expect(text).not.toContain('Confirmar o rechazar');
   });

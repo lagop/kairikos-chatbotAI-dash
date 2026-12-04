@@ -19,6 +19,14 @@ import { notifyFromAddress } from './email-sender';
 // aviso, no una petición. Y si la reserva directa no pudo apuntar el evento
 // (el calendario falló), se quedó en solicitud: el correo lo explica, porque
 // el negocio eligió «directa» y no espera tener que confirmar nada.
+//
+// Fase C — el chatbot ya avisa a la persona por su chat cuando el negocio
+// decide (chatbot-booking-notices.ts): el correo lo dice, en vez de pedirle al
+// negocio que avise él siempre.
+//
+// Cancelación desde el chat (después de la fase C) — el mismo correo avisa de
+// que la propia persona canceló su cita (`cancelledByCustomer`) y de si el
+// evento se pudo quitar del calendario.
 // =============================================================================
 
 const FROM_ADDRESS = notifyFromAddress();
@@ -56,6 +64,11 @@ export interface SendBookingRequestEmailInput {
   confirmed?: boolean;
   /** Reserva directa que se quedó en solicitud porque el evento no se creó. */
   directModeFellBack?: boolean;
+  /** La persona canceló su cita desde el chat. Con esto,
+   *  `calendarEventCreated` dice si la cita tenía evento en el calendario. */
+  cancelledByCustomer?: boolean;
+  /** Con cancelledByCustomer: si el evento se quitó del calendario. */
+  calendarEventDeleted?: boolean;
 }
 
 export type SendBookingRequestEmailResult =
@@ -70,9 +83,27 @@ export function buildBookingRequestEmail(vars: Omit<SendBookingRequestEmailInput
 } {
   const channel = CHANNEL_LABEL[vars.channel] ?? vars.channel;
   const citasUrl = `${PORTAL_BASE_URL}/portal/citas`;
-  const conversationUrl = `${PORTAL_BASE_URL}/portal/conversations/${vars.conversationId}`;
+  // Sin conversación (se borró y la cita quedó con conversation_id a NULL) no
+  // hay enlace que dar.
+  const conversationUrl = vars.conversationId
+    ? `${PORTAL_BASE_URL}/portal/conversations/${vars.conversationId}`
+    : null;
   const who = vars.customerName ? ` de ${vars.customerName}` : '';
   const what = vars.service ? ` (${vars.service})` : '';
+
+  if (vars.cancelledByCustomer) {
+    const intro = `Se ha cancelado desde ${channel} la cita${who}: ${vars.label}${what}. La ha cancelado la propia persona en el chat.`;
+    const calendarLine = !vars.calendarEventCreated
+      ? 'No estaba en tu calendario.'
+      : vars.calendarEventDeleted
+        ? 'La hemos quitado de tu calendario.'
+        : 'Ojo: no se ha podido quitar de tu calendario. Bórrala a mano.';
+    const contactLine =
+      !vars.calendarEventCreated || vars.calendarEventDeleted
+        ? 'El hueco vuelve a estar libre para el chatbot. No tienes que hacer nada más.'
+        : 'Mientras siga en tu calendario, el chatbot no ofrecerá ese hueco.';
+    return composeEmail(vars.businessName, `Cita cancelada por el cliente: ${vars.label}`, intro, calendarLine, contactLine, 'Ver tus citas', citasUrl, conversationUrl);
+  }
 
   const confirmed = vars.confirmed === true;
   const subject = confirmed ? `Nueva cita confirmada: ${vars.label}` : `Nueva solicitud de cita: ${vars.label}`;
@@ -80,19 +111,32 @@ export function buildBookingRequestEmail(vars: Omit<SendBookingRequestEmailInput
     ? `El chatbot ha reservado una cita${who} por ${channel}: ${vars.label}${what}. Ya está confirmada.`
     : `El chatbot ha apuntado una solicitud de cita${who} por ${channel}: ${vars.label}${what}.`;
   const calendarLine = confirmed
-    ? 'Ya está en tu calendario. Si no puedes atenderla, cancélala en el portal y avisa tú a la persona.'
+    ? 'Ya está en tu calendario. Si no puedes atenderla, cancélala en el portal.'
     : vars.directModeFellBack
       ? 'Tienes activada la reserva directa, pero no se pudo apuntar en tu calendario, así que se ha quedado como solicitud: la persona sabe que está pendiente. Confírmala en el portal y apúntala a mano.'
       : vars.calendarEventCreated
         ? 'Está en tu calendario como evento provisional hasta que la confirmes.'
         : 'Ojo: no se pudo apuntar en tu calendario. Apúntala a mano si la confirmas.';
   const contactLine = confirmed
-    ? 'El chatbot NO le avisa si la cancelas: escríbele o llámale tú. Su contacto está en la conversación.'
-    : 'El chatbot NO le avisa cuando la confirmas: escríbele o llámale tú. Su contacto está en la conversación.';
+    ? 'Si la cancelas, el chatbot se lo dice por su chat cuando el canal lo permite; si no, el portal te avisa de que lo hagas tú.'
+    : 'Cuando la confirmes o la rechaces, el chatbot se lo dice por su chat si el canal lo permite; si no, el portal te avisa de que lo hagas tú.';
   const actionLabel = confirmed ? 'Ver o cancelar' : 'Confirmar o rechazar';
 
+  return composeEmail(vars.businessName, subject, intro, calendarLine, contactLine, actionLabel, citasUrl, conversationUrl);
+}
+
+function composeEmail(
+  businessName: string,
+  subject: string,
+  intro: string,
+  calendarLine: string,
+  contactLine: string,
+  actionLabel: string,
+  citasUrl: string,
+  conversationUrl: string | null,
+): { subject: string; text: string; html: string } {
   const lines = [
-    `Hola ${vars.businessName},`,
+    `Hola ${businessName},`,
     '',
     intro,
     '',
@@ -100,16 +144,17 @@ export function buildBookingRequestEmail(vars: Omit<SendBookingRequestEmailInput
     contactLine,
     '',
     `${actionLabel}: ${citasUrl}`,
-    `Ver la conversación: ${conversationUrl}`,
+    ...(conversationUrl ? [`Ver la conversación: ${conversationUrl}`] : []),
     '',
     '— Kairikos',
   ];
 
+  const conversationLink = conversationUrl ? ` · <a href="${escapeHtml(conversationUrl)}">Ver la conversación</a>` : '';
   const html = [
-    `<p>Hola ${escapeHtml(vars.businessName)},</p>`,
+    `<p>Hola ${escapeHtml(businessName)},</p>`,
     `<p>${escapeHtml(intro)}</p>`,
     `<p>${escapeHtml(calendarLine)}<br>${escapeHtml(contactLine)}</p>`,
-    `<p><a href="${escapeHtml(citasUrl)}">${actionLabel} en el portal</a> · <a href="${escapeHtml(conversationUrl)}">Ver la conversación</a></p>`,
+    `<p><a href="${escapeHtml(citasUrl)}">${actionLabel} en el portal</a>${conversationLink}</p>`,
     '<p>— Kairikos</p>',
   ].join('\n');
 

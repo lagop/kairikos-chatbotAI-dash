@@ -24,6 +24,8 @@ const mockState = vi.hoisted(() => ({
   loadCalendarForBot: vi.fn(),
   offerCalendarSlots: vi.fn(),
   requestCalendarBooking: vi.fn(),
+  offerCancellation: vi.fn(),
+  cancelBookingFromChat: vi.fn(),
 }));
 
 // El aviso de "tienes a alguien esperando". Aquí interesa CUÁNDO se manda,
@@ -73,6 +75,15 @@ vi.mock('@/lib/chatbot-bookings', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/chatbot-bookings')>()),
   offerCalendarSlots: (...a: unknown[]) => mockState.offerCalendarSlots(...a),
   requestCalendarBooking: (...a: unknown[]) => mockState.requestCalendarBooking(...a),
+}));
+
+// Cancelación desde el chat — sus reglas están en chatbot-booking-cancel.test.ts;
+// aquí, cuándo se pide cada paso y qué queda en el turno. cancelScopeFor y
+// findLatestCancelOffer son los de verdad.
+vi.mock('@/lib/chatbot-booking-cancel', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/chatbot-booking-cancel')>()),
+  offerCancellation: (...a: unknown[]) => mockState.offerCancellation(...a),
+  cancelBookingFromChat: (...a: unknown[]) => mockState.cancelBookingFromChat(...a),
 }));
 
 import { replyToIncomingMessage, readTranscriptTurns, dropDanglingRetry, ReservedSessionIdError, calendarTurnContext } from '@/lib/chatbot-conversation';
@@ -131,6 +142,8 @@ beforeEach(() => {
   mockState.loadCalendarForBot.mockReset().mockResolvedValue(null);
   mockState.offerCalendarSlots.mockReset();
   mockState.requestCalendarBooking.mockReset();
+  mockState.offerCancellation.mockReset();
+  mockState.cancelBookingFromChat.mockReset();
 });
 
 describe('readTranscriptTurns', () => {
@@ -1050,6 +1063,76 @@ describe('replyToIncomingMessage — agenda conectada (citas, fase A)', () => {
     await replyToIncomingMessage(prismaMock, WITH_INSTANCE);
     expect(mockState.requestCalendarBooking).not.toHaveBeenCalled();
     expect(mockState.offerCalendarSlots).toHaveBeenCalledTimes(1);
+  });
+
+  describe('cancelar desde el chat', () => {
+    const CANCEL_OFFER = { createdAt: NOW.toISOString(), items: [{ n: 1, bookingId: 'bk_1', label: 'mañana (martes 8) a las 9:00' }] };
+    const cancelReply = (cita: number | null) => ({
+      ok: true, reply: 'Vale.', escalate: false, escalateReason: null, askContact: false, cancelar: { cita },
+    });
+
+    it('primer paso: enseña sus citas (la persona sale de la clave del canal) y guarda la lista', async () => {
+      mockState.generateBotReply.mockResolvedValue(cancelReply(null));
+      mockState.offerCancellation.mockResolvedValue({ ok: true, text: 'TUS CITAS', offer: CANCEL_OFFER });
+
+      const result = await replyToIncomingMessage(prismaMock, WITH_INSTANCE);
+
+      expect(mockState.offerCancellation).toHaveBeenCalledWith(prismaMock, {
+        clientProductId: 'cp_clinica',
+        scope: { kind: 'person', channel: 'whatsapp', recipient: '34600', sessionPrefix: 'whatsapp-34600-' },
+        now: NOW,
+      });
+      expect((result as { reply: string }).reply).toBe('Vale.\n\nTUS CITAS');
+      expect(transcriptOf(mockState.create.mock.calls[0][0])[1]).toMatchObject({ cancelOffer: CANCEL_OFFER });
+      expect(mockState.cancelBookingFromChat).not.toHaveBeenCalled();
+      expect(mockState.offerCalendarSlots).not.toHaveBeenCalled();
+    });
+
+    it('«el 1» sin una lista enseñada antes NO cancela nada: enseña la lista', async () => {
+      mockState.generateBotReply.mockResolvedValue(cancelReply(1));
+      mockState.offerCancellation.mockResolvedValue({ ok: true, text: 'TUS CITAS', offer: CANCEL_OFFER });
+      await replyToIncomingMessage(prismaMock, WITH_INSTANCE);
+      expect(mockState.cancelBookingFromChat).not.toHaveBeenCalled();
+      expect(mockState.offerCancellation).toHaveBeenCalledTimes(1);
+    });
+
+    it('segundo paso: cancela contra ESA lista', async () => {
+      mockState.findFirst.mockResolvedValue({
+        id: 'conv_existing', startedAt: new Date('2026-09-07T09:50:00Z'), duration: 60, outcome: null,
+        transcript: [{ role: 'assistant', content: 'TUS CITAS', at: 'x', cancelOffer: CANCEL_OFFER }],
+      });
+      mockState.generateBotReply.mockResolvedValue(cancelReply(1));
+      mockState.cancelBookingFromChat.mockResolvedValue({ ok: true, text: 'CANCELADA', bookingId: 'bk_1', calendarSynced: true });
+
+      const result = await replyToIncomingMessage(prismaMock, WITH_INSTANCE);
+
+      expect(mockState.cancelBookingFromChat.mock.calls[0][1]).toMatchObject({
+        clientId: 'c1', clientProductId: 'cp_clinica', offer: CANCEL_OFFER, choice: 1, channel: 'whatsapp', businessName: 'Clínica Orly',
+        scope: { kind: 'person', recipient: '34600' },
+      });
+      expect((result as { reply: string }).reply).toBe('Vale.\n\nCANCELADA');
+      expect(transcriptOf(mockState.update.mock.calls[0][0]).at(-1)).not.toHaveProperty('cancelOffer');
+    });
+
+    it('sin agenda, `cancelar` se ignora', async () => {
+      mockState.loadCalendarForBot.mockResolvedValue(null);
+      mockState.generateBotReply.mockResolvedValue(cancelReply(null));
+      const result = await replyToIncomingMessage(prismaMock, WITH_INSTANCE);
+      expect((result as { reply: string }).reply).toBe('Vale.');
+      expect(mockState.offerCancellation).not.toHaveBeenCalled();
+    });
+
+    it('en la web, solo las citas de esta conversación', async () => {
+      mockState.findUnique.mockResolvedValue({
+        id: 'conv_web', startedAt: new Date('2026-09-07T09:50:00Z'), duration: 60, outcome: null, channel: 'web', transcript: [],
+      });
+      mockState.generateBotReply.mockResolvedValue(cancelReply(null));
+      mockState.offerCancellation.mockResolvedValue({ ok: false, reason: 'none', text: 'NINGUNA' });
+      await replyToIncomingMessage(prismaMock, {
+        ...WITH_INSTANCE, channel: 'web', key: { kind: 'exact', externalSessionId: 'sess-web-1' }, contactCapture: 'form',
+      });
+      expect(mockState.offerCancellation.mock.calls[0][1].scope).toEqual({ kind: 'conversation', conversationId: 'conv_web' });
+    });
   });
 
   it('en el chat web, tras apuntarla se abre el formulario de contacto', async () => {

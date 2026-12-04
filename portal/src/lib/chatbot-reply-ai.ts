@@ -111,6 +111,12 @@ export interface BotBookingChoice {
   nombre: string | null;
 }
 
+/** La persona quiere cancelar una cita suya. `cita` es el número de la
+ *  lista que el sistema le enseñó antes; null = enséñale sus citas. */
+export interface BotBookingCancel {
+  cita: number | null;
+}
+
 export type ContactCapture = 'form' | 'text';
 
 export interface BotReply {
@@ -132,6 +138,8 @@ export interface BotReply {
    *  quien los recibe los ignora si el chatbot no tiene agenda. */
   cita?: BotBookingSearch;
   reservar?: BotBookingChoice;
+  /** Cancelación desde el chat — mismas reglas que `cita` y `reservar`. */
+  cancelar?: BotBookingCancel;
 }
 
 export type GenerateBotReplyResult =
@@ -341,6 +349,9 @@ export function calendarBookingRule(number: number, calendar: CalendarBookingPro
     calendar.mode === 'directa'
       ? '   - NUNCA escribas días ni horas como disponibles, ni inventes huecos, ni digas tú que la cita está reservada o confirmada: eso lo dice el sistema debajo de tu mensaje, y solo cuando lo está. Si no quiere ninguno de los huecos, sigue las demás reglas.'
       : '   - NUNCA escribas días ni horas como disponibles, ni inventes huecos, ni digas que la cita está reservada o confirmada: queda como solicitud y la confirma el negocio. Si no quiere ninguno de los huecos, sigue las demás reglas.',
+    // Cancelación desde el chat — en dos pasos, como reservar: primero el
+    // sistema enseña sus citas numeradas y solo después se cancela una.
+    '   - Cuando la persona quiera cancelar o anular una cita suya, pon `cancelar` con `cita` en null: el sistema añade debajo sus citas, numeradas. Cuando después diga cuál de ESA lista quiere cancelar, pon `cancelar` con su número en `cita` (si solo había una y dice que sí, el 1). Escribe solo una frase corta, y nunca digas tú que una cita está cancelada: lo dice el sistema debajo, y solo cuando lo está. Si quiere cambiarla a otro día, cancélala así y ofrécele huecos nuevos en otro mensaje.',
   ].join('\n');
 }
 
@@ -361,6 +372,7 @@ export function buildSystemPrompt(input: GenerateBotReplyInput, schedule: Schedu
       ? [
           '"cita": {"servicio": string | null, "desde": string | null, "franja": "manana" | "tarde" | null} | null',
           '"reservar": {"hueco": number, "nombre": string | null} | null',
+          '"cancelar": {"cita": number | null} | null',
         ]
       : []),
   ];
@@ -460,7 +472,7 @@ export function buildSystemPrompt(input: GenerateBotReplyInput, schedule: Schedu
     ...(offersBooking
       ? ['`offerBookingLink` en true cuando en esta respuesta invitas a reservar con el enlace; si no, false.']
       : []),
-    ...(calendar ? ['`cita` y `reservar` en null cuando no toquen; nunca los dos a la vez.'] : []),
+    ...(calendar ? ['`cita`, `reservar` y `cancelar` en null cuando no toquen; nunca más de uno a la vez.'] : []),
   ].join('\n');
 }
 
@@ -510,9 +522,22 @@ function cleanShortText(value: unknown, max: number): string | null {
   return clean ? clean.slice(0, max) : null;
 }
 
-/** Pura y exportada para probarla sin red. `reservar` gana a `cita` si el
- *  modelo marca los dos: elegir un hueco es más concreto que buscar otro. */
-export function parseBookingFields(obj: Record<string, unknown>): { cita?: BotBookingSearch; reservar?: BotBookingChoice } {
+/** Pura y exportada para probarla sin red. `cancelar` gana a los otros dos:
+ *  si la persona quiere cancelar, ofrecerle huecos sería contestar a otra
+ *  cosa, y su primer paso solo enseña la lista, no cancela nada. `reservar`
+ *  gana a `cita`: elegir un hueco es más concreto que buscar otro. */
+export function parseBookingFields(obj: Record<string, unknown>): {
+  cita?: BotBookingSearch;
+  reservar?: BotBookingChoice;
+  cancelar?: BotBookingCancel;
+} {
+  const x = obj.cancelar;
+  if (x && typeof x === 'object' && !Array.isArray(x)) {
+    const n = (x as Record<string, unknown>).cita;
+    if (typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 10) return { cancelar: { cita: n } };
+    // null, ausente o un número raro: no cancela nada, se enseña la lista.
+    return { cancelar: { cita: null } };
+  }
   const r = obj.reservar;
   if (r && typeof r === 'object' && !Array.isArray(r)) {
     const hueco = (r as Record<string, unknown>).hueco;

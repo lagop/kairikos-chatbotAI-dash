@@ -685,7 +685,7 @@ export async function decideBooking(
   return { ok: true, status: target, calendarSynced, customerNotice };
 }
 
-async function syncDecisionToCalendar(
+export async function syncDecisionToCalendar(
   prisma: PrismaClient,
   booking: {
     id: string;

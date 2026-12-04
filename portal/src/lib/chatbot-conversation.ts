@@ -23,6 +23,13 @@ import {
   type BookingOffer,
   type CalendarTurnContext,
 } from './chatbot-bookings';
+import {
+  cancelBookingFromChat,
+  cancelScopeFor,
+  findLatestCancelOffer,
+  offerCancellation,
+  type CancelOffer,
+} from './chatbot-booking-cancel';
 import type { BotConfig } from './chatbot-config';
 
 // =============================================================================
@@ -70,6 +77,10 @@ export interface TranscriptEntry {
    *  tal cual los vio la persona. «El 2» del turno siguiente se resuelve
    *  contra esto, nunca recalculando (ver findLatestBookingOffer). */
   bookingOffer?: BookingOffer;
+  /** Cancelación desde el chat — las citas de la persona que el servidor
+   *  enumeró en este turno. «El 1» del turno siguiente se resuelve contra
+   *  esto (ver findLatestCancelOffer). */
+  cancelOffer?: CancelOffer;
 }
 
 /** Citas, fase A — la agenda solo se usa si además el chatbot tiene horario y
@@ -406,6 +417,7 @@ export async function replyToIncomingMessage(
   let reply = generated.ok && !('skipped' in generated) ? generated.reply : '';
   let offeredBookingLink: string | null = null;
   let bookingOffer: BookingOffer | null = null;
+  let cancelOffer: CancelOffer | null = null;
   // Citas, fase A — en la web, después de apuntar una solicitud (o si la
   // agenda no contesta) hace falta el contacto: se abre el formulario.
   let calendarWantsContact = false;
@@ -414,7 +426,33 @@ export async function replyToIncomingMessage(
     // (chatbot-bookings.ts), debajo del texto del modelo y antes del aviso
     // de contacto, que va siempre el último. Sin agenda, `cita` y
     // `reservar` se ignoran aunque el modelo los marque.
-    if (calendarTurn && (generated.reservar || generated.cita)) {
+    if (calendarTurn && generated.cancelar) {
+      // Cancelación desde el chat (chatbot-booking-cancel.ts): en dos pasos.
+      // Sin una lista vigente enseñada en este chat, «el 1» no cancela nada:
+      // se enseña la lista. Quién es la persona lo dice la plataforma (la
+      // clave de la conversación), nunca el modelo.
+      const scope = cancelScopeFor(input.channel, input.key, existing?.id ?? null);
+      const clientProductId = calendarTurn.calendar.clientProductId;
+      const lastCancelOffer = findLatestCancelOffer(priorTranscript, now);
+      if (generated.cancelar.cita !== null && lastCancelOffer) {
+        const result = await cancelBookingFromChat(prisma, {
+          clientId: input.clientId,
+          clientProductId,
+          scope,
+          offer: lastCancelOffer,
+          choice: generated.cancelar.cita,
+          channel: input.channel,
+          businessName: context.businessName,
+          now,
+        });
+        reply = appendPortalText(reply, result.text);
+        if (!result.ok && result.offer) cancelOffer = result.offer;
+      } else {
+        const result = await offerCancellation(prisma, { clientProductId, scope, now });
+        reply = appendPortalText(reply, result.text);
+        if (result.ok) cancelOffer = result.offer;
+      }
+    } else if (calendarTurn && (generated.reservar || generated.cita)) {
       const byForm = input.contactCapture === 'form';
       const lastOffer = findLatestBookingOffer(priorTranscript, now);
       if (generated.reservar && lastOffer && existing) {
@@ -486,6 +524,7 @@ export async function replyToIncomingMessage(
       content: reply,
       at: now.toISOString(),
       ...(bookingOffer ? { bookingOffer } : {}),
+      ...(cancelOffer ? { cancelOffer } : {}),
     } satisfies TranscriptEntry);
     if (generated.escalate) {
       outcome = 'escalated';

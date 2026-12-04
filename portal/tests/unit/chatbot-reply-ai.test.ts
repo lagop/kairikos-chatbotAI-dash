@@ -615,8 +615,9 @@ describe('citas, fase A — agenda conectada', () => {
     expect(prompt).not.toContain(BOOKING_LINK_RULE);
     expect(prompt).not.toContain('offerBookingLink');
     expect(prompt).toContain('"cita": {"servicio": string | null');
-    expect(prompt).toContain('"reservar": {"hueco": number, "nombre": string | null} | null}');
-    expect(prompt).toContain('nunca los dos a la vez');
+    expect(prompt).toContain('"reservar": {"hueco": number, "nombre": string | null} | null, ');
+    expect(prompt).toContain('"cancelar": {"cita": number | null} | null}');
+    expect(prompt).toContain('nunca más de uno a la vez');
     expect(prompt).toContain('"Limpieza dental", "Revisión"');
     expect(prompt).toContain('Hoy es lunes, 7 de septiembre de 2026 (2026-09-07)');
   });
@@ -629,6 +630,29 @@ describe('citas, fase A — agenda conectada', () => {
     expect(rule).not.toContain('no se lo pidas');
     expect(calendarBookingRule(9, CALENDAR, true)).toContain('no se lo pidas');
     expect(calendarBookingRule(9, { ...CALENDAR, services: [] }, false)).toContain('(ninguno)');
+  });
+
+  it('cancelar: en dos pasos, y nunca lo afirma el modelo', () => {
+    const rule = calendarBookingRule(9, CALENDAR, false);
+    expect(rule).toContain('pon `cancelar` con `cita` en null');
+    expect(rule).toContain('nunca digas tú que una cita está cancelada');
+    expect(calendarBookingRule(9, { ...CALENDAR, mode: 'directa' }, false)).toContain('pon `cancelar`');
+  });
+
+  it('sin agenda, ni rastro de cancelar en el prompt', () => {
+    const prompt = buildSystemPrompt({ ...base, bookingLink: LINK }, schedule);
+    expect(prompt).not.toContain('cancelar');
+    expect(buildSystemPrompt(base, schedule)).not.toContain('cancelar');
+  });
+
+  it('parseBookingFields: cancelar gana a los demás, y un número raro solo enseña la lista', () => {
+    expect(parseBookingFields({ cancelar: { cita: null } })).toEqual({ cancelar: { cita: null } });
+    expect(parseBookingFields({ cancelar: { cita: 2 }, reservar: { hueco: 1 }, cita: {} })).toEqual({ cancelar: { cita: 2 } });
+    expect(parseBookingFields({ cancelar: {} })).toEqual({ cancelar: { cita: null } });
+    expect(parseBookingFields({ cancelar: { cita: 0 } })).toEqual({ cancelar: { cita: null } });
+    expect(parseBookingFields({ cancelar: { cita: '1' } })).toEqual({ cancelar: { cita: null } });
+    expect(parseBookingFields({ cancelar: { cita: 1.5 } })).toEqual({ cancelar: { cita: null } });
+    expect(parseBookingFields({ cancelar: null, reservar: { hueco: 1 } })).toEqual({ reservar: { hueco: 1, nombre: null } });
   });
 
   it('parseBookingFields: búsqueda bien formada', () => {
