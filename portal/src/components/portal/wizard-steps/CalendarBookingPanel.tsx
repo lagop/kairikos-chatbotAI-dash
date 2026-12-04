@@ -225,9 +225,20 @@ export function CalendarBookingPanel({ clientProductId, oauthConfigured, connect
           que confirmas tú) o lo <strong className="text-kairikos-text">reserva directamente</strong>, y te avisa por
           correo.
         </p>
+        {/* Hasta el 04/12/2026 el primer punto de «Lo que no hace» decía que el
+            chatbot no avisaba al cliente al confirmar, rechazar o cancelar. Era
+            verdad en la fase A; la fase C (#467) empezó a avisar y nadie cambió
+            la frase, así que llegó a producción contradiciendo al selector de
+            recordatorios de más abajo. Lo que queda sin avisar es la web. */}
+        <p>
+          Cuando confirmas, rechazas o cancelas una cita, el chatbot se lo dice al cliente por el mismo chat por el que
+          la pidió: en Telegram siempre, en WhatsApp con plantillas que Meta tiene que aprobar, y en Messenger e
+          Instagram solo si te escribió en las últimas 24 horas. Desde ese mismo chat, el cliente puede cancelar su
+          cita o cambiarla de día.
+        </p>
         <p className="font-medium text-kairikos-text">Lo que no hace:</p>
         <ul className="list-disc space-y-1 pl-5">
-          <li>No avisa al cliente si confirmas, rechazas o cancelas: escríbele o llámale tú (su contacto está en la conversación).</li>
+          <li>En el chat de tu web no puede avisar al cliente cuando confirmas, rechazas o cancelas: ahí escríbele o llámale tú (su contacto está en la conversación).</li>
           <li>No conoce tus festivos ni tus vacaciones: bloquéalos en el propio calendario y no los ofrecerá.</li>
           <li>Solo mira cuándo estás ocupado: no lee los títulos ni los invitados de tus eventos.</li>
           <li>La lista de huecos y el aviso de que queda apuntada salen en español, aunque el cliente escriba en otro idioma.</li>

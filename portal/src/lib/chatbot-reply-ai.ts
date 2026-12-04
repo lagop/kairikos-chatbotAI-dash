@@ -340,9 +340,15 @@ export function buildKnowledgeSection(snippets: KnowledgeSnippet[]): string | nu
  *  Lo que el bot NO puede hacer está escrito a propósito: no ve ningún
  *  calendario, así que ni propone huecos como libres ni da la cita por
  *  confirmada. Esa promesa de más es justo lo que kairikos.com tuvo que
- *  retirar el 03/12/2026 (web #88 y #89). */
+ *  retirar el 03/12/2026 (web #88 y #89).
+ *
+ *  «Es un enlace, no un calendario» se añadió el 04/12/2026: probando la
+ *  fase 0 en kairikos.com, el bot invitó a reservar «en el calendario que
+ *  aparece abajo», y debajo solo había una dirección web. El modelo no sabe
+ *  qué hay al otro lado del enlace (Cal.com, Calendly, un formulario…), así
+ *  que tampoco debe describirlo. */
 export const BOOKING_LINK_RULE =
-  '9. Citas: este negocio tiene una herramienta de reservas online. Cuando alguien quiera pedir, reservar o cambiar una cita, o pregunte si hay hueco, invítale a reservar él mismo con el enlace que el sistema añade debajo de tu mensaje y pon `offerBookingLink` en true. NO escribas ningún enlace ni dirección web de reservas: el sistema pone el correcto. No sabes qué días ni horas están libres, así que no los ofrezcas como disponibles, y nunca digas que la cita queda reservada o confirmada: la confirma la propia herramienta de reservas o el negocio. Si la persona no puede o no quiere usar el enlace, sigue las demás reglas (datos de contacto o pasar con una persona).';
+  '9. Citas: este negocio tiene una herramienta de reservas online. Cuando alguien quiera pedir, reservar o cambiar una cita, o pregunte si hay hueco, invítale a reservar él mismo con el enlace que el sistema añade debajo de tu mensaje y pon `offerBookingLink` en true. NO escribas ningún enlace ni dirección web de reservas: el sistema pone el correcto. Lo que verá la persona es un enlace, no un calendario ni un botón: llámalo «el enlace» y no describas lo que hay al otro lado. No sabes qué días ni horas están libres, así que no los ofrezcas como disponibles, y nunca digas que la cita queda reservada o confirmada: la confirma la propia herramienta de reservas o el negocio. Si la persona no puede o no quiere usar el enlace, sigue las demás reglas (datos de contacto o pasar con una persona).';
 
 /** La regla de la agenda (citas, fase A). Numerada desde fuera: va justo
  *  después de la 8, en el sitio de la del enlace, que con agenda no se pone. */
