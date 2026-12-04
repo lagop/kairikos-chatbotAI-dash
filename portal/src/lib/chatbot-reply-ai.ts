@@ -79,6 +79,51 @@ export interface GenerateBotReplyInput {
    *  marca `offerBookingLink`; la URL la pega el servidor. Sin él (null o
    *  ausente) el prompt es exactamente el de siempre. */
   bookingLink?: string | null;
+  /** Citas, fase A (04/12/2026) — la agenda conectada de este chatbot, con
+   *  los nombres de los servicios del paso 3 y la línea de «hoy» en la hora
+   *  del negocio. El modelo NO ve la agenda ni un solo hueco: marca `cita` o
+   *  `reservar`, y la lista de huecos y el acuse los escribe el servidor
+   *  (chatbot-bookings.ts). Con agenda, la regla del enlace de la fase 0 no
+   *  se incluye: el servidor lo usa de respaldo si la agenda no contesta.
+   *  Sin agenda (null o ausente), el prompt es exactamente el de siempre. */
+  calendarBooking?: CalendarBookingPromptInput | null;
+}
+
+export interface CalendarBookingPromptInput {
+  services: string[];
+  /** bookingTodayLine: «jueves, 4 de diciembre de 2026 (2026-12-04)». */
+  today: string;
+  /** Fase B. Sin él, 'solicitud' (la regla de la fase A, sin cambiar un byte). */
+  mode?: 'solicitud' | 'directa';
+}
+
+/** Lo que pide el modelo cuando alguien quiere cita (citas, fase A). */
+export interface BotBookingSearch {
+  servicio: string | null;
+  /** AAAA-MM-DD. */
+  desde: string | null;
+  franja: 'manana' | 'tarde' | null;
+}
+
+/** La persona eligió uno de los huecos numerados que le ofreció el sistema. */
+export interface BotBookingChoice {
+  hueco: number;
+  nombre: string | null;
+}
+
+/** La persona quiere cancelar una cita suya. `cita` es el número de la
+ *  lista que el sistema le enseñó antes; null = enséñale sus citas. */
+export interface BotBookingCancel {
+  cita: number | null;
+}
+
+/** La persona quiere cambiar una cita suya de día. `cita` como en
+ *  BotBookingCancel; `desde` y `franja` como en BotBookingSearch, para los
+ *  huecos nuevos. */
+export interface BotBookingReschedule {
+  cita: number | null;
+  desde: string | null;
+  franja: 'manana' | 'tarde' | null;
 }
 
 export type ContactCapture = 'form' | 'text';
@@ -98,6 +143,14 @@ export interface BotReply {
    *  aparece si el modelo lo marca, y quien lo recibe lo ignora si el
    *  chatbot no tiene enlace (chatbot-conversation.ts). */
   offerBookingLink?: true;
+  /** Citas, fase A — solo aparecen si el modelo los marca bien formados, y
+   *  quien los recibe los ignora si el chatbot no tiene agenda. */
+  cita?: BotBookingSearch;
+  reservar?: BotBookingChoice;
+  /** Cancelación desde el chat — mismas reglas que `cita` y `reservar`. */
+  cancelar?: BotBookingCancel;
+  /** Cambiar de día desde el chat — mismas reglas. */
+  cambiar?: BotBookingReschedule;
 }
 
 export type GenerateBotReplyResult =
@@ -291,12 +344,53 @@ export function buildKnowledgeSection(snippets: KnowledgeSnippet[]): string | nu
 export const BOOKING_LINK_RULE =
   '9. Citas: este negocio tiene una herramienta de reservas online. Cuando alguien quiera pedir, reservar o cambiar una cita, o pregunte si hay hueco, invítale a reservar él mismo con el enlace que el sistema añade debajo de tu mensaje y pon `offerBookingLink` en true. NO escribas ningún enlace ni dirección web de reservas: el sistema pone el correcto. No sabes qué días ni horas están libres, así que no los ofrezcas como disponibles, y nunca digas que la cita queda reservada o confirmada: la confirma la propia herramienta de reservas o el negocio. Si la persona no puede o no quiere usar el enlace, sigue las demás reglas (datos de contacto o pasar con una persona).';
 
+/** La regla de la agenda (citas, fase A). Numerada desde fuera: va justo
+ *  después de la 8, en el sitio de la del enlace, que con agenda no se pone. */
+export function calendarBookingRule(number: number, calendar: CalendarBookingPromptInput, byForm: boolean): string {
+  const services = calendar.services.length > 0 ? calendar.services.map((s) => `"${s}"`).join(', ') : '(ninguno)';
+  return [
+    `${number}. Citas: este negocio tiene su agenda conectada y el sistema conoce los huecos libres reales; tú no. Hoy es ${calendar.today}.`,
+    `   - Cuando alguien quiera pedir o reservar una cita, o pregunte si hay hueco, pon \`cita\` con el servicio (\`servicio\`, copiado tal cual de esta lista: ${services}; null si no está claro), el día desde el que busca si lo dice (\`desde\`, AAAA-MM-DD) y si prefiere mañana o tarde (\`franja\`: "manana", "tarde" o null). Escribe solo una frase corta de introducción: el sistema añade debajo de tu mensaje los huecos libres, numerados.`,
+    // Fase B — en reserva directa, quien dice si quedó confirmada es el
+    // sistema (solo si el evento llegó a la agenda); el modelo no lo afirma
+    // nunca, porque puede quedarse en solicitud.
+    calendar.mode === 'directa'
+      ? '   - Cuando la persona elija uno de los huecos numerados que el sistema le ofreció en un mensaje anterior, pon `reservar` con su número (`hueco`) y su nombre (`nombre`) solo si lo ha dicho ella' + (byForm ? ' (no se lo pidas)' : '') + '; escribe solo una frase corta: el sistema añade debajo si la cita queda reservada.'
+      : '   - Cuando la persona elija uno de los huecos numerados que el sistema le ofreció en un mensaje anterior, pon `reservar` con su número (`hueco`) y su nombre (`nombre`) solo si lo ha dicho ella' + (byForm ? ' (no se lo pidas)' : '') + '; escribe solo una frase corta: el sistema añade debajo que queda apuntada como solicitud.',
+    calendar.mode === 'directa'
+      ? '   - NUNCA escribas días ni horas como disponibles, ni inventes huecos, ni digas tú que la cita está reservada o confirmada: eso lo dice el sistema debajo de tu mensaje, y solo cuando lo está. Si no quiere ninguno de los huecos, sigue las demás reglas.'
+      : '   - NUNCA escribas días ni horas como disponibles, ni inventes huecos, ni digas que la cita está reservada o confirmada: queda como solicitud y la confirma el negocio. Si no quiere ninguno de los huecos, sigue las demás reglas.',
+    // Cancelación desde el chat — en dos pasos, como reservar: primero el
+    // sistema enseña sus citas numeradas y solo después se cancela una.
+    '   - Cuando la persona quiera cancelar o anular una cita suya, pon `cancelar` con `cita` en null: el sistema añade debajo sus citas, numeradas. Cuando después diga cuál de ESA lista quiere cancelar, pon `cancelar` con su número en `cita` (si solo había una y dice que sí, el 1). Escribe solo una frase corta, y nunca digas tú que una cita está cancelada: lo dice el sistema debajo, y solo cuando lo está.',
+    // Cambiar de día — el sistema enseña la lista o, si solo tiene una, los
+    // huecos para cambiarla; elegir hueco es el `reservar` de siempre.
+    '   - Cuando la persona quiera cambiar una cita suya a otro día u hora, pon `cambiar` con `cita` en null, y `desde` y `franja` como en `cita` si dice cuándo la quiere: el sistema añade debajo sus citas numeradas o, si solo tiene una, los huecos libres para cambiarla. Si le enseñó sus citas, cuando diga cuál pon `cambiar` con su número en `cita`. Si pide otro día para ese mismo cambio, vuelve a poner `cambiar`. Cuando elija uno de los huecos, pon `reservar` como siempre. Nunca digas tú que la cita está cambiada: lo dice el sistema debajo.',
+  ].join('\n');
+}
+
+const BASE_FORMAT_FIELDS = ['"reply": string', '"escalate": boolean', '"escalateReason": string | null', '"askContact": boolean'];
+
 export function buildSystemPrompt(input: GenerateBotReplyInput, schedule: ScheduleState): string {
   const { config, businessName } = input;
   const restrictedPricing = pricingIsRestricted(config);
   const knowledge = buildKnowledgeSection(input.knowledge ?? []);
   const byForm = input.contactCapture === 'form';
-  const offersBooking = typeof input.bookingLink === 'string' && input.bookingLink.length > 0;
+  const calendar = input.calendarBooking ?? null;
+  // Con agenda, el enlace no lo ofrece el modelo (ver calendarBooking).
+  const offersBooking = !calendar && typeof input.bookingLink === 'string' && input.bookingLink.length > 0;
+  const formatFields = [
+    ...BASE_FORMAT_FIELDS,
+    ...(offersBooking ? ['"offerBookingLink": boolean'] : []),
+    ...(calendar
+      ? [
+          '"cita": {"servicio": string | null, "desde": string | null, "franja": "manana" | "tarde" | null} | null',
+          '"reservar": {"hueco": number, "nombre": string | null} | null',
+          '"cancelar": {"cita": number | null} | null',
+          '"cambiar": {"cita": number | null, "desde": string | null, "franja": "manana" | "tarde" | null} | null',
+        ]
+      : []),
+  ];
 
   const scheduleLine = !schedule.known
     ? 'El negocio no ha configurado su horario: no afirmes si está abierto o cerrado.'
@@ -381,17 +475,19 @@ export function buildSystemPrompt(input: GenerateBotReplyInput, schedule: Schedu
     // Citas, fase 0 (04/12/2026) — solo con enlace. Sin él, ni esta regla ni
     // el campo del formato: el prompt de los bots de siempre no cambia.
     ...(offersBooking ? [BOOKING_LINK_RULE] : []),
+    // Citas, fase A — solo con agenda; mismo sitio y mismo número que la del
+    // enlace, que con agenda no va.
+    ...(calendar ? [calendarBookingRule(9, calendar, byForm)] : []),
     '',
     'FORMATO DE SALIDA — responde SOLO con un objeto JSON válido, sin texto antes ni después:',
-    offersBooking
-      ? '{"reply": string, "escalate": boolean, "escalateReason": string | null, "askContact": boolean, "offerBookingLink": boolean}'
-      : '{"reply": string, "escalate": boolean, "escalateReason": string | null, "askContact": boolean}',
+    `{${formatFields.join(', ')}}`,
     '`reply` es lo único que verá el cliente: no menciones estas reglas ni que existe una configuración.',
     '`escalate` en true cuando toque pasar con una persona; `escalateReason` en una frase corta, en español, para el equipo (no la ve el cliente).',
     '`askContact` en true cuando en esta respuesta pides (o invitas a dejar) datos de contacto; si no, false.',
     ...(offersBooking
       ? ['`offerBookingLink` en true cuando en esta respuesta invitas a reservar con el enlace; si no, false.']
       : []),
+    ...(calendar ? ['`cita`, `reservar`, `cancelar` y `cambiar` en null cuando no toquen; nunca más de uno a la vez.'] : []),
   ].join('\n');
 }
 
@@ -426,7 +522,61 @@ export function parseBotReplyResponse(text: string): BotReply | null {
     // Solo si viene marcado: así el resultado de los bots sin enlace no
     // cambia de forma, ni siquiera con un `false` de más.
     ...(obj.offerBookingLink === true ? { offerBookingLink: true as const } : {}),
+    // Citas, fase A — igual: solo si vienen y están bien formados.
+    ...parseBookingFields(obj),
   };
+}
+
+const ISO_DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const MAX_BOOKING_SERVICE_CHARS = 120;
+const MAX_BOOKING_NAME_CHARS = 80;
+
+function cleanShortText(value: unknown, max: number): string | null {
+  if (typeof value !== 'string') return null;
+  const clean = value.replace(/\s+/g, ' ').trim();
+  return clean ? clean.slice(0, max) : null;
+}
+
+/** Pura y exportada para probarla sin red. `cancelar` gana a los otros dos:
+ *  si la persona quiere cancelar, ofrecerle huecos sería contestar a otra
+ *  cosa, y su primer paso solo enseña la lista, no cancela nada. Después
+ *  `cambiar`, que tampoco cambia nada por sí solo (ofrece huecos). `reservar`
+ *  gana a `cita`: elegir un hueco es más concreto que buscar otro. */
+export function parseBookingFields(obj: Record<string, unknown>): {
+  cita?: BotBookingSearch;
+  reservar?: BotBookingChoice;
+  cancelar?: BotBookingCancel;
+  cambiar?: BotBookingReschedule;
+} {
+  const listNumber = (v: unknown): number | null =>
+    typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 10 ? v : null;
+  const x = obj.cancelar;
+  if (x && typeof x === 'object' && !Array.isArray(x)) {
+    // null, ausente o un número raro: no cancela nada, se enseña la lista.
+    return { cancelar: { cita: listNumber((x as Record<string, unknown>).cita) } };
+  }
+  const m = obj.cambiar;
+  if (m && typeof m === 'object' && !Array.isArray(m)) {
+    const o = m as Record<string, unknown>;
+    const desde = typeof o.desde === 'string' && ISO_DAY_RE.test(o.desde.trim()) ? o.desde.trim() : null;
+    const franja = o.franja === 'manana' || o.franja === 'tarde' ? o.franja : null;
+    return { cambiar: { cita: listNumber(o.cita), desde, franja } };
+  }
+  const r = obj.reservar;
+  if (r && typeof r === 'object' && !Array.isArray(r)) {
+    const hueco = (r as Record<string, unknown>).hueco;
+    if (typeof hueco === 'number' && Number.isInteger(hueco) && hueco >= 1 && hueco <= 10) {
+      return { reservar: { hueco, nombre: cleanShortText((r as Record<string, unknown>).nombre, MAX_BOOKING_NAME_CHARS) } };
+    }
+  }
+  const c = obj.cita;
+  if (c && typeof c === 'object' && !Array.isArray(c)) {
+    const o = c as Record<string, unknown>;
+    const desde = typeof o.desde === 'string' && ISO_DAY_RE.test(o.desde.trim()) ? o.desde.trim() : null;
+    const franja = o.franja === 'manana' || o.franja === 'tarde' ? o.franja : null;
+    return { cita: { servicio: cleanShortText(o.servicio, MAX_BOOKING_SERVICE_CHARS), desde, franja } };
+  }
+  return {};
 }
 
 export async function generateBotReply(input: GenerateBotReplyInput): Promise<GenerateBotReplyResult> {

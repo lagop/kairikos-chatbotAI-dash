@@ -21,11 +21,13 @@ export default async function AdminIntegrationsSettingsPage() {
     redirect('/portal/login?next=/admin/portal/settings/integrations');
   }
 
-  const [googlePlaces, googleBusiness, googleSeo, googleGa4] = await Promise.all([
+  const [googlePlaces, googleBusiness, googleSeo, googleGa4, googleCalendar, microsoftCalendar] = await Promise.all([
     getIntegrationCredentialStatus('google_places'),
     getIntegrationCredentialStatus('google_business'),
     getIntegrationCredentialStatus('google_seo'),
     getIntegrationCredentialStatus('google_ga4'),
+    getIntegrationCredentialStatus('google_calendar'),
+    getIntegrationCredentialStatus('microsoft_calendar'),
   ]);
 
   return (
@@ -45,6 +47,8 @@ export default async function AdminIntegrationsSettingsPage() {
         initialGoogleBusiness={googleBusiness}
         initialGoogleSeo={googleSeo}
         initialGoogleGa4={googleGa4}
+        initialGoogleCalendar={googleCalendar}
+        initialMicrosoftCalendar={microsoftCalendar}
       />
     </div>
   );

@@ -106,9 +106,15 @@ export const PRODUCT_CATALOG: ProductCatalogEntry[] = [
     priceCents: 34900, setupFeeCents: 29900, currency: 'EUR', isActive: true,
     stripeRecurringPriceId: 'price_premium', stripeSetupPriceId: null,
     // bookingLink — citas, fase 0 (04/12/2026): el enlace de reservas en el
-    // asistente. Solo Premium mientras no se decida el precio; la migración
+    // asistente. Solo Premium (decidido el 04/12/2026); la migración
     // 20261204120000_citas_enlace_reservas hace lo mismo en producción.
-    features: { channels: ['web', 'telegram', 'whatsapp', 'messenger', 'instagram'], bookingLink: true },
+    // calendarBooking — citas, fase A: el Google Calendar del negocio, también
+    // solo Premium (20261204130000_citas_calendario).
+    features: {
+      channels: ['web', 'telegram', 'whatsapp', 'messenger', 'instagram'],
+      bookingLink: true,
+      calendarBooking: true,
+    },
   },
   // Web platform — one-time only, no subscription. €799–€1.299 range →
   // using the €799 floor ("desde 799€").

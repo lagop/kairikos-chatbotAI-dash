@@ -1,9 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { prisma, isDatabaseConfigured } from '@/lib/prisma';
-import { getSession } from '@/lib/session';
-import { resolveClientFromSession } from '@/lib/portal-session';
-import { isProductContracted, resolveContractedInstance } from '@/lib/client-product-access';
+import { requirePortalChatbotInstance } from '@/lib/portal-chatbot-instance';
 import {
   BOOKING_LINK_ERROR_MESSAGES,
   getBookingLinkSettings,
@@ -32,19 +30,9 @@ const PutSchema = z.object({
   url: z.string().max(2000).nullable(),
 });
 
-async function requireChatbotInstance(req: NextRequest) {
-  const session = await getSession();
-  if (!session.hasClientAccess) return null;
-  const resolved = await resolveClientFromSession();
-  if (!resolved || resolved.source !== 'database') return null;
-  if (!(await isProductContracted(prisma, resolved.clientId, 'chatbot'))) return null;
-  const instance = await resolveContractedInstance(prisma, {
-    clientId: resolved.clientId,
-    productCode: 'chatbot',
-    clientProductId: req.nextUrl.searchParams.get('clientProductId'),
-  });
-  if (!instance) return null;
-  return { clientId: resolved.clientId, clientProductId: instance.clientProductId };
+// La sesión y el chatbot, igual que en las rutas de la agenda (fase A).
+function requireChatbotInstance(req: NextRequest) {
+  return requirePortalChatbotInstance(req.nextUrl.searchParams.get('clientProductId'));
 }
 
 export async function GET(req: NextRequest) {

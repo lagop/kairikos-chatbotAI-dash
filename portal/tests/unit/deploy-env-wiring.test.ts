@@ -114,6 +114,19 @@ describe('las claves de cifrado de SEO (Search Console y GA4) llegan al contened
   });
 });
 
+// 04/12/2026 — Citas, fase A: la clave que cifra el refresh token de la agenda
+// de Google de cada chatbot. Mismo fallo que las de SEO si falta en deploy.yml:
+// el paso 12 diría «no disponible» para siempre aunque el par OAuth esté pegado.
+describe('la clave de cifrado de la agenda (citas) llega al contenedor', () => {
+  it('está en .env.example, docker-compose.yml y deploy.yml, como secreto propio', () => {
+    expect(portal('.env.example')).toMatch(/^CALENDAR_TOKEN_ENCRYPTION_KEY=/m);
+    expect(repo('docker-compose.yml')).toContain('CALENDAR_TOKEN_ENCRYPTION_KEY:');
+    const deploy = repo('.github/workflows/deploy.yml');
+    expect(deploy).toContain('CALENDAR_TOKEN_ENCRYPTION_KEY=${{ secrets.CALENDAR_TOKEN_ENCRYPTION_KEY }}');
+    expect(deploy).not.toMatch(/CALENDAR_TOKEN_ENCRYPTION_KEY=${{ secrets.GOOGLE_/);
+  });
+});
+
 // 15/11/2026 — Reserva propia para villas (docs/plan-reserva-villas.md). La
 // clave que cifra la clave de Stripe de cada dueño es un secreto; el
 // interruptor del modo real es una variable pública y, mientras llegue vacía,
