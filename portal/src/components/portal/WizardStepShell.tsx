@@ -9,7 +9,6 @@ import { StepForm, type WizardSavedState } from '@/components/portal/wizard-step
 import { BookingLinkPanel } from '@/components/portal/wizard-steps/BookingLinkPanel';
 import type { PerfilPaso1 } from '@/lib/wizard-schemas';
 import { getProductCatalog } from '@/lib/catalogs';
-import { CHATBOT_BOOKING_STEP_LABEL as BOOKING_STEP_LABEL } from '@/lib/catalogs/chatbot';
 import { withChatbot } from '@/lib/wizard-url';
 
 type ToastKind = 'success' | 'error' | 'info';
@@ -51,6 +50,8 @@ interface WizardStepShellProps {
 }
 
 const AUTOSAVE_DEBOUNCE_MS = 800;
+
+const BOOKING_STEP_LABEL = 'Citas: enlace de reservas';
 
 export function WizardStepShell(props: WizardStepShellProps) {
   const router = useRouter();
