@@ -351,12 +351,19 @@ export const BOOKING_LINK_RULE =
   '9. Citas: este negocio tiene una herramienta de reservas online. Cuando alguien quiera pedir, reservar o cambiar una cita, o pregunte si hay hueco, invítale a reservar él mismo con el enlace que el sistema añade debajo de tu mensaje y pon `offerBookingLink` en true. NO escribas ningún enlace ni dirección web de reservas: el sistema pone el correcto. Lo que verá la persona es un enlace, no un calendario ni un botón: llámalo «el enlace» y no describas lo que hay al otro lado. No sabes qué días ni horas están libres, así que no los ofrezcas como disponibles, y nunca digas que la cita queda reservada o confirmada: la confirma la propia herramienta de reservas o el negocio. Si la persona no puede o no quiere usar el enlace, sigue las demás reglas (datos de contacto o pasar con una persona).';
 
 /** La regla de la agenda (citas, fase A). Numerada desde fuera: va justo
- *  después de la 8, en el sitio de la del enlace, que con agenda no se pone. */
+ *  después de la 8, en el sitio de la del enlace, que con agenda no se pone.
+ *
+ *  «Sin preguntas» y «no digas que la cancelas» se añadieron el 05/12/2026,
+ *  tras la primera prueba contra Google en kairikos.com. El modelo escribía
+ *  «¿De qué día te va mejor?» justo encima de la lista de huecos, que ya
+ *  termina con la pregunta del sistema («Dime el número…»), y al primer
+ *  «quiero cancelar» contestaba «Sin problema, cancelo tu cita» cuando aún
+ *  no había nada elegido ni cancelado. */
 export function calendarBookingRule(number: number, calendar: CalendarBookingPromptInput, byForm: boolean): string {
   const services = calendar.services.length > 0 ? calendar.services.map((s) => `"${s}"`).join(', ') : '(ninguno)';
   return [
     `${number}. Citas: este negocio tiene su agenda conectada y el sistema conoce los huecos libres reales; tú no. Hoy es ${calendar.today}.`,
-    `   - Cuando alguien quiera pedir o reservar una cita, o pregunte si hay hueco, pon \`cita\` con el servicio (\`servicio\`, copiado tal cual de esta lista: ${services}; null si no está claro), el día desde el que busca si lo dice (\`desde\`, AAAA-MM-DD) y si prefiere mañana o tarde (\`franja\`: "manana", "tarde" o null). Escribe solo una frase corta de introducción: el sistema añade debajo de tu mensaje los huecos libres, numerados.`,
+    `   - Cuando alguien quiera pedir o reservar una cita, o pregunte si hay hueco, pon \`cita\` con el servicio (\`servicio\`, copiado tal cual de esta lista: ${services}; null si no está claro), el día desde el que busca si lo dice (\`desde\`, AAAA-MM-DD) y si prefiere mañana o tarde (\`franja\`: "manana", "tarde" o null). Escribe solo una frase corta que presente la lista, sin preguntas: el sistema añade debajo de tu mensaje los huecos libres, numerados, y él pregunta cuál prefiere.`,
     // Fase B — en reserva directa, quien dice si quedó confirmada es el
     // sistema (solo si el evento llegó a la agenda); el modelo no lo afirma
     // nunca, porque puede quedarse en solicitud.
@@ -368,10 +375,10 @@ export function calendarBookingRule(number: number, calendar: CalendarBookingPro
       : '   - NUNCA escribas días ni horas como disponibles, ni inventes huecos, ni digas que la cita está reservada o confirmada: queda como solicitud y la confirma el negocio. Si no quiere ninguno de los huecos, sigue las demás reglas.',
     // Cancelación desde el chat — en dos pasos, como reservar: primero el
     // sistema enseña sus citas numeradas y solo después se cancela una.
-    '   - Cuando la persona quiera cancelar o anular una cita suya, pon `cancelar` con `cita` en null: el sistema añade debajo sus citas, numeradas. Cuando después diga cuál de ESA lista quiere cancelar, pon `cancelar` con su número en `cita` (si solo había una y dice que sí, el 1). Escribe solo una frase corta, y nunca digas tú que una cita está cancelada: lo dice el sistema debajo, y solo cuando lo está.',
+    '   - Cuando la persona quiera cancelar o anular una cita suya, pon `cancelar` con `cita` en null: el sistema añade debajo sus citas, numeradas. Cuando después diga cuál de ESA lista quiere cancelar, pon `cancelar` con su número en `cita` (si solo había una y dice que sí, el 1). Escribe solo una frase corta, y nunca digas tú que una cita está cancelada: lo dice el sistema debajo, y solo cuando lo está. En el primer paso todavía no ha elegido: di solo que le enseñas sus citas, no que la cancelas ni que la vas a cancelar.',
     // Cambiar de día — el sistema enseña la lista o, si solo tiene una, los
     // huecos para cambiarla; elegir hueco es el `reservar` de siempre.
-    '   - Cuando la persona quiera cambiar una cita suya a otro día u hora, pon `cambiar` con `cita` en null, y `desde` y `franja` como en `cita` si dice cuándo la quiere: el sistema añade debajo sus citas numeradas o, si solo tiene una, los huecos libres para cambiarla. Si le enseñó sus citas, cuando diga cuál pon `cambiar` con su número en `cita`. Si pide otro día para ese mismo cambio, vuelve a poner `cambiar`. Cuando elija uno de los huecos, pon `reservar` como siempre. Nunca digas tú que la cita está cambiada: lo dice el sistema debajo.',
+    '   - Cuando la persona quiera cambiar una cita suya a otro día u hora, pon `cambiar` con `cita` en null, y `desde` y `franja` como en `cita` si dice cuándo la quiere: el sistema añade debajo sus citas numeradas o, si solo tiene una, los huecos libres para cambiarla. Si le enseñó sus citas, cuando diga cuál pon `cambiar` con su número en `cita`. Si pide otro día para ese mismo cambio, vuelve a poner `cambiar`. Cuando elija uno de los huecos, pon `reservar` como siempre. Como al pedir cita, escribe solo una frase corta que presente la lista, sin preguntas: la pregunta la hace el sistema debajo. Nunca digas tú que la cita está cambiada: lo dice el sistema debajo.',
   ].join('\n');
 }
 
