@@ -640,6 +640,17 @@ describe('citas, fase A — agenda conectada', () => {
     expect(calendarBookingRule(9, { ...CALENDAR, mode: 'directa' }, false)).toContain('pon `cancelar`');
   });
 
+  // 05/12/2026: «Sin problema, cancelo tu cita» antes de elegir, y
+  // «¿De qué día te va mejor?» encima de una lista que ya pregunta.
+  it('el primer paso de cancelar no dice que cancela, y la lista de huecos no lleva pregunta del modelo', () => {
+    for (const mode of ['solicitud', 'directa'] as const) {
+      const rule = calendarBookingRule(9, { ...CALENDAR, mode }, false);
+      expect(rule).toContain('di solo que le enseñas sus citas, no que la cancelas ni que la vas a cancelar');
+      expect(rule).toContain('frase corta que presente la lista, sin preguntas: el sistema añade debajo de tu mensaje los huecos libres');
+      expect(rule).toContain('Como al pedir cita, escribe solo una frase corta que presente la lista, sin preguntas');
+    }
+  });
+
   it('cambiar: el sistema ofrece, el modelo nunca da la cita por cambiada', () => {
     const rule = calendarBookingRule(9, CALENDAR, false);
     expect(rule).toContain('pon `cambiar` con `cita` en null');
