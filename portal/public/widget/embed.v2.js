@@ -1059,6 +1059,12 @@
       if (STATE.messages.length === 0 && currentWelcome()) {
         UI.welcomeNode = addMessage('bot', currentWelcome());
       }
+      // Al último mensaje. appendMessageNode ya baja al final, pero el hilo
+      // restaurado tras navegar (PERSIST) se pinta con el panel oculto, donde
+      // scrollHeight vale 0, y al abrirlo se quedaba en el primer mensaje
+      // (visto en kairikos.com el 05/12/2026). Y un panel oculto pierde su
+      // scroll, así que reabrirlo a mano también volvía arriba.
+      UI.messages.scrollTop = UI.messages.scrollHeight;
       persist();
       if (restoring) return;
       emit('chat_open');
