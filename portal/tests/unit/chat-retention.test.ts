@@ -96,8 +96,26 @@ beforeEach(() => {
 });
 
 describe('modo', () => {
-  it('el PR 4a sale en modo de prueba: no borra nada hasta el PR 4b', () => {
-    expect(CHAT_RETENTION_MODE).toBe('dry_run');
+  it('desde el PR 4b, borra', () => {
+    expect(CHAT_RETENTION_MODE).toBe('purge');
+  });
+
+  it('sin modo explícito (como lo llama el cron) borra y deja retention_purged, no retention_dry_run', async () => {
+    m.chatbotConversation.findMany.mockResolvedValue([conv('c1', new Date('2025-01-01T00:00:00Z'))]);
+    const r = await runChatRetention(prisma, NOW);
+    expect(r).toMatchObject({ mode: 'purge', conversations: 1 });
+    expect(m.chatbotConversation.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['c1'] } } });
+    expect(m.clientDataAudit.createMany.mock.calls[0][0].data).toEqual([
+      expect.objectContaining({ action: 'retention_purged' }),
+    ]);
+    expect(m.clientDataAudit.findMany).not.toHaveBeenCalled();
+  });
+
+  it('sin nada vencido no abre transacción ni escribe auditoría', async () => {
+    const r = await runChatRetention(prisma, NOW);
+    expect(r).toMatchObject({ mode: 'purge', conversations: 0, digests: 0, chatbots: 0 });
+    expect(m.$transaction).not.toHaveBeenCalled();
+    expect(m.clientDataAudit.createMany).not.toHaveBeenCalled();
   });
 });
 

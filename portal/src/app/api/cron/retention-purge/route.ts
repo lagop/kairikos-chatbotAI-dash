@@ -14,7 +14,8 @@ export const maxDuration = 60;
 // =============================================================================
 // El borrado por plazo de conservación (ver src/lib/retention-purge.ts) y,
 // desde el 25/11/2026, el de las conversaciones del chat de los clientes
-// (src/lib/chat-retention.ts, en modo de prueba hasta el PR 4b del plan).
+// (src/lib/chat-retention.ts; en modo de prueba hasta el PR 4b del plan, que
+// lo pasó a borrar).
 // Desde el 26/11/2026, también la baja de los datos del chat, las llamadas y
 // las solicitudes de los clientes que se dan de baja (src/lib/client-data-exit-auto.ts),
 // y los plazos de los envíos al CRM y de los números de los mensajes enviados
