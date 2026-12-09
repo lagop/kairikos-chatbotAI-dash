@@ -42,7 +42,15 @@ import { logError } from './observability';
 // plan), no un valor que se cambia en un servidor sin dejar rastro. En
 // 'dry_run' no borra nada: cuenta lo que borraría, lo devuelve en la
 // respuesta del cron (el log del scheduler) y deja una fila
-// `retention_dry_run` en ClientDataAudit por chatbot y día.
+// `retention_dry_run` en ClientDataAudit por chatbot y día. En 'purge'
+// borra y deja una fila `retention_purged` por chatbot y pasada en la que
+// borró algo, en la misma transacción que el borrado.
+//
+// 'dry_run' del 25/11 al 08/12/2026 (PR 4a, #444). En esos trece días no
+// dejó ninguna fila: no había nada vencido. Consulta de solo lectura en
+// producción el 08/12/2026: 53 conversaciones y 12 resúmenes, ninguno
+// vencido; lo primero que caerá es un resumen de una demo con 90 días, el
+// 13/02/2027. Desde el PR 4b, 'purge'.
 //
 // Idempotente, como exige el scheduler: cada pasada busca solo lo vencido. Va
 // por tandas de CHAT_RETENTION_BATCH conversaciones por grupo, de la más
@@ -51,8 +59,8 @@ import { logError } from './observability';
 
 export type ChatRetentionMode = 'dry_run' | 'purge';
 
-/** PR 4a: solo cuenta. El PR 4b cambia esta línea a 'purge'. */
-export const CHAT_RETENTION_MODE: ChatRetentionMode = 'dry_run';
+/** PR 4b: borra. Para volver a solo contar, otro PR con 'dry_run'. */
+export const CHAT_RETENTION_MODE: ChatRetentionMode = 'purge';
 
 export const DEFAULT_CHAT_RETENTION_MONTHS = 12;
 export const MIN_CHAT_RETENTION_DAYS = 30;

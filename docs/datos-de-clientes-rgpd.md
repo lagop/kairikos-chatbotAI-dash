@@ -55,7 +55,7 @@ de las dos mitades.
 | Operador | Ficha del cliente en el admin, pestaña del chatbot → «CSV · JSON» · `GET /api/admin/portal/conversations/export?clientId=…&formato=csv\|json` |
 | Acceso del cliente | Con conversaciones o con un chatbot contratado alguna vez (en cualquier estado). Sin nada de eso, 403. |
 | Auditoría | `chatbot` / `exported`, con `{ format, count }` (número de conversaciones). |
-| Conservación | El campo «Retención» del paso 10 del asistente (`retencion_leads_dias`): días desde la última actividad. Vacío o 0: 12 meses. Menos de 30 no se aplica (12 meses) y el operador recibe un correo al día (`chat-retention-short`) mientras siga así. Con la conversación caen los resúmenes (`ConversationDigest`) cuya ventana acabó antes del mismo corte; las solicitudes se quedan, sin conversación. **En modo de prueba desde el 25/11/2026 (PR 4a): cuenta, no borra.** Ver «Retención del chat» abajo. |
+| Conservación | El campo «Retención» del paso 10 del asistente (`retencion_leads_dias`): días desde la última actividad. Vacío o 0: 12 meses. Menos de 30 no se aplica (12 meses) y el operador recibe un correo al día (`chat-retention-short`) mientras siga así. Con la conversación caen los resúmenes (`ConversationDigest`) cuya ventana acabó antes del mismo corte; las solicitudes se quedan, sin conversación. **Borra desde el PR 4b** (en modo de prueba del 25/11 al 08/12/2026, PR 4a). Ver «Retención del chat» abajo. |
 | Baja | Automática, o `scripts/baja-datos-cliente.sh … --producto chatbot`: conversaciones, resúmenes y mensajes salientes del chat. Las solicitudes se quedan. |
 
 «Última actividad» es la mayor entre `startedAt + duration` y las fechas de la derivación a una
@@ -71,16 +71,19 @@ persona (`conversationLastActivity` en `lib/chatbot-export.ts`); la retención c
   cliente: ante la duda, se conserva.
 - Modo en la constante `CHAT_RETENTION_MODE`, no en una variable de entorno: pasar a borrar es un
   PR revisado (el 4b del plan), no un valor que se cambia en el servidor.
-  - `dry_run` (desde el 25/11/2026): no borra; una fila `retention_dry_run` por chatbot y día con
+  - `dry_run` (del 25/11 al 08/12/2026, PR 4a): no borra; una fila `retention_dry_run` por chatbot y día con
     `{ count, digests, cutoff, retentionDays }` de lo que borraría.
-  - `purge`: borra resúmenes y conversaciones vencidos y escribe `retention_purged` con los mismos
-    campos, en la misma transacción.
+  - `purge` (desde el PR 4b): borra resúmenes y conversaciones vencidos y escribe
+    `retention_purged` con los mismos campos, en la misma transacción. Solo cuando borra algo:
+    una pasada sin nada vencido no deja fila.
 - Por tandas de 1.000 conversaciones por grupo, de la más antigua a la más reciente; `truncated`
   en la respuesta dice que quedan más para la pasada siguiente.
 - Antes de activar el borrado: al menos 7 días de modo de prueba, revisar sus filas, y comprobar
   que la copia del día existe. El 25/11/2026 había 4 conversaciones en producción (la más antigua,
   del 24/10/2026); las cuatro demos tienen 90 días en el paso 10 y la cuenta de pruebas del
-  propietario, 1.095.
+  propietario, 1.095. El 08/12/2026, antes del PR 4b: ninguna fila `retention_dry_run` en trece
+  días (nada vencido), 53 conversaciones y 12 resúmenes, la copia del día subida. Lo primero que
+  vence es un resumen de una demo de 90 días, el 13/02/2027.
 - Prueba contra un Postgres real: `tests/real/chat-retention.test.ts` (cómo correrla, en su
   cabecera).
 
