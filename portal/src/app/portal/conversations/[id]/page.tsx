@@ -8,6 +8,7 @@ import { resolveClientFromSession } from '@/lib/portal-session';
 import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { HandoffReplyPanel } from '@/components/portal/HandoffReplyPanel';
 import { handoffState, isHandoffChannel, type HandoffState } from '@/lib/chatbot-handoff';
+import { conversationChannelLabel } from '@/lib/conversation-channel';
 
 interface PageProps {
   params: Promise<{ id: string }>;
@@ -111,7 +112,7 @@ export default async function ConversationDetailPage(props: PageProps) {
       <PageHeading
         eyebrow="Conversación"
         title={DATE_FMT.format(new Date(conversation.startedAt))}
-        description={`Canal: ${conversation.channel} · Resultado: ${OUTCOME_LABEL[conversation.outcome] ?? conversation.outcome}`}
+        description={`Canal: ${conversationChannelLabel(conversation.channel)} · Resultado: ${OUTCOME_LABEL[conversation.outcome] ?? conversation.outcome}`}
       />
 
       {/* Widget v2 (25/11/2026) — el visitante dejó sus datos marcando la
