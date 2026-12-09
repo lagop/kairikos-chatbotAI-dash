@@ -13,6 +13,7 @@ import { ConversationDigestsPanel, type ConversationDigestSummary, type Conversa
 import { HandoffInbox, type HandoffInboxRow } from '@/components/portal/HandoffInbox';
 import { handoffState } from '@/lib/chatbot-handoff';
 import { ConversationsExport } from '@/components/portal/ConversationsExport';
+import { conversationChannelLabel } from '@/lib/conversation-channel';
 
 export const metadata: Metadata = {
   title: 'Conversaciones',
@@ -21,12 +22,6 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-const CHANNEL_LABEL: Record<string, string> = {
-  whatsapp: 'WhatsApp',
-  web: 'Web',
-  instagram: 'Instagram',
-  other: 'Otro',
-};
 
 const OUTCOME_LABEL: Record<string, string> = {
   resolved: 'Resuelta',
@@ -237,7 +232,7 @@ export default async function ConversationsPage(
                       className="px-4 py-3 align-middle"
                       data-testid="conversation-channel"
                     >
-                      {CHANNEL_LABEL[c.channel] ?? c.channel}
+                      {conversationChannelLabel(c.channel)}
                     </td>
                     <td
                       className="px-4 py-3 align-middle"

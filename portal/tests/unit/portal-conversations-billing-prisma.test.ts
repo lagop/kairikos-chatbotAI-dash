@@ -104,11 +104,11 @@ describe('listConversations (WP-25 follow-up, prisma read when DB configured + r
   it.each([
     ['whatsapp-34600111222-1755000000000', 'whatsapp'],
     ['instagram-17800000000-1755000000000', 'instagram'],
-    ['telegram-987654321-1755000000000', 'other'],
-    ['messenger-123456789-1755000000000', 'other'],
+    ['telegram-987654321-1755000000000', 'telegram'],
+    ['messenger-123456789-1755000000000', 'messenger'],
     ['a1b2c3d4-widget-session-id', 'web'],
     [null, 'other'],
-  ])('infers channel %s -> %s from externalSessionId (no channel column exists on the row)', async (externalSessionId, expectedChannel) => {
+  ])('infers channel %s -> %s from externalSessionId when the row has no channel value (pre-Fase-1.5 rows)', async (externalSessionId, expectedChannel) => {
     resolveClientFromSession.mockResolvedValueOnce({
       clientId: 'client-real-1',
       email: 'owner@realclient.example.com',
@@ -120,6 +120,31 @@ describe('listConversations (WP-25 follow-up, prisma read when DB configured + r
 
     const result = await listConversations('any-token');
     expect(result[0].channel).toBe(expectedChannel);
+  });
+
+  // 09/12/2026 — el motor guarda channel = 'messenger'; el listado lo
+  // ignoraba y lo enseñaba como «Otro». Ahora la columna manda.
+  it('uses the stored channel column when present (Messenger no longer shows as "Otro")', async () => {
+    resolveClientFromSession.mockResolvedValueOnce({
+      clientId: 'client-real-1',
+      email: 'owner@realclient.example.com',
+      source: 'database',
+    });
+    conversationFindMany.mockResolvedValueOnce([
+      {
+        id: 'cnv-1',
+        startedAt: new Date('2026-08-10T09:00:00.000Z'),
+        duration: 0,
+        outcome: null,
+        externalSessionId: 'messenger-123456789-1755000000000',
+        channel: 'messenger',
+      },
+    ]);
+
+    const result = await listConversations('any-token');
+    expect(result[0].channel).toBe('messenger');
+    const arg = conversationFindMany.mock.calls[0][0] as { select: Record<string, boolean> };
+    expect(arg.select.channel).toBe(true);
   });
 
   it('returns [] (not the mock) when the real client has no conversations yet', async () => {

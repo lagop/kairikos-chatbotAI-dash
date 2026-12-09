@@ -3,6 +3,7 @@ import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { resolveClientFromSession } from '@/lib/portal-session';
 import { getSession } from '@/lib/session';
 import { MOCK_CONVERSATIONS } from '@/lib/portal-data';
+import { resolveConversationChannel } from '@/lib/conversation-channel';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -37,6 +38,8 @@ export async function GET(_req: NextRequest, props: { params: Promise<{ id: stri
       duration: true,
       outcome: true,
       transcript: true,
+      channel: true,
+      externalSessionId: true,
     },
   });
   if (!row) {
@@ -52,7 +55,7 @@ export async function GET(_req: NextRequest, props: { params: Promise<{ id: stri
     endedAt,
     durationSeconds: row.duration ?? 0,
     outcome: row.outcome ?? 'unknown',
-    channel: transcript?.channel ?? 'other',
+    channel: resolveConversationChannel(row.channel ?? transcript?.channel, row.externalSessionId),
     messages: (transcript?.messages ?? []).map((m, i) => ({
       id: m.id ?? `m${i}`,
       role: (m.role ?? 'user') as 'user' | 'assistant' | 'system',

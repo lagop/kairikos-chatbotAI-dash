@@ -3,6 +3,7 @@ import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { resolveClientFromSession } from '@/lib/portal-session';
 import { getSession } from '@/lib/session';
 import { MOCK_CONVERSATIONS } from '@/lib/portal-data';
+import { resolveConversationChannel } from '@/lib/conversation-channel';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -28,6 +29,8 @@ export async function GET(_req: NextRequest) {
       startedAt: true,
       duration: true,
       outcome: true,
+      channel: true,
+      externalSessionId: true,
     },
   });
   return NextResponse.json({
@@ -36,7 +39,7 @@ export async function GET(_req: NextRequest) {
       startedAt: r.startedAt.toISOString(),
       durationSeconds: r.duration ?? 0,
       outcome: r.outcome ?? 'unknown',
-      channel: 'other',
+      channel: resolveConversationChannel(r.channel, r.externalSessionId),
     })),
   });
 }
