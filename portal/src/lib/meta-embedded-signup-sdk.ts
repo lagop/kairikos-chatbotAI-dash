@@ -107,3 +107,36 @@ export function describeSdkLoadError(err: unknown): string {
   }
   return `No se pudo cargar la ventana de Meta${reason ? `: ${reason}` : ''}.`;
 }
+
+/** Un aviso de la ventana del registro insertado (window 'message'). */
+export interface EmbeddedSignupMessage {
+  type: 'WA_EMBEDDED_SIGNUP';
+  /** FINISH, FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING, CANCEL, ERROR… */
+  event?: string;
+  data?: {
+    waba_id?: string | number;
+    phone_number_id?: string | number;
+    current_step?: string;
+    error_message?: string;
+  };
+}
+
+/**
+ * 10/12/2026 — lee un aviso de la ventana de Meta. Meta lo manda como texto
+ * JSON, pero no se da por hecho: si llega ya como objeto, también vale. Todo
+ * lo que no sea WA_EMBEDDED_SIGNUP (los mensajes internos del SDK) es null.
+ * Quien llama comprueba antes el origen (que acabe en facebook.com).
+ */
+export function parseEmbeddedSignupMessage(raw: unknown): EmbeddedSignupMessage | null {
+  let data: unknown = raw;
+  if (typeof raw === 'string') {
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+  if (!data || typeof data !== 'object') return null;
+  const payload = data as { type?: unknown };
+  return payload.type === 'WA_EMBEDDED_SIGNUP' ? (data as EmbeddedSignupMessage) : null;
+}

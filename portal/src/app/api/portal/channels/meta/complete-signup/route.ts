@@ -15,7 +15,8 @@ import {
   encryptMetaToken,
 } from '@/lib/meta-business';
 import { resolveTokenExpiry, isUnusableToken } from '@/lib/meta-token-expiry';
-import { subscribeWaba, getPhoneNumberInfo, getPhoneNumbersForWaba } from '@/lib/whatsapp-api';
+import { subscribeWaba, getPhoneNumberInfo, getPhoneNumbersForWaba, registerPhoneNumber } from '@/lib/whatsapp-api';
+import { deriveWhatsAppTwoStepPin } from '@/lib/whatsapp-two-step-pin';
 import { subscribePage } from '@/lib/messenger-api';
 import { deliverChannelEvent } from '@/lib/channel-webhook';
 import { logError } from '@/lib/observability';
@@ -58,6 +59,20 @@ const META_CHANNELS: readonly ChannelCode[] = ['whatsapp', 'messenger', 'instagr
 // Sin `flow` (la tarjeta anterior, aún cacheada en algún navegador) se hace lo
 // de siempre: el número si llega y además todas las páginas.
 //
+// 10/12/2026 — EL ALTA DE WHATSAPP, DE PUNTA A PUNTA. El primer ensayo real
+// del registro insertado (panel de prueba del admin) enseñó tres huecos:
+//   1. Nadie registraba el número en la Cloud API (POST /{id}/register): lo
+//      hacía un flujo de n8n, apagado desde el 03/12. Sin registro el número
+//      no envía, y el chatbot no contesta. Ahora se registra aquí, salvo que
+//      Meta ya lo dé por registrado (platform_type CLOUD_API). Si falla, la
+//      fila queda en needs_reconnect y el cliente ve el error y puede repetir.
+//   2. Meta devolvió un token de usuario y no un code. Si el navegador manda
+//      el token (solo cuando la ventana dijo FINISH), se comprueba como en
+//      el flujo de páginas (verifyBrowserUserToken).
+//   3. No llegó a la página ningún mensaje WA_EMBEDDED_SIGNUP. Sin él, el
+//      número se busca en las cuentas de WhatsApp que el token tiene
+//      concedidas (granular_scopes de debug_token): si sale uno solo, es ese.
+//
 // Y en los dos casos, Messenger e Instagram guardan el token DE LA PÁGINA, no
 // el de usuario (ver pageAccessToken en meta-business.ts): enviar y suscribir
 // la página lo exigen. Hasta esta fecha se guardaba el de usuario.
@@ -72,8 +87,8 @@ const BodySchema = z
     code: z.string().min(1).optional(),
     // 03/12/2026 — el flujo de páginas manda el token de usuario del SDK en
     // vez de un code, porque ese code no se puede canjear desde el servidor
-    // (ver verifyBrowserUserToken en meta-business.ts). Solo ahí: el registro
-    // insertado sigue con su code.
+    // (ver verifyBrowserUserToken en meta-business.ts). 10/12/2026 — también
+    // el registro insertado, cuando Meta no da code (ver la cabecera).
     accessToken: z.string().min(1).max(1024).optional(),
     whatsapp: z.object({ wabaId: META_ID, phoneNumberId: META_ID }).optional(),
     // 02/12/2026 — qué botón abrió la ventana. Opcional por compatibilidad.
@@ -83,7 +98,19 @@ const BodySchema = z
     clientProductId: z.string().uuid().optional(),
   })
   .refine((b) => Boolean(b.code) !== Boolean(b.accessToken), { message: 'code_or_access_token' })
-  .refine((b) => !b.accessToken || b.flow === 'pages', { message: 'access_token_only_for_pages' });
+  // Un token del navegador solo con un botón conocido: la tarjeta antigua
+  // (sin `flow`) conectaba además todas las páginas con él.
+  .refine((b) => !b.accessToken || b.flow !== undefined, { message: 'access_token_needs_flow' })
+  // En el registro insertado, un token sin el aviso FINISH es el de una
+  // ventana cerrada a medias (así respondió Meta en el ensayo del 10/12): no
+  // se acepta, para que nunca acabe reconectando un número que ya estaba.
+  .refine((b) => !(b.accessToken && b.flow === 'whatsapp' && !b.whatsapp), {
+    message: 'whatsapp_access_token_needs_finish',
+  });
+
+// Cuántas cuentas de WhatsApp se miran como mucho al buscar el número sin el
+// mensaje de la ventana. En el alta se elige una; esto solo acota el gasto.
+const MAX_WABAS_TO_SEARCH = 5;
 
 export async function POST(req: NextRequest) {
   const session = await getSession();
@@ -136,12 +163,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'channel_not_in_plan' }, { status: 403 });
   }
   // El registro insertado termina con un mensaje que dice qué número se
-  // eligió. Sin él no hay nada que conectar en este flujo — y antes acababa
-  // en un confuso «no se encontró ninguna página».
-  if (flow === 'whatsapp' && !body.data.whatsapp) {
-    return NextResponse.json({ error: 'whatsapp_signup_incomplete' }, { status: 400 });
-  }
-  const whatsappSignup = flow === 'pages' ? undefined : body.data.whatsapp;
+  // eligió. Si no llegó, se busca más abajo con el token (ver la cabecera).
+  let whatsappSignup = flow === 'pages' ? undefined : body.data.whatsapp;
   const connectPages = flow !== 'whatsapp';
 
   let shortLived: { accessToken: string; expiresIn: number | null } | null;
@@ -173,6 +196,44 @@ export async function POST(req: NextRequest) {
   const tokenExpiresAt = resolveTokenExpiry({ inspected, expiresIn, now });
   if (isUnusableToken({ inspected, expiresAt: tokenExpiresAt, now })) {
     return NextResponse.json({ error: 'meta_api_error', detail: 'short_lived_token' }, { status: 502 });
+  }
+
+  // 10/12/2026 — sin el mensaje de la ventana, el número sale de las cuentas
+  // de WhatsApp que el cliente acaba de conceder. Solo si queda uno claro: el
+  // único que aún no tiene conectado o, si solo hay uno, ese (reconexión).
+  // Con varios no se adivina: se le pide que repita el alta.
+  if (flow === 'whatsapp' && !whatsappSignup) {
+    const candidates: Array<{ wabaId: string; phoneNumberId: string }> = [];
+    for (const wabaId of (inspected?.whatsappWabaIds ?? []).slice(0, MAX_WABAS_TO_SEARCH)) {
+      const numbers = await getPhoneNumbersForWaba(accessToken, wabaId);
+      if (!numbers.ok) continue;
+      for (const n of numbers.data.data ?? []) {
+        if (n.id && /^[0-9]{1,32}$/.test(n.id)) candidates.push({ wabaId, phoneNumberId: n.id });
+      }
+    }
+    const alreadyActive = candidates.length
+      ? await prisma.metaChannelConnection.findMany({
+          where: {
+            clientId: resolved.clientId,
+            channel: 'whatsapp',
+            status: 'active',
+            externalId: { in: candidates.map((c) => c.phoneNumberId) },
+          },
+          select: { externalId: true },
+        })
+      : [];
+    const activeIds = new Set(alreadyActive.map((c) => c.externalId));
+    const fresh = candidates.filter((c) => !activeIds.has(c.phoneNumberId));
+    whatsappSignup = fresh.length === 1 ? fresh[0] : fresh.length === 0 && candidates.length === 1 ? candidates[0] : undefined;
+    if (!whatsappSignup) {
+      logError(
+        'channels.meta_complete_signup.whatsapp_number_not_resolved',
+        new Error('whatsapp_signup_incomplete'),
+        { clientId: resolved.clientId, wabas: inspected?.whatsappWabaIds.length ?? 0, candidates: candidates.length },
+        'warn',
+      );
+      return NextResponse.json({ error: 'whatsapp_signup_incomplete' }, { status: 400 });
+    }
   }
 
   // Seguridad (22/09/2026) — el número y la cuenta de WhatsApp llegan en el
@@ -216,6 +277,7 @@ export async function POST(req: NextRequest) {
   const clientId = resolved.clientId;
   const connected: Array<{ channel: ChannelCode; externalId: string; label: string }> = [];
   const blocked: ChannelCode[] = [];
+  const registerFailures: Array<{ code: number | null }> = [];
 
   async function upsertSurface(
     channel: ChannelCode,
@@ -313,6 +375,34 @@ export async function POST(req: NextRequest) {
           })
           .catch(() => null);
       }
+
+      // 10/12/2026 — registrar el número en la Cloud API (ver la cabecera).
+      // Si Meta ya lo da por registrado no se toca: volver a registrarlo con
+      // otro PIN de verificación en dos pasos fallaría, y gasta uno de los 10
+      // intentos por 72 h. Si falla, la conexión NO cuenta como hecha: un
+      // número que no puede enviar dejaría al chatbot mudo sin que nadie lo
+      // vea. La fila queda en needs_reconnect con el motivo, y repetir el
+      // alta la vuelve a intentar.
+      const alreadyOnCloudApi = info.ok && info.data.platform_type === 'CLOUD_API';
+      if (!alreadyOnCloudApi) {
+        const registered = await registerPhoneNumber(surfaceToken, externalId, deriveWhatsAppTwoStepPin(externalId));
+        if (!registered.ok) {
+          await prisma.metaChannelConnection
+            .update({
+              where: { id: connection.id },
+              data: { status: 'needs_reconnect', lastSyncError: `register: ${registered.error}`.slice(0, 500) },
+            })
+            .catch(() => null);
+          logError(
+            'channels.meta_complete_signup.register_failed',
+            new Error(registered.error),
+            { clientId, phoneNumberId: externalId, code: registered.code ?? null },
+            'warn',
+          );
+          registerFailures.push({ code: registered.code ?? null });
+          return;
+        }
+      }
     }
 
     // Messenger AND Instagram both ride on the same Page-level
@@ -380,6 +470,17 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     logError('channels.meta_complete_signup.persist_failed', err, { clientId: resolved.clientId }, 'warn');
     return NextResponse.json({ error: 'internal_error' }, { status: 500 });
+  }
+
+  // El número se guardó pero no puede enviar: se dice, aunque se haya
+  // conectado alguna página con la tarjeta antigua. 133016 = Meta bloquea
+  // más intentos de registro de ese número durante 72 h.
+  if (registerFailures.length > 0) {
+    const rateLimited = registerFailures.some((f) => f.code === 133016);
+    return NextResponse.json(
+      { error: 'whatsapp_register_failed', detail: rateLimited ? 'rate_limited' : undefined, connected },
+      { status: 502 },
+    );
   }
 
   // Con el botón de Messenger e Instagram, ninguna página es casi siempre que
