@@ -38,6 +38,12 @@ import { parseDebugTokenResponse, type InspectedMetaToken } from './meta-token-e
 // unsafe to leave to a separate system that doesn't know which
 // connections are coexistence-mode).
 //
+// 10/12/2026 — YA NO. Los flujos de Meta en n8n están apagados desde el
+// 03/12 y nadie registraba los números nuevos: complete-signup suscribe la
+// WABA y registra el número (registerPhoneNumber en whatsapp-api.ts, PIN en
+// whatsapp-two-step-pin.ts). Coexistence y la conexión manual siguen sin
+// registrar nunca.
+//
 // Fase 8 ('recall') — Coexistence. Confirmed against Meta's current
 // (Aug 2026) published docs at developers.facebook.com/documentation/
 // business-messaging/whatsapp/embedded-signup/onboarding-business-app-

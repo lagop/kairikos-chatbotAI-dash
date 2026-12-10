@@ -27,7 +27,24 @@ describe('parseDebugTokenResponse', () => {
       expiresAt: new Date('2026-11-13T00:00:00Z'),
       type: 'USER',
       scopes: ['whatsapp_business_messaging'],
+      whatsappWabaIds: [],
     });
+  });
+
+  it('saca las cuentas de WhatsApp concedidas de granular_scopes (solo ids numéricos)', () => {
+    const parsed = parseDebugTokenResponse({
+      data: {
+        is_valid: true,
+        expires_at: 0,
+        type: 'USER',
+        granular_scopes: [
+          { scope: 'whatsapp_business_messaging', target_ids: ['999'] },
+          { scope: 'whatsapp_business_management', target_ids: ['100200300', 42, '../x'] },
+        ],
+      },
+    });
+    expect(parsed?.whatsappWabaIds).toEqual(['100200300', '42']);
+    expect(parseDebugTokenResponse({ data: { is_valid: true, expires_at: 0 } })?.whatsappWabaIds).toEqual([]);
   });
 
   it('expires_at 0 es "no caduca", dicho explícitamente por Meta', () => {
