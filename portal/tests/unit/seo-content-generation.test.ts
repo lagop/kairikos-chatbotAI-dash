@@ -15,6 +15,7 @@ const mockState = vi.hoisted(() => ({
   generateArticleDraft: vi.fn(),
   getContentGenerationMinIntervalDays: vi.fn(),
   logError: vi.fn(),
+  searchAndAttachDraftImage: vi.fn(),
 }));
 
 vi.mock('@/lib/seo-content-ai', () => ({
@@ -28,6 +29,10 @@ vi.mock('@/lib/seo-settings', () => ({
 
 vi.mock('@/lib/observability', () => ({
   logError: (...args: unknown[]) => mockState.logError(...args),
+}));
+
+vi.mock('@/lib/seo-draft-image', () => ({
+  searchAndAttachDraftImage: (...args: unknown[]) => mockState.searchAndAttachDraftImage(...args),
 }));
 
 import { isGenerationDue, sweepDueProfiles } from '@/lib/seo-content-generation';
@@ -95,6 +100,7 @@ beforeEach(() => {
   mockState.generateArticleDraft.mockReset().mockResolvedValue(ARTICLE);
   mockState.getContentGenerationMinIntervalDays.mockReset().mockResolvedValue(3);
   mockState.logError.mockReset();
+  mockState.searchAndAttachDraftImage.mockReset().mockResolvedValue({ ok: true, pixabayId: 1, candidates: 6 });
 });
 
 describe('isGenerationDue', () => {
@@ -354,5 +360,46 @@ describe('sweepDueProfiles — lo que ya se escribió', () => {
       (c: [{ where: { profileId: string } }]) => c[0].where.profileId,
     );
     expect(profileIds).toEqual(['p1', 'p2']);
+  });
+});
+
+describe('sweepDueProfiles — la foto destacada (15/12/2026)', () => {
+  it('busca en inglés con la imageQuery que propone la IA, sobre el borrador recién creado', async () => {
+    mockState.generateArticleDraft.mockResolvedValue({ ...ARTICLE, imageQuery: 'padlock hardware store' });
+    const prisma = makePrisma([baseProfile()]);
+    await sweepDueProfiles(prisma);
+
+    expect(mockState.searchAndAttachDraftImage).toHaveBeenCalledWith(prisma, 'draft_for_profile_1', 'padlock hardware store', 'en');
+  });
+
+  it('sin imageQuery, busca con la palabra clave en español', async () => {
+    mockState.generateArticleDraft.mockResolvedValue({ ...ARTICLE, imageQuery: '' });
+    const prisma = makePrisma([baseProfile()]);
+    await sweepDueProfiles(prisma);
+
+    expect(mockState.searchAndAttachDraftImage).toHaveBeenCalledWith(prisma, 'draft_for_profile_1', ARTICLE.targetKeyword, 'es');
+  });
+
+  it('si la foto falla, el artículo cuenta como generado y la cadencia avanza igual', async () => {
+    mockState.searchAndAttachDraftImage.mockResolvedValue({ ok: false, error: 'pixabay_error:500:' });
+    const prisma = makePrisma([baseProfile()]);
+    const result = await sweepDueProfiles(prisma);
+
+    expect(result.generated).toBe(1);
+    expect(mocksOf(prisma).seoProfileUpdate).toHaveBeenCalledTimes(1);
+    expect(mockState.logError).toHaveBeenCalledWith(
+      'seo_content_generation.image_failed',
+      expect.any(Error),
+      expect.objectContaining({ draftId: 'draft_for_profile_1' }),
+      'warn',
+    );
+  });
+
+  it('sin artículo no se busca ninguna foto', async () => {
+    mockState.generateArticleDraft.mockResolvedValue({ ok: false, error: 'boom' });
+    const prisma = makePrisma([baseProfile()]);
+    await sweepDueProfiles(prisma);
+
+    expect(mockState.searchAndAttachDraftImage).not.toHaveBeenCalled();
   });
 });

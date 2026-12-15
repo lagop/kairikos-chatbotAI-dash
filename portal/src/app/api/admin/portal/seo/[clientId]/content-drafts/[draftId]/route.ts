@@ -4,6 +4,7 @@ import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { authenticateAdminRequest } from '@/lib/operator-session';
 import { attemptPublishDraft, approveDraft } from '@/lib/seo-content-review';
 import { logError } from '@/lib/observability';
+import { chooseDraftImage, isImageEditable, removeDraftImage, searchAndAttachDraftImage } from '@/lib/seo-draft-image';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -45,6 +46,12 @@ const BodySchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('approve') }),
   z.object({ action: z.literal('reject'), rejectionReason: z.string().trim().min(1).max(1000) }),
   z.object({ action: z.literal('retry_publish') }),
+  // 15/12/2026 — la foto destacada (lib/seo-draft-image.ts). Buscar con
+  // otras palabras, elegir otra candidata o quitarla. Solo mientras el
+  // artículo no se ha publicado: después la foto ya está en WordPress.
+  z.object({ action: z.literal('image_search'), query: z.string().trim().min(2).max(100) }),
+  z.object({ action: z.literal('image_choose'), pixabayId: z.number().int().positive() }),
+  z.object({ action: z.literal('image_remove') }),
 ]);
 
 export async function PATCH(
@@ -81,6 +88,28 @@ export async function PATCH(
       return NextResponse.json({ error: 'not_retryable', status: 'publishing' }, { status: 409 });
     }
     return NextResponse.json({ ok: publishResult.ok, draftId: draft.id, publishError: publishResult.ok ? undefined : publishResult.error });
+  }
+
+  if (body.data.action === 'image_search' || body.data.action === 'image_choose' || body.data.action === 'image_remove') {
+    if (!isImageEditable(draft.status)) {
+      return NextResponse.json({ error: 'image_not_editable', status: draft.status }, { status: 409 });
+    }
+    if (body.data.action === 'image_remove') {
+      await removeDraftImage(prisma, draft.id);
+      return NextResponse.json({ ok: true, draftId: draft.id });
+    }
+    // El operador escribe en español casi siempre; Pixabay entiende las dos.
+    const result =
+      body.data.action === 'image_search'
+        ? await searchAndAttachDraftImage(prisma, draft.id, body.data.query, 'es')
+        : await chooseDraftImage(prisma, draft.id, body.data.pixabayId);
+    if (!result.ok) {
+      return NextResponse.json({ error: 'image_failed', detail: result.error }, { status: 502 });
+    }
+    if ('skipped' in result) {
+      return NextResponse.json({ error: 'no_pixabay_key' }, { status: 409 });
+    }
+    return NextResponse.json({ ok: true, draftId: draft.id, pixabayId: result.pixabayId, candidates: result.candidates });
   }
 
   if (draft.status !== 'drafted') {

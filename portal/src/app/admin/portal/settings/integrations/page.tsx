@@ -21,13 +21,14 @@ export default async function AdminIntegrationsSettingsPage() {
     redirect('/portal/login?next=/admin/portal/settings/integrations');
   }
 
-  const [googlePlaces, googleBusiness, googleSeo, googleGa4, googleCalendar, microsoftCalendar] = await Promise.all([
+  const [googlePlaces, googleBusiness, googleSeo, googleGa4, googleCalendar, microsoftCalendar, pixabay] = await Promise.all([
     getIntegrationCredentialStatus('google_places'),
     getIntegrationCredentialStatus('google_business'),
     getIntegrationCredentialStatus('google_seo'),
     getIntegrationCredentialStatus('google_ga4'),
     getIntegrationCredentialStatus('google_calendar'),
     getIntegrationCredentialStatus('microsoft_calendar'),
+    getIntegrationCredentialStatus('pixabay'),
   ]);
 
   return (
@@ -49,6 +50,7 @@ export default async function AdminIntegrationsSettingsPage() {
         initialGoogleGa4={googleGa4}
         initialGoogleCalendar={googleCalendar}
         initialMicrosoftCalendar={microsoftCalendar}
+        initialPixabay={pixabay}
       />
     </div>
   );

@@ -5185,13 +5185,58 @@ model SeoContentDraft {
   wordpressPostUrl String?   @map("wordpress_post_url")
   publishError     String?   @map("publish_error")
 
-  profile SeoProfile    @relation(fields: [profileId], references: [id], onDelete: Cascade)
-  client  ChatbotClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  tenant  Tenant?       @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+  // 15/12/2026 — la imagen destacada (lib/seo-draft-image.ts). imageQuery es
+  // la búsqueda que se hizo en Pixabay (la propone la IA, en inglés, o la
+  // escribe el operador); imageCandidates, lo que devolvió: un array de
+  // PixabayCandidate (lib/pixabay.ts), sin direcciones que caduquen. La foto
+  // elegida, ya descargada, vive en SeoContentDraftImage.
+  imageQuery      String? @map("image_query")
+  imageCandidates Json?   @map("image_candidates")
+
+  profile SeoProfile            @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  client  ChatbotClient         @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  tenant  Tenant?               @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+  image   SeoContentDraftImage?
 
   @@index([profileId])
   @@index([clientId])
   @@index([status])
+}
+
+// =============================================================================
+// 15/12/2026 — la foto destacada elegida para un artículo del SEO, ya
+// descargada. Tabla aparte y no columnas del borrador: un findMany de
+// borradores sin `select` se traería los bytes de todas las fotos.
+//
+// Se guarda la foto y no su dirección porque Pixabay no deja enlazar sus
+// imágenes de forma permanente y sus direcciones caducan en 24 h, y entre
+// que se genera el artículo y se publica pasan seis días.
+//
+// wordpressMediaId: el adjunto ya subido a WordPress. Si la publicación
+// falla después de subir la foto, el reintento la reutiliza en vez de
+// dejar una copia más en la biblioteca de medios del cliente. Se vacía al
+// cambiar de foto.
+// =============================================================================
+model SeoContentDraftImage {
+  id      String @id @default(uuid()) @db.Uuid
+  draftId String @unique @map("draft_id") @db.Uuid
+
+  // 'pixabay' — el único origen hoy; texto libre por si llega otro.
+  source   String
+  sourceId String @map("source_id")
+  author   String
+  pageUrl  String @map("page_url")
+
+  contentType String @map("content_type")
+  content     Bytes
+
+  wordpressMediaId String? @map("wordpress_media_id")
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  draft SeoContentDraft @relation(fields: [draftId], references: [id], onDelete: Cascade)
+
+  @@map("seo_content_draft_image")
 }
 
 // =============================================================================

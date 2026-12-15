@@ -33,6 +33,142 @@ export interface SeoContentDraftData {
    *  cliente): null salvo que siga 'pending_client_review' con
    *  clientReviewRequestedAt. */
   autoPublishDeadline: string | null;
+  /** 15/12/2026 — la foto destacada (lib/seo-draft-image.ts). */
+  imageQuery: string | null;
+  imageCandidates: DraftImageCandidate[];
+  /** `version` cambia con cada foto nueva: va en la URL para saltarse la caché. */
+  image: { pixabayId: number | null; author: string; pageUrl: string; version: number } | null;
+}
+
+// Repetido de lib/pixabay.ts (PixabayCandidate) a propósito: un componente
+// de cliente no importa un lib de servidor (ver CLAUDE.md, «Rutas y libs»).
+export interface DraftImageCandidate {
+  pixabayId: number;
+  previewUrl: string;
+  pageUrl: string;
+  author: string;
+  tags: string;
+}
+
+const IMAGE_EDITABLE_STATUSES = ['drafted', 'pending_client_review', 'publish_failed'];
+
+const IMAGE_ERROR_LABEL: Record<string, string> = {
+  no_pixabay_key: 'Falta la clave de Pixabay en Ajustes → Integraciones.',
+  image_not_editable: 'El artículo ya no está en un estado en el que se pueda cambiar la foto.',
+  image_failed: 'Pixabay no respondió o la foto ya no está disponible. Prueba otra.',
+};
+
+function DraftImageEditor({ draft, clientId }: { draft: SeoContentDraftData; clientId: string }) {
+  const router = useRouter();
+  const editable = IMAGE_EDITABLE_STATUSES.includes(draft.status);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState(draft.imageQuery ?? '');
+
+  // Publicado o rechazado sin foto: no hay nada que enseñar ni que tocar.
+  if (!editable && !draft.image) return null;
+
+  async function send(body: { action: 'image_search'; query: string } | { action: 'image_choose'; pixabayId: number } | { action: 'image_remove' }) {
+    setError(null);
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/admin/portal/seo/${clientId}/content-drafts/${draft.id}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        const json = (await res.json().catch(() => ({}))) as { error?: string };
+        setError(IMAGE_ERROR_LABEL[json.error ?? ''] ?? 'No se pudo cambiar la foto.');
+        return;
+      }
+      router.refresh();
+    } catch (err) {
+      setError(`Error de red: ${err instanceof Error ? err.message : 'desconocido'}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="mb-3 space-y-2 rounded-lg border border-kairikos-border p-3" data-testid="seo-content-draft-image">
+      <p className="text-xs font-semibold">Foto destacada</p>
+      {draft.image ? (
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
+          {/* eslint-disable-next-line @next/next/no-img-element -- bytes servidos por nuestra ruta, sin optimizador */}
+          <img
+            src={`/api/admin/portal/seo/${clientId}/content-drafts/${draft.id}/image?v=${draft.image.version}`}
+            alt=""
+            className="h-32 w-56 rounded-md object-cover"
+            data-testid="seo-content-draft-image-current"
+          />
+          <div className="space-y-1 text-xs text-kairikos-muted">
+            <p>
+              Foto de{' '}
+              <a href={draft.image.pageUrl} target="_blank" rel="noreferrer" className="underline">
+                {draft.image.author}
+              </a>{' '}
+              en Pixabay. Se subirá al WordPress del cliente con este crédito al pie.
+            </p>
+            {editable ? (
+              <button type="button" className="text-kairikos-danger underline" disabled={busy} onClick={() => send({ action: 'image_remove' })} data-testid="seo-content-draft-image-remove">
+                Quitar la foto
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : (
+        <p className="text-xs text-kairikos-muted">Sin foto: el artículo se publicará sin imagen.</p>
+      )}
+
+      {editable && draft.imageCandidates.length > 0 ? (
+        <div>
+          <p className="mb-1 text-xs text-kairikos-muted">Otras opciones (imágenes de Pixabay):</p>
+          <div className="flex flex-wrap gap-2">
+            {draft.imageCandidates.map((c) => {
+              const chosen = draft.image?.pixabayId === c.pixabayId;
+              return (
+                <button
+                  key={c.pixabayId}
+                  type="button"
+                  disabled={busy || chosen}
+                  onClick={() => send({ action: 'image_choose', pixabayId: c.pixabayId })}
+                  className={`overflow-hidden rounded-md border-2 ${chosen ? 'border-kairikos-accent' : 'border-transparent hover:border-kairikos-border'}`}
+                  title={`${c.tags} — ${c.author}`}
+                  data-testid="seo-content-draft-image-candidate"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element -- miniatura de su CDN, permitida para enseñar resultados */}
+                  <img src={c.previewUrl} alt={c.tags} className="h-16 w-24 object-cover" />
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+
+      {editable ? (
+        <div className="flex gap-2">
+          <input
+            className="input flex-1 text-sm"
+            placeholder="Buscar otra foto (mejor en inglés: «plumber repair kitchen»)"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            data-testid="seo-content-draft-image-query"
+          />
+          <button
+            type="button"
+            className="btn-ghost"
+            disabled={busy || query.trim().length < 2}
+            onClick={() => send({ action: 'image_search', query: query.trim() })}
+            data-testid="seo-content-draft-image-search"
+          >
+            {busy ? 'Buscando…' : 'Buscar'}
+          </button>
+        </div>
+      ) : null}
+      {error ? <p className="text-xs text-kairikos-danger">{error}</p> : null}
+    </div>
+  );
 }
 
 const STATUS_LABEL: Record<string, string> = {
@@ -137,6 +273,8 @@ function DraftCard({ draft, clientId }: { draft: SeoContentDraftData; clientId: 
           ) : null}
         </div>
       ) : null}
+
+      <DraftImageEditor draft={draft} clientId={clientId} />
 
       {draft.status === 'rejected' && draft.rejectionReason ? (
         <p className="mb-3 text-xs text-kairikos-danger" data-testid="seo-content-draft-rejection-reason">

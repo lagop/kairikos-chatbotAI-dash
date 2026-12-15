@@ -151,11 +151,32 @@ export async function attemptPublishDraft(
     return { ok: false, error: 'missing_wordpress_credentials' };
   }
 
+  const image = await prisma.seoContentDraftImage.findUnique({
+    where: { draftId },
+    select: { content: true, contentType: true, author: true, pageUrl: true, wordpressMediaId: true },
+  });
+
   const result = await publishDraftToWordPress(profile, {
     title: draft.title,
     bodyHtml: draft.bodyHtml,
     metaDescription: draft.metaDescription,
+    featuredImage: image ? { ...image, content: Buffer.from(image.content) } : null,
   });
+
+  // El adjunto subido se apunta aunque el post falle después: el reintento
+  // lo reutiliza en vez de dejar otra copia en la biblioteca de medios. Si
+  // lo que WordPress rechazó fue justo ese adjunto (lo borraron a mano), se
+  // olvida, y el siguiente intento sube la foto de nuevo.
+  if (image) {
+    const staleMedia = !result.ok && /featured_media/i.test(result.error);
+    const mediaId = staleMedia ? null : result.mediaId;
+    if (mediaId !== image.wordpressMediaId) {
+      await prisma.seoContentDraftImage.update({ where: { draftId }, data: { wordpressMediaId: mediaId } });
+    }
+  }
+  if (result.ok && result.imageError) {
+    logError('seo_content_review.published_without_image', new Error(result.imageError), { clientId, draftId }, 'warn');
+  }
 
   if (result.ok) {
     await prisma.seoContentDraft.update({

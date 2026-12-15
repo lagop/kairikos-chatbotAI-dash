@@ -8,6 +8,7 @@ import {
   type QueryOpportunity,
 } from './seo-content-ai';
 import { logError } from './observability';
+import { searchAndAttachDraftImage } from './seo-draft-image';
 
 // =============================================================================
 // SEO con IA, Fase C — content generation. For each client with an
@@ -266,7 +267,8 @@ export async function sweepDueProfiles(prisma: PrismaClient, now: Date = new Dat
       continue;
     }
 
-    await prisma.seoContentDraft.create({
+    const draft = await prisma.seoContentDraft.create({
+      select: { id: true },
       data: {
         profileId: profile.id,
         clientId: profile.clientId,
@@ -280,6 +282,22 @@ export async function sweepDueProfiles(prisma: PrismaClient, now: Date = new Dat
         sourceSignals: sourceSignals as unknown as Prisma.InputJsonValue,
       },
     });
+
+    // 15/12/2026 — la foto destacada. Best-effort: sin clave de Pixabay o
+    // sin resultados el artículo queda igual que antes, sin imagen, y nunca
+    // se pierde (el borrador ya está guardado). La búsqueda en inglés que
+    // propone la IA encuentra mucho más que la palabra clave en español.
+    const imageSearch = article.imageQuery
+      ? { query: article.imageQuery, lang: 'en' as const }
+      : article.targetKeyword
+        ? { query: article.targetKeyword, lang: 'es' as const }
+        : null;
+    if (imageSearch) {
+      const image = await searchAndAttachDraftImage(prisma, draft.id, imageSearch.query, imageSearch.lang);
+      if (!image.ok) {
+        logError('seo_content_generation.image_failed', new Error(image.error), { profileId: profile.id, draftId: draft.id }, 'warn');
+      }
+    }
 
     // La cadencia solo avanza cuando hay artículo de verdad.
     await prisma.seoProfile.update({ where: { id: profile.id }, data: { lastContentRequestedAt: now } });
