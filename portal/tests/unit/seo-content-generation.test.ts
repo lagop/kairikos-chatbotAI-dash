@@ -403,3 +403,14 @@ describe('sweepDueProfiles — la foto destacada (15/12/2026)', () => {
     expect(mockState.searchAndAttachDraftImage).not.toHaveBeenCalled();
   });
 });
+
+describe('sweepDueProfiles — la cadencia va antes que la foto', () => {
+  it('apunta lastContentRequestedAt ANTES de buscar la foto (un corte a mitad no duplica el artículo)', async () => {
+    const prisma = makePrisma([baseProfile()]);
+    await sweepDueProfiles(prisma);
+
+    const updateOrder = mocksOf(prisma).seoProfileUpdate.mock.invocationCallOrder[0];
+    const imageOrder = mockState.searchAndAttachDraftImage.mock.invocationCallOrder[0];
+    expect(updateOrder).toBeLessThan(imageOrder);
+  });
+});

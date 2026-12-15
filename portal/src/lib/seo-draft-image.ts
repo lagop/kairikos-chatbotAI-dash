@@ -3,6 +3,7 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 import {
   downloadPixabayImage,
   fetchPixabayImageById,
+  RATE_LIMITED_DOWNLOAD_ERROR,
   searchPixabayImages,
   type PixabayCandidate,
   type PixabayHit,
@@ -123,6 +124,10 @@ export async function searchAndAttachDraftImage(
       const stored = await storeImage(prisma, draftId, hit);
       if (stored.ok) return { ok: true, pixabayId: hit.pixabayId, candidates: search.hits.length };
       logError('seo_draft_image.download_failed', new Error(stored.error), { draftId, pixabayId: hit.pixabayId }, 'warn');
+      // Limitado tras los reintentos: la siguiente candidata chocaría con el
+      // mismo límite y solo alargaría la espera (ver pixabay.ts). Las
+      // candidatas quedan guardadas y el operador puede elegir una después.
+      if (stored.error === RATE_LIMITED_DOWNLOAD_ERROR) break;
     }
 
     await prisma.seoContentDraftImage.deleteMany({ where: { draftId } });

@@ -157,10 +157,40 @@ export async function fetchPixabayImageById(pixabayId: number): Promise<PixabayS
   return callApi({ id: String(pixabayId) });
 }
 
-export async function downloadPixabayImage(largeImageUrl: string): Promise<PixabayDownloadResult> {
+/**
+ * 15/12/2026 — la primera prueba real en producción falló con 429 en las tres
+ * descargas, y la misma foto bajaba bien minutos después. Las cabeceras lo
+ * explicaron: las descargas buenas eran `cf-cache-status: HIT`. Cuando la foto
+ * no está en la caché de Cloudflare la petición llega al servidor de Pixabay,
+ * que limita las descargas nuevas (no es el límite de 100/min de la API, que
+ * es por clave y se cumplía de sobra). El 429 no traía Retry-After.
+ *
+ * Por eso se reintenta tras una espera, y por eso searchAndAttachDraftImage
+ * no pasa a la siguiente candidata ante un 429: chocaría con el mismo límite.
+ * Las esperas caben en los 30 s de la ruta del operador (5 + 15 s más tres
+ * descargas, que tardan décimas).
+ */
+export const DOWNLOAD_RETRY_DELAYS_MS = [5_000, 15_000];
+
+export const RATE_LIMITED_DOWNLOAD_ERROR = 'download_failed:429';
+
+const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+export async function downloadPixabayImage(
+  largeImageUrl: string,
+  options: { retryDelaysMs?: number[]; sleep?: (ms: number) => Promise<void> } = {},
+): Promise<PixabayDownloadResult> {
   if (!isPixabayUrl(largeImageUrl)) return { ok: false, error: 'not_a_pixabay_url' };
+  const delays = options.retryDelaysMs ?? DOWNLOAD_RETRY_DELAYS_MS;
+  const sleep = options.sleep ?? defaultSleep;
   try {
-    const res = await fetch(largeImageUrl, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+    let res = await fetch(largeImageUrl, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+    for (const delay of delays) {
+      if (res.status !== 429) break;
+      await res.arrayBuffer().catch(() => null);
+      await sleep(delay);
+      res = await fetch(largeImageUrl, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+    }
     if (!res.ok) return { ok: false, error: `download_failed:${res.status}` };
     const contentType = (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
     if (contentType !== 'image/jpeg' && contentType !== 'image/png' && contentType !== 'image/webp') {
