@@ -1,7 +1,12 @@
 import 'server-only';
 import type { PrismaClient, Prisma } from '@prisma/client';
 import { getContentGenerationMinIntervalDays } from './seo-settings';
-import { generateArticleDraft, type QueryOpportunity } from './seo-content-ai';
+import {
+  generateArticleDraft,
+  MAX_PREVIOUS_ARTICLES_IN_PROMPT,
+  type PreviousArticle,
+  type QueryOpportunity,
+} from './seo-content-ai';
 import { logError } from './observability';
 
 // =============================================================================
@@ -133,6 +138,24 @@ async function buildSourceSignals(prisma: PrismaClient, profile: ProfileForGener
   };
 }
 
+/**
+ * Lo ya escrito para ESTE perfil (no para el cliente: con dos webs, lo de
+ * una no limita a la otra), en cualquier estado — un descartado por
+ * repetido es justo lo que no hay que volver a escribir. Sale de nuestra
+ * tabla, no de WordPress: así la generación sigue sin llamadas externas en
+ * vivo. Lo que el negocio publicó por su cuenta en su blog no entra; es una
+ * limitación aceptada. Ver previousArticles en seo-content-ai.ts.
+ */
+async function loadPreviousArticles(prisma: PrismaClient, profileId: string): Promise<PreviousArticle[]> {
+  const rows = await prisma.seoContentDraft.findMany({
+    where: { profileId, title: { not: null } },
+    orderBy: { requestedAt: 'desc' },
+    take: MAX_PREVIOUS_ARTICLES_IN_PROMPT,
+    select: { title: true, targetKeyword: true },
+  });
+  return rows.flatMap((r) => (r.title ? [{ title: r.title, targetKeyword: r.targetKeyword }] : []));
+}
+
 export interface GenerationSweepResult {
   /** Perfiles cuya cadencia toca en este tick. */
   due: number;
@@ -215,6 +238,7 @@ export async function sweepDueProfiles(prisma: PrismaClient, now: Date = new Dat
 
   for (const profile of batch) {
     const sourceSignals = await buildSourceSignals(prisma, profile);
+    const previousArticles = await loadPreviousArticles(prisma, profile.id);
 
     const article = await generateArticleDraft({
       businessName: profile.businessName,
@@ -224,6 +248,7 @@ export async function sweepDueProfiles(prisma: PrismaClient, now: Date = new Dat
       siteUrl: profile.siteUrl,
       siteAudit: sourceSignals.siteAudit,
       queryOpportunities: sourceSignals.queryOpportunities as QueryOpportunity[],
+      previousArticles,
     });
 
     // Sin clave configurada no hay nada que cobrar ni que marcar: el

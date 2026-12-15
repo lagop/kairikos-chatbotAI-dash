@@ -57,9 +57,15 @@ beforeEach(() => {
   state.sent.length = 0;
   state.leadsInbox = false;
   process.env.RESEND_API_KEY = 're_prueba';
+  // Los remitentes esperados son los de fábrica: un .env local con
+  // AUTH_EMAIL_FROM u OPERATOR_NOTIFY_FROM (lo normal en desarrollo) los
+  // cambiaba y el test fallaba solo en esa máquina.
+  vi.stubEnv('AUTH_EMAIL_FROM', '');
+  vi.stubEnv('OPERATOR_NOTIFY_FROM', '');
 });
 afterEach(() => {
   delete process.env.RESEND_API_KEY;
+  vi.unstubAllEnvs();
 });
 
 const asPrisma = () => f.db as never;

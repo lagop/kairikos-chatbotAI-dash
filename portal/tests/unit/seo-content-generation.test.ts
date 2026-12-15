@@ -19,6 +19,7 @@ const mockState = vi.hoisted(() => ({
 
 vi.mock('@/lib/seo-content-ai', () => ({
   generateArticleDraft: (...args: unknown[]) => mockState.generateArticleDraft(...args),
+  MAX_PREVIOUS_ARTICLES_IN_PROMPT: 30,
 }));
 
 vi.mock('@/lib/seo-settings', () => ({
@@ -64,13 +65,14 @@ function makePrisma(profiles: ReturnType<typeof baseProfile>[]) {
   const googleSeoConnectionFindUnique = vi.fn().mockResolvedValue(null);
   const seoSearchConsoleMetricFindMany = vi.fn().mockResolvedValue([]);
   const seoSearchConsoleQueryFindMany = vi.fn().mockResolvedValue([]);
+  const seoContentDraftFindMany = vi.fn().mockResolvedValue([]);
 
   return {
     seoProfile: {
       findMany: vi.fn().mockResolvedValue(profiles),
       update: seoProfileUpdate,
     },
-    seoContentDraft: { create: seoContentDraftCreate },
+    seoContentDraft: { create: seoContentDraftCreate, findMany: seoContentDraftFindMany },
     googleSeoConnection: { findUnique: googleSeoConnectionFindUnique },
     seoSearchConsoleMetric: { findMany: seoSearchConsoleMetricFindMany },
     seoSearchConsoleQuery: { findMany: seoSearchConsoleQueryFindMany },
@@ -80,6 +82,7 @@ function makePrisma(profiles: ReturnType<typeof baseProfile>[]) {
       googleSeoConnectionFindUnique,
       seoSearchConsoleMetricFindMany,
       seoSearchConsoleQueryFindMany,
+      seoContentDraftFindMany,
     },
   } as never;
 }
@@ -309,5 +312,47 @@ describe('sweepDueProfiles — cuando el redactor falla', () => {
     const result = await sweepDueProfiles(prisma);
 
     expect(result).toMatchObject({ generated: 1, failed: 1 });
+  });
+});
+
+// 15/12/2026 — sin memoria de lo ya escrito, kairikos.com acumuló 23
+// artículos casi iguales sobre «llamadas perdidas en la obra».
+describe('sweepDueProfiles — lo que ya se escribió', () => {
+  it('le pasa al redactor los títulos anteriores de ESE perfil, del más reciente al más antiguo', async () => {
+    const prisma = makePrisma([baseProfile()]);
+    mocksOf(prisma).seoContentDraftFindMany.mockResolvedValue([
+      { title: 'Cómo elegir un candado', targetKeyword: 'candado alta seguridad' },
+      { title: 'Cerrajero urgente: qué preguntar', targetKeyword: null },
+    ]);
+
+    await sweepDueProfiles(prisma);
+
+    expect(mocksOf(prisma).seoContentDraftFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { profileId: 'profile_1', title: { not: null } },
+        orderBy: { requestedAt: 'desc' },
+        take: 30,
+      }),
+    );
+    expect(mockState.generateArticleDraft.mock.calls[0][0].previousArticles).toEqual([
+      { title: 'Cómo elegir un candado', targetKeyword: 'candado alta seguridad' },
+      { title: 'Cerrajero urgente: qué preguntar', targetKeyword: null },
+    ]);
+  });
+
+  it('no filtra por estado: un descartado también cuenta como ya escrito', async () => {
+    const prisma = makePrisma([baseProfile()]);
+    await sweepDueProfiles(prisma);
+    const where = mocksOf(prisma).seoContentDraftFindMany.mock.calls[0][0].where;
+    expect(where).not.toHaveProperty('status');
+  });
+
+  it('cada perfil recibe solo su propio historial', async () => {
+    const prisma = makePrisma([baseProfile({ id: 'p1' }), baseProfile({ id: 'p2' })]);
+    await sweepDueProfiles(prisma);
+    const profileIds = mocksOf(prisma).seoContentDraftFindMany.mock.calls.map(
+      (c: [{ where: { profileId: string } }]) => c[0].where.profileId,
+    );
+    expect(profileIds).toEqual(['p1', 'p2']);
   });
 });
