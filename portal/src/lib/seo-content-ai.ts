@@ -32,6 +32,7 @@ const MAX_TITLE_CHARS = 300;
 const MAX_META_CHARS = 500;
 const MAX_KEYWORD_CHARS = 200;
 const MAX_BODY_CHARS = 200_000;
+const MAX_IMAGE_QUERY_CHARS = 100;
 /** Cuántas consultas de oportunidad viajan al prompt. seo-content-generation
  *  ya las trae ordenadas por impresiones, así que las primeras son las de
  *  más alcance. */
@@ -82,6 +83,10 @@ export interface ArticleDraft {
   metaDescription: string;
   targetKeyword: string;
   bodyHtml: string;
+  /** 15/12/2026 — búsqueda en inglés para la foto destacada de Pixabay
+   *  (seo-draft-image.ts). Vacía si el modelo no la dio: entonces se busca
+   *  con la palabra clave, en español. */
+  imageQuery: string;
 }
 
 export type GenerateArticleResult =
@@ -135,10 +140,11 @@ function buildSystemPrompt(input: GenerateArticleInput): string {
     '- NO incluyas <h1> (WordPress ya pinta el título), ni <html>, <head>, <body>, ni estilos, ni scripts, ni imágenes.',
     '',
     'SALIDA — responde SOLO con un objeto JSON válido, sin texto antes ni después:',
-    '{"title": string, "metaDescription": string, "targetKeyword": string, "bodyHtml": string}',
+    '{"title": string, "metaDescription": string, "targetKeyword": string, "imageQuery": string, "bodyHtml": string}',
     '- `title`: máximo 60 caracteres, sin comillas alrededor.',
     '- `metaDescription`: máximo 155 caracteres, que invite a hacer clic.',
     '- `targetKeyword`: la consulta que has elegido, tal cual.',
+    '- `imageQuery`: 2 a 4 palabras EN INGLÉS para buscar una foto de banco de imágenes que acompañe al artículo. Describe una escena concreta y fotografiable (personas, objetos, lugares), no conceptos abstractos ni el nombre del negocio. Ej.: "electrician phone call", "dentist patient smiling".',
   ].join('\n');
 }
 
@@ -155,6 +161,7 @@ export function parseArticleResponse(text: string): ArticleDraft | null {
   const bodyHtml = str(obj.bodyHtml);
   const targetKeyword = str(obj.targetKeyword);
   const metaDescription = str(obj.metaDescription);
+  const imageQuery = str(obj.imageQuery);
 
   // title y bodyHtml son obligatorios en el contrato del draft (ver la ruta
   // del callback): sin ellos no hay artículo que revisar.
@@ -165,6 +172,7 @@ export function parseArticleResponse(text: string): ArticleDraft | null {
     bodyHtml: bodyHtml.slice(0, MAX_BODY_CHARS),
     targetKeyword: (targetKeyword ?? '').slice(0, MAX_KEYWORD_CHARS),
     metaDescription: (metaDescription ?? '').slice(0, MAX_META_CHARS),
+    imageQuery: (imageQuery ?? '').slice(0, MAX_IMAGE_QUERY_CHARS),
   };
 }
 

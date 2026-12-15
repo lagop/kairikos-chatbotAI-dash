@@ -125,6 +125,7 @@ describe('parseArticleResponse', () => {
       metaDescription: 'Qué mirar antes de comprar.',
       targetKeyword: 'candado alta seguridad',
       bodyHtml: '<h2>Qué mirar</h2><p>Lo primero es el arco.</p>',
+      imageQuery: '',
     });
   });
 
@@ -215,5 +216,17 @@ describe('el prompt — artículos anteriores', () => {
     const prompt = await promptFrom({ ...INPUT, previousArticles: many });
     expect(prompt).toContain('"Artículo 29"');
     expect(prompt).not.toContain('"Artículo 30"');
+  });
+});
+
+describe('imageQuery (15/12/2026)', () => {
+  it('se lee de la respuesta y se recorta', () => {
+    expect(parseArticleResponse(articleJson({ imageQuery: '  plumber kitchen repair ' }))?.imageQuery).toBe('plumber kitchen repair');
+    expect(parseArticleResponse(articleJson({ imageQuery: 'x'.repeat(300) }))?.imageQuery).toHaveLength(100);
+  });
+
+  it('si falta, el artículo vale igual con imageQuery vacía', () => {
+    expect(parseArticleResponse(articleJson({ imageQuery: undefined }))?.imageQuery).toBe('');
+    expect(parseArticleResponse(articleJson({ imageQuery: 42 }))?.imageQuery).toBe('');
   });
 });

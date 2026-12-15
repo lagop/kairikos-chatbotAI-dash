@@ -269,6 +269,7 @@ export function IntegrationCredentialsPanel({
   initialGoogleGa4,
   initialGoogleCalendar,
   initialMicrosoftCalendar,
+  initialPixabay,
 }: {
   initialGooglePlaces: IntegrationCredentialStatus;
   initialGoogleBusiness: IntegrationCredentialStatus;
@@ -276,6 +277,7 @@ export function IntegrationCredentialsPanel({
   initialGoogleGa4: IntegrationCredentialStatus;
   initialGoogleCalendar: IntegrationCredentialStatus;
   initialMicrosoftCalendar: IntegrationCredentialStatus;
+  initialPixabay: IntegrationCredentialStatus;
 }) {
   return (
     <div className="space-y-4">
@@ -322,6 +324,14 @@ export function IntegrationCredentialsPanel({
         endpoint="/api/admin/portal/settings/integrations/microsoft-calendar"
         initial={initialMicrosoftCalendar}
         clientIdPlaceholder="Application (client) ID"
+      />
+      <ApiKeyCard
+        toolKey="pixabay"
+        title="Pixabay (imágenes del SEO)"
+        description="Con ella, cada artículo del SEO sale con una foto destacada de Pixabay, que se descarga y se sube al WordPress del cliente con el crédito del autor. Gratuita; se saca en pixabay.com/api/docs con la sesión iniciada. Sin ella, los artículos se publican sin imagen."
+        endpoint="/api/admin/portal/settings/integrations/pixabay"
+        placeholder="Clave de la API de Pixabay"
+        initial={initialPixabay}
       />
     </div>
   );

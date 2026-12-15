@@ -48,6 +48,7 @@ import { getContentGenerationMinIntervalDays } from '@/lib/seo-settings';
 import { SeoContentDraftsPanel, type SeoContentDraftData } from '@/components/admin/SeoContentDraftsPanel';
 import { computeAutoApproveDeadline } from '@/lib/seo-draft-auto-approve';
 import { computeAutoPublishDeadline } from '@/lib/seo-draft-auto-publish';
+import { parseStoredCandidates, summarizeDraftImage } from '@/lib/seo-draft-image';
 import { isStuck, stuckThresholdDays } from '@/lib/recall';
 import { loadRecallOwnerSettings, type RecallOwnerSettingsView } from '@/lib/recall-owner-settings';
 import { RecallOwnerSettingsCard } from '@/components/portal/RecallOwnerSettingsCard';
@@ -891,6 +892,9 @@ export default async function AdminClientDetailPage(props: PageProps) {
                 rejectionReason: true,
                 wordpressPostUrl: true,
                 publishError: true,
+                imageQuery: true,
+                imageCandidates: true,
+                image: { select: { sourceId: true, author: true, pageUrl: true, createdAt: true } },
               },
             });
             seoContentDrafts = draftRows.map((d) => ({
@@ -907,6 +911,11 @@ export default async function AdminClientDetailPage(props: PageProps) {
               rejectionReason: d.rejectionReason,
               wordpressPostUrl: d.wordpressPostUrl,
               publishError: d.publishError,
+              imageQuery: d.imageQuery,
+              imageCandidates: parseStoredCandidates(d.imageCandidates),
+              image: d.image
+                ? { ...summarizeDraftImage(d.image)!, version: d.image.createdAt.getTime() }
+                : null,
               // Fase 5 — null salvo que el borrador siga 'drafted' y
               // tenga generatedAt: computeAutoApproveDeadline es la
               // única fuente de esta fecha, para que la cuenta atrás que

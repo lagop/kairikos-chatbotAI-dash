@@ -23,6 +23,8 @@ export interface SeoDraftReviewData {
    *  computeAutoPublishDeadline) — misma fuente que usa el barrido, para
    *  que esta cuenta atrás nunca pueda desincronizarse. */
   autoPublishDeadline: string | null;
+  /** 15/12/2026 — la foto destacada que saldrá con el artículo, si la hay. */
+  image: { author: string; version: number } | null;
 }
 
 const DATE_FORMAT = new Intl.DateTimeFormat('es-ES', { day: '2-digit', month: 'short', year: 'numeric' });
@@ -62,6 +64,20 @@ function DraftReviewItem({ draft }: { draft: SeoDraftReviewData }) {
         <p className="text-sm font-semibold">{draft.title ?? 'Artículo listo para tu revisión'}</p>
         {draft.targetKeyword ? <p className="text-xs text-kairikos-muted">Sobre: {draft.targetKeyword}</p> : null}
       </div>
+
+      {draft.image ? (
+        <figure className="mb-3" data-testid="seo-draft-review-image">
+          {/* eslint-disable-next-line @next/next/no-img-element -- bytes servidos por nuestra ruta, sin optimizador */}
+          <img
+            src={`/api/portal/seo/content-drafts/${draft.id}/image?v=${draft.image.version}`}
+            alt=""
+            className="h-40 w-full max-w-md rounded-md object-cover"
+          />
+          <figcaption className="mt-1 text-xs text-kairikos-muted">
+            Imagen del artículo · foto de {draft.image.author} en Pixabay
+          </figcaption>
+        </figure>
+      ) : null}
 
       {draft.bodyHtml ? (
         <div className="mb-3">
