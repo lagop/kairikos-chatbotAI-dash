@@ -17,6 +17,7 @@ vi.mock('@/lib/pixabay', () => ({
   searchPixabayImages: (...a: unknown[]) => mockState.searchPixabayImages(...a),
   fetchPixabayImageById: (...a: unknown[]) => mockState.fetchPixabayImageById(...a),
   downloadPixabayImage: (...a: unknown[]) => mockState.downloadPixabayImage(...a),
+  RATE_LIMITED_DOWNLOAD_ERROR: 'download_failed:429',
 }));
 vi.mock('@/lib/observability', () => ({ logError: (...a: unknown[]) => mockState.logError(...a) }));
 
@@ -93,6 +94,16 @@ describe('searchAndAttachDraftImage', () => {
       .mockResolvedValueOnce({ ok: true, content: Buffer.from('img'), contentType: 'image/jpeg' });
 
     expect(await searchAndAttachDraftImage(prisma, 'd1', 'x y', 'en')).toEqual({ ok: true, pixabayId: 2, candidates: 2 });
+  });
+
+  it('ante un 429 que sigue tras los reintentos NO prueba la siguiente: chocaría con el mismo límite', async () => {
+    mockState.searchPixabayImages.mockResolvedValue({ ok: true, hits: [hit(1), hit(2), hit(3)] });
+    mockState.downloadPixabayImage.mockResolvedValue({ ok: false, error: 'download_failed:429' });
+
+    expect(await searchAndAttachDraftImage(prisma, 'd1', 'x y', 'en')).toEqual({ ok: true, pixabayId: null, candidates: 3 });
+    expect(mockState.downloadPixabayImage).toHaveBeenCalledTimes(1);
+    // Las candidatas quedan guardadas para elegir una más tarde.
+    expect(draftUpdate.mock.calls[0][0].data.imageCandidates).toHaveLength(3);
   });
 
   it('sin resultados quita la foto que hubiera: no deja puesta la de una búsqueda anterior', async () => {

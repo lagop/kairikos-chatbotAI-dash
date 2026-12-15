@@ -283,6 +283,13 @@ export async function sweepDueProfiles(prisma: PrismaClient, now: Date = new Dat
       },
     });
 
+    // La cadencia solo avanza cuando hay artículo de verdad. Va ANTES de la
+    // foto: con las esperas por el 429 de Pixabay (pixabay.ts) la petición
+    // del cron puede agotar sus 60 s a mitad de la foto, y si la cadencia
+    // no se hubiera apuntado, el siguiente barrido escribiría otro artículo.
+    await prisma.seoProfile.update({ where: { id: profile.id }, data: { lastContentRequestedAt: now } });
+    generated += 1;
+
     // 15/12/2026 — la foto destacada. Best-effort: sin clave de Pixabay o
     // sin resultados el artículo queda igual que antes, sin imagen, y nunca
     // se pierde (el borrador ya está guardado). La búsqueda en inglés que
@@ -298,10 +305,6 @@ export async function sweepDueProfiles(prisma: PrismaClient, now: Date = new Dat
         logError('seo_content_generation.image_failed', new Error(image.error), { profileId: profile.id, draftId: draft.id }, 'warn');
       }
     }
-
-    // La cadencia solo avanza cuando hay artículo de verdad.
-    await prisma.seoProfile.update({ where: { id: profile.id }, data: { lastContentRequestedAt: now } });
-    generated += 1;
   }
 
   return { due: due.length, processed: batch.length, generated, failed, skipped };

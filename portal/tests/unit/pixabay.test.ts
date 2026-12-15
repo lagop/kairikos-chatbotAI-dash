@@ -165,3 +165,48 @@ describe('downloadPixabayImage', () => {
     expect(await downloadPixabayImage('https://pixabay.com/get/x.jpg')).toEqual({ ok: false, error: 'image_too_large' });
   });
 });
+
+describe('downloadPixabayImage — 429 de Pixabay (15/12/2026)', () => {
+  function res(status: number) {
+    return {
+      ok: status === 200,
+      status,
+      headers: new Headers({ 'content-type': 'image/jpeg' }),
+      arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer,
+    };
+  }
+
+  it('reintenta tras esperar y se queda con la descarga buena', async () => {
+    const sleep = vi.fn().mockResolvedValue(undefined);
+    mockState.fetch.mockResolvedValueOnce(res(429)).mockResolvedValueOnce(res(200));
+
+    const result = await downloadPixabayImage('https://pixabay.com/get/x.jpg', { retryDelaysMs: [5, 15], sleep });
+
+    expect(result).toMatchObject({ ok: true, contentType: 'image/jpeg' });
+    expect(sleep).toHaveBeenCalledTimes(1);
+    expect(sleep).toHaveBeenCalledWith(5);
+  });
+
+  it('si sigue limitado tras todos los reintentos, devuelve el 429', async () => {
+    const sleep = vi.fn().mockResolvedValue(undefined);
+    mockState.fetch.mockResolvedValue(res(429));
+
+    expect(await downloadPixabayImage('https://pixabay.com/get/x.jpg', { retryDelaysMs: [5, 15], sleep })).toEqual({
+      ok: false,
+      error: 'download_failed:429',
+    });
+    expect(mockState.fetch).toHaveBeenCalledTimes(3);
+    expect(sleep.mock.calls.map((c) => c[0])).toEqual([5, 15]);
+  });
+
+  it('otro error no se reintenta', async () => {
+    const sleep = vi.fn();
+    mockState.fetch.mockResolvedValue(res(404));
+    expect(await downloadPixabayImage('https://pixabay.com/get/x.jpg', { retryDelaysMs: [5, 15], sleep })).toEqual({
+      ok: false,
+      error: 'download_failed:404',
+    });
+    expect(sleep).not.toHaveBeenCalled();
+    expect(mockState.fetch).toHaveBeenCalledTimes(1);
+  });
+});
