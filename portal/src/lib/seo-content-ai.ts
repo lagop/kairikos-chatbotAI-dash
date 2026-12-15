@@ -36,6 +36,8 @@ const MAX_BODY_CHARS = 200_000;
  *  ya las trae ordenadas por impresiones, así que las primeras son las de
  *  más alcance. */
 const MAX_OPPORTUNITIES_IN_PROMPT = 10;
+/** Cuántos artículos anteriores viajan al prompt (ver previousArticles). */
+export const MAX_PREVIOUS_ARTICLES_IN_PROMPT = 30;
 
 export async function isSeoContentAIConfigured(): Promise<boolean> {
   return (await resolveActiveAnthropicCredentials()) !== null;
@@ -57,6 +59,22 @@ export interface GenerateArticleInput {
   /** SeoAuditResult ya guardado (títulos, meta, encabezados…), tal cual. */
   siteAudit: unknown;
   queryOpportunities: QueryOpportunity[];
+  /**
+   * Lo que ya se escribió para esta web, del más reciente al más antiguo,
+   * descartados incluidos. Sin esto el redactor no tenía memoria: cada
+   * artículo se escribía desde cero con las mismas señales, y sin datos de
+   * Search Console las señales son solo la descripción del negocio, que no
+   * cambia. En kairikos.com salieron así 23 artículos casi idénticos sobre
+   * «llamadas perdidas en la obra» entre el 06/10 y el 12/12/2026 (21 se
+   * descartaron a mano el 15/12). Un descartado cuenta igual: si se
+   * descartó por repetido, volver a escribirlo es el mismo error.
+   */
+  previousArticles?: PreviousArticle[];
+}
+
+export interface PreviousArticle {
+  title: string;
+  targetKeyword: string | null;
 }
 
 export interface ArticleDraft {
@@ -73,6 +91,7 @@ export type GenerateArticleResult =
 
 function buildSystemPrompt(input: GenerateArticleInput): string {
   const opportunities = input.queryOpportunities.slice(0, MAX_OPPORTUNITIES_IN_PROMPT);
+  const previous = (input.previousArticles ?? []).slice(0, MAX_PREVIOUS_ARTICLES_IN_PROMPT);
 
   return [
     `Escribes un artículo para el blog de "${input.businessName}", un negocio pequeño. El objetivo es que ese artículo posicione en Google y traiga clientes reales, no tráfico suelto.`,
@@ -94,6 +113,15 @@ function buildSystemPrompt(input: GenerateArticleInput): string {
         ].join('\n')
       : 'No hay todavía datos de Search Console: elige tú un tema útil y buscable a partir de la descripción del negocio y de su público.',
     '',
+    ...(previous.length > 0
+      ? [
+          'ARTÍCULOS QUE YA SE ESCRIBIERON PARA ESTA WEB (del más reciente al más antiguo, descartados incluidos):',
+          ...previous.map((a) => `- "${a.title}"${a.targetKeyword ? ` — consulta: "${a.targetKeyword}"` : ''}`),
+          '',
+          'NO repitas ninguno de esos temas ni de esas consultas, tampoco con otras palabras ni con otro enfoque del mismo problema: dos artículos que responden a la misma búsqueda compiten entre sí en Google y el segundo no suma nada. Si una consulta de Search Console ya está cubierta por un artículo anterior, elige otra. Busca un tema claramente distinto: otro servicio del negocio, otra duda de su público, otra situación en la que le necesitan.',
+          '',
+        ]
+      : []),
     'REGLAS:',
     '- Escribe en español, en el tono indicado, dirigiéndote al público descrito.',
     '- Entre 700 y 1000 palabras. Frases cortas, sin relleno ni introducciones vacías.',
