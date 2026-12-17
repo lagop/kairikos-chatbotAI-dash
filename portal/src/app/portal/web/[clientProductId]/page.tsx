@@ -12,7 +12,13 @@ import { WEB_ACCESSIBLE_STATUSES } from '@/lib/client-product-access';
 import { resolveWebQuoteContext } from '@/lib/web-quotes';
 import { PageHeading } from '@/components/portal/PageHeading';
 import { WebBriefForm, type WebBriefFormValues } from '@/components/portal/WebBriefForm';
-import { WebQuoteCard, type ClientWebQuoteData, type ClientWebQuoteInvoiceData } from '@/components/portal/WebQuoteCard';
+import {
+  WebQuoteCard,
+  type ClientWebQuoteData,
+  type ClientWebQuoteInvoiceData,
+  type ClientWebTransferData,
+} from '@/components/portal/WebQuoteCard';
+import { formatIban, getWebTransferDetails } from '@/lib/web-transfer';
 import { WebDeliveryCard } from '@/components/portal/WebDeliveryCard';
 import { WebsiteEditorCard, type WebsiteEditorData } from '@/components/portal/WebsiteEditorCard';
 import { SiteContentEditor } from '@/components/portal/SiteContentEditor';
@@ -85,6 +91,7 @@ export default async function PortalWebProjectPage(
   let isQuotePending = false;
   let webQuote: ClientWebQuoteData | null = null;
   let webQuoteInvoice: ClientWebQuoteInvoiceData | null = null;
+  let webTransfer: ClientWebTransferData | null = null;
   let delivery: {
     progress: DeliveryProgress;
     previewUrl: string | null;
@@ -115,6 +122,8 @@ export default async function PortalWebProjectPage(
           status: context.webQuote.status,
           amountCents: context.webQuote.amountCents,
           depositCents: context.webQuote.depositCents,
+          installmentPercents: context.webQuote.installmentPercents,
+          installmentsPaid: context.webQuote.installmentsPaid,
           currency: context.webQuote.currency,
           description: context.webQuote.description,
           monthlyCents: context.webQuote.monthlyCents,
@@ -128,9 +137,15 @@ export default async function PortalWebProjectPage(
       const invoiceRow = await prisma.invoice.findFirst({
         where: { clientProductId: context.clientProduct.id },
         orderBy: { createdAt: 'desc' },
-        select: { hostInvoiceUrl: true },
+        select: { hostInvoiceUrl: true, invoicePdfUrl: true, number: true },
       });
-      webQuoteInvoice = invoiceRow ? { hostInvoiceUrl: invoiceRow.hostInvoiceUrl } : null;
+      webQuoteInvoice = invoiceRow
+        ? { hostInvoiceUrl: invoiceRow.hostInvoiceUrl, invoicePdfUrl: invoiceRow.invoicePdfUrl, number: invoiceRow.number }
+        : null;
+      // 17/12/2026 — Web Premium se paga por transferencia: la tarjeta da
+      // la cuenta y el concepto junto a la factura abierta.
+      const transfer = await getWebTransferDetails(prisma);
+      webTransfer = transfer ? { holder: transfer.holder, iban: formatIban(transfer.iban) } : null;
     }
 
   }
@@ -195,7 +210,7 @@ export default async function PortalWebProjectPage(
             </Link>
           }
         />
-        {isQuotePending ? <WebQuoteCard clientProductId={webClientProduct.id} webQuote={webQuote} invoice={webQuoteInvoice} /> : null}
+        {isQuotePending ? <WebQuoteCard clientProductId={webClientProduct.id} webQuote={webQuote} invoice={webQuoteInvoice} transfer={webTransfer} /> : null}
         {delivery ? (
           <WebDeliveryCard
             progress={delivery.progress}
@@ -285,7 +300,7 @@ export default async function PortalWebProjectPage(
             : 'Cuéntanos sobre tu negocio para que empecemos a diseñar tu sitio.'
         }
       />
-      {isQuotePending ? <WebQuoteCard clientProductId={webClientProduct.id} webQuote={webQuote} invoice={webQuoteInvoice} /> : null}
+      {isQuotePending ? <WebQuoteCard clientProductId={webClientProduct.id} webQuote={webQuote} invoice={webQuoteInvoice} transfer={webTransfer} /> : null}
       {resultsCard}
       {editor}
       {editor ? <h2 className="pt-4 text-lg font-semibold">Para orientar el diseño (opcional)</h2> : null}

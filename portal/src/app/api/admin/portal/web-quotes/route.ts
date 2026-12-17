@@ -3,32 +3,28 @@ import { z } from 'zod';
 import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { authenticateAdminRequest } from '@/lib/operator-session';
 import { MAX_TRIAL_MONTHS, normalizeMonthlyCents } from '@/lib/custom-care-rules';
+import { DEFAULT_INSTALLMENT_PERCENTS, installmentsError, MAX_INSTALLMENTS } from '@/lib/web-quote-installments';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
-const BodySchema = z
-  .object({
-    clientProductId: z.string().uuid(),
-    amountCents: z.number().int().nonnegative(),
-    // WebQuote v2 — optional operator-entered advance/deposit. When set,
-    // billing splits into a deposit invoice + a final-balance invoice
-    // instead of a single invoice for the full amount (see
-    // resolveDepositPlan in web-quotes.ts). Must leave a positive balance.
-    depositCents: z.number().int().positive().optional(),
-    currency: z.string().min(1).optional(),
-    description: z.string().min(1),
-    // 11/11/2026 — cuota mensual de mantenimiento (lib/custom-care.ts). null o
-    // 0 = sin mantenimiento; se guarda como null, no existe una cuota de 0 €.
-    monthlyCents: z.number().int().nonnegative().nullable().optional(),
-    // Meses que no se cobra desde que el cliente la activa (12 = el año de
-    // alojamiento incluido). Tope 24: Stripe no admite más de 730 días.
-    monthlyStartsAfterMonths: z.number().int().min(0).max(MAX_TRIAL_MONTHS).optional(),
-  })
-  .refine((v) => v.depositCents === undefined || v.depositCents < v.amountCents, {
-    message: 'deposit_must_be_less_than_amount',
-    path: ['depositCents'],
-  });
+const BodySchema = z.object({
+  clientProductId: z.string().uuid(),
+  amountCents: z.number().int().nonnegative(),
+  // 17/12/2026 — el reparto en pagos por transferencia, en % enteros que
+  // suman 100 (lib/web-quote-installments.ts). Sustituye al adelanto en
+  // euros (depositCents), que ya no se acepta: los presupuestos nuevos
+  // nacen con 50/25/25 si no se dice otra cosa.
+  installmentPercents: z.array(z.number().int()).min(1).max(MAX_INSTALLMENTS).optional(),
+  currency: z.string().min(1).optional(),
+  description: z.string().min(1),
+  // 11/11/2026 — cuota mensual de mantenimiento (lib/custom-care.ts). null o
+  // 0 = sin mantenimiento; se guarda como null, no existe una cuota de 0 €.
+  monthlyCents: z.number().int().nonnegative().nullable().optional(),
+  // Meses que no se cobra desde que el cliente la activa (12 = el año de
+  // alojamiento incluido). Tope 24: Stripe no admite más de 730 días.
+  monthlyStartsAfterMonths: z.number().int().min(0).max(MAX_TRIAL_MONTHS).optional(),
+});
 
 /**
  * POST /api/admin/portal/web-quotes
@@ -51,6 +47,10 @@ export async function POST(req: NextRequest) {
   const body = BodySchema.safeParse(await req.json().catch(() => null));
   if (!body.success) {
     return NextResponse.json({ error: 'invalid_body', details: body.error.flatten() }, { status: 400 });
+  }
+  const installmentPercents = body.data.installmentPercents ?? [...DEFAULT_INSTALLMENT_PERCENTS];
+  if (installmentsError(body.data.amountCents, installmentPercents)) {
+    return NextResponse.json({ error: 'invalid_installments' }, { status: 400 });
   }
 
   const clientProduct = await prisma.clientProduct.findFirst({
@@ -76,7 +76,8 @@ export async function POST(req: NextRequest) {
         clientProductId: clientProduct.id,
         tenantId: clientProduct.tenantId,
         amountCents: body.data.amountCents,
-        depositCents: body.data.depositCents ?? null,
+        installmentPercents,
+        depositCents: null,
         currency: body.data.currency ?? 'eur',
         description: body.data.description,
         monthlyCents: normalizeMonthlyCents(body.data.monthlyCents),
@@ -90,7 +91,7 @@ export async function POST(req: NextRequest) {
         action: 'created',
         after: {
           amountCents: created.amountCents,
-          depositCents: created.depositCents,
+          installmentPercents: created.installmentPercents,
           currency: created.currency,
           description: created.description,
           monthlyCents: created.monthlyCents,

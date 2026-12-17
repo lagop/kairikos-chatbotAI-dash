@@ -1,6 +1,8 @@
 import 'server-only';
 import { notifyFromAddress } from './email-sender';
 import { maintenanceLine } from './custom-care-rules';
+import { installmentLabel, paymentScheduleLine } from './web-quote-installments';
+import { formatIban, type WebTransferDetails } from './web-transfer';
 
 // =============================================================================
 // WebQuote v2 — email notifications to the client when a quote arrives
@@ -73,9 +75,14 @@ export function buildWebQuoteSentEmail(vars: {
   /** 11/11/2026 — la cuota de mantenimiento; null = sin mantenimiento, y se dice. */
   monthlyCents: number | null;
   monthlyStartsAfterMonths: number;
+  /** 17/12/2026 — el reparto en pagos por transferencia (vacío = el de antes). */
+  installmentPercents: readonly number[];
+  depositCents: number | null;
 }): { subject: string; text: string; html: string } {
   const price = formatPrice(vars.amountCents, vars.currency);
   const maintenance = maintenanceLine(vars.monthlyCents, vars.monthlyStartsAfterMonths, vars.currency);
+  // Antes de aceptar, para que el primer pago no le pille por sorpresa.
+  const schedule = paymentScheduleLine(vars);
   const subject = `Tu presupuesto de web está listo — ${price}`;
   const text = [
     `Hola ${vars.businessName},`,
@@ -83,6 +90,8 @@ export function buildWebQuoteSentEmail(vars: {
     `Preparamos un presupuesto para tu proyecto de web: ${price}.`,
     '',
     vars.description,
+    '',
+    schedule,
     '',
     maintenance,
     '',
@@ -94,6 +103,7 @@ export function buildWebQuoteSentEmail(vars: {
     `<p>Hola ${escapeHtml(vars.businessName)},</p>`,
     `<p>Preparamos un presupuesto para tu proyecto de web: <strong>${escapeHtml(price)}</strong>.</p>`,
     `<p>${escapeHtml(vars.description)}</p>`,
+    `<p>${escapeHtml(schedule)}</p>`,
     `<p>${escapeHtml(maintenance)}</p>`,
     `<p><a href="${escapeHtml(PORTAL_WEB_URL)}">Revisar y aceptar el presupuesto</a></p>`,
     '<p>— Kairikos</p>',
@@ -110,57 +120,80 @@ export async function sendWebQuoteSentEmail(input: {
   description: string;
   monthlyCents: number | null;
   monthlyStartsAfterMonths: number;
+  installmentPercents: readonly number[];
+  depositCents: number | null;
 }): Promise<SendWebQuoteEmailResult> {
   return sendEmail(input.to, buildWebQuoteSentEmail(input));
 }
 
-const INVOICE_ROLE_LABEL: Record<'full' | 'deposit' | 'final', string> = {
-  full: 'Tu factura',
-  deposit: 'La factura del adelanto',
-  final: 'La factura del saldo final',
-};
+// 17/12/2026 — Web Premium se paga por transferencia (decisión del
+// 20/11/2026), así que el correo ya no ofrece «Pagar factura» con tarjeta ni
+// remite a soporte para transferir: da los datos de la transferencia y el
+// concepto (el número de la factura, que es lo que permite casar el ingreso
+// con su factura en el extracto) y enlaza el PDF.
 
-export function buildWebQuoteInvoiceEmail(vars: {
+export interface WebQuoteInvoiceEmailVars {
   businessName: string;
   amountCents: number;
   currency: string;
-  role: 'full' | 'deposit' | 'final';
-  hostInvoiceUrl: string | null;
-}): { subject: string; text: string; html: string } {
+  /** Qué pago es (desde 1) y de cuántos. 1 de 1 = pago único. */
+  installment: number;
+  installments: number;
+  /** El número que Stripe pone a la factura al emitirla; va en el concepto. */
+  invoiceNumber: string | null;
+  invoicePdfUrl: string | null;
+  transfer: WebTransferDetails;
+}
+
+function invoiceTitle(installment: number, installments: number): string {
+  return installments === 1
+    ? 'Tu factura'
+    : `La factura del ${installmentLabel(installment, installments).toLowerCase()}`;
+}
+
+export function buildWebQuoteInvoiceEmail(vars: WebQuoteInvoiceEmailVars): { subject: string; text: string; html: string } {
   const price = formatPrice(vars.amountCents, vars.currency);
-  const label = INVOICE_ROLE_LABEL[vars.role];
+  const label = invoiceTitle(vars.installment, vars.installments);
   const subject = `${label} está lista — ${price}`;
-  const payUrl = vars.hostInvoiceUrl ?? PORTAL_WEB_URL;
+  const pdfUrl = vars.invoicePdfUrl ?? PORTAL_WEB_URL;
+  const iban = formatIban(vars.transfer.iban);
+  const concept = vars.invoiceNumber ?? 'el número de la factura';
   const text = [
     `Hola ${vars.businessName},`,
     '',
     `${label} de tu proyecto de web ya está lista: ${price}.`,
     '',
-    `Puedes pagarla online aquí: ${payUrl}`,
+    'Puedes pagarla por transferencia:',
+    `Titular: ${vars.transfer.holder}`,
+    `IBAN: ${iban}`,
+    `Importe: ${price}`,
+    `Concepto: ${concept}`,
     '',
-    '¿Prefieres pagar por transferencia o efectivo? Escríbenos a soporte y lo coordinamos.',
+    `Descarga la factura (PDF): ${pdfUrl}`,
+    '',
+    'Cuando recibamos la transferencia, la verás como pagada en el portal.',
     '',
     '— Kairikos',
   ].join('\n');
   const html = [
     `<p>Hola ${escapeHtml(vars.businessName)},</p>`,
     `<p>${escapeHtml(label)} de tu proyecto de web ya está lista: <strong>${escapeHtml(price)}</strong>.</p>`,
-    `<p><a href="${escapeHtml(payUrl)}">Pagar factura</a></p>`,
-    '<p>¿Prefieres pagar por transferencia o efectivo? Escríbenos a soporte y lo coordinamos.</p>',
+    '<p>Puedes pagarla por transferencia:</p>',
+    '<ul>',
+    `<li>Titular: <strong>${escapeHtml(vars.transfer.holder)}</strong></li>`,
+    `<li>IBAN: <strong>${escapeHtml(iban)}</strong></li>`,
+    `<li>Importe: <strong>${escapeHtml(price)}</strong></li>`,
+    `<li>Concepto: <strong>${escapeHtml(concept)}</strong></li>`,
+    '</ul>',
+    `<p><a href="${escapeHtml(pdfUrl)}">Descargar la factura (PDF)</a></p>`,
+    '<p>Cuando recibamos la transferencia, la verás como pagada en el portal.</p>',
     '<p>— Kairikos</p>',
   ].join('\n');
   return { subject, text, html };
 }
 
-/** Sent when the operator generates an invoice — full, deposit, or final. */
-export async function sendWebQuoteInvoiceEmail(input: {
-  to: string;
-  businessName: string;
-  amountCents: number;
-  currency: string;
-  role: 'full' | 'deposit' | 'final';
-  hostInvoiceUrl: string | null;
-}): Promise<SendWebQuoteEmailResult> {
+/** Sent when an invoice is generated — one per payment. */
+export async function sendWebQuoteInvoiceEmail(input: WebQuoteInvoiceEmailVars & { to: string }): Promise<SendWebQuoteEmailResult> {
   return sendEmail(input.to, buildWebQuoteInvoiceEmail(input));
 }
 

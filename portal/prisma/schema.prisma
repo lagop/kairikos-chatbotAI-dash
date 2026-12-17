@@ -2935,6 +2935,9 @@ model IntegrationCredentialAudit {
 //   draft → sent → accepted → invoiced → paid              (no deposit)
 //   accepted → invoiced_deposit → deposit_paid →
 //     invoiced_final → paid                                (with depositCents set)
+//   17/12/2026 — en varios pagos por transferencia (installmentPercents):
+//   accepted → invoiced_deposit → deposit_paid → invoiced_final →
+//     [deposit_paid → invoiced_final →]… → paid             (installmentsPaid cuenta)
 //   draft/sent/accepted → cancelled                         (operator aborts, no Stripe)
 //   invoiced/invoiced_deposit/invoiced_final → cancelled    (voidInvoice, see
 //     canVoidInvoice in web-quotes.ts — only while the current invoice is
@@ -2959,6 +2962,18 @@ model WebQuote {
   // single-payment behavior unchanged. Operator-entered free amount, not a
   // fixed percentage — every quote here is already custom-priced.
   depositCents             Int?   @map("deposit_cents")
+  // 17/12/2026 — Web Premium se cobra por transferencia en varios pagos
+  // (decisión del 20/11/2026: 50 % al firmar, 25 % al aprobar el diseño y
+  // 25 % antes de publicar), editables por presupuesto (50/50, pago único…).
+  // Porcentajes enteros que suman 100, de 1 a 4 pagos; ver
+  // lib/web-quote-installments.ts. Vacío = presupuesto anterior a esto: se
+  // factura con depositCents (adelanto + saldo) o en un solo pago. Guardar
+  // porcentajes pone depositCents a null, para que nunca convivan los dos.
+  installmentPercents      Int[]  @default([]) @map("installment_percents")
+  // Cuántos pagos ha cobrado ya. Los estados no cambian de nombre
+  // (deposit_paid = «hay pagos cobrados y falta alguno», invoiced_final =
+  // «hay facturado un pago posterior al primero»): este contador dice cuál.
+  installmentsPaid         Int    @default(0) @map("installments_paid")
   currency                 String @default("eur")
   // Free text the CLIENT sees verbatim — what this quote covers.
   description              String
@@ -5335,6 +5350,14 @@ model WebSalesSettings {
   id                  String   @id @db.Uuid
   // 0 = la compra desde el borrador está apagada.
   selfServeMonthlyCap Int      @default(4) @map("self_serve_monthly_cap")
+  // 17/12/2026 — la cuenta a la que el cliente transfiere los pagos de las
+  // webs por presupuesto (lib/web-transfer.ts). Aquí y no en el código ni en
+  // una variable de entorno: cambiar de banco es guardar en
+  // /admin/portal/settings/web. Sin las dos no se genera ninguna factura de
+  // presupuesto: el cliente no sabría adónde pagar.
+  transferHolder      String?  @map("transfer_holder")
+  // Normalizado: mayúsculas y sin espacios. Se enseña en grupos de 4.
+  transferIban        String?  @map("transfer_iban")
   updatedAt           DateTime @updatedAt @map("updated_at")
   updatedBy           String?  @map("updated_by")
 

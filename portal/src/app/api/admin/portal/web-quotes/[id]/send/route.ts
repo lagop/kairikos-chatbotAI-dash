@@ -64,6 +64,8 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
       description: updated.description,
       monthlyCents: updated.monthlyCents,
       monthlyStartsAfterMonths: updated.monthlyStartsAfterMonths,
+      installmentPercents: updated.installmentPercents,
+      depositCents: updated.depositCents,
     });
     if (!result.ok) {
       logError('web_quote_email.sent_failed', new Error(result.error), { route: 'POST web-quotes/[id]/send', webQuoteId: updated.id });

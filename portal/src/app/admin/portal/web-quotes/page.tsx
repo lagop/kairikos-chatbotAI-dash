@@ -6,6 +6,7 @@ import { PageHeading } from '@/components/portal/PageHeading';
 import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { getSession } from '@/lib/session';
 import { listWebQuoteQueue, type WebQuoteQueueRow } from '@/lib/web-quotes';
+import { resolveInstallments, webQuoteStatusLabel } from '@/lib/web-quote-installments';
 
 export const dynamic = 'force-dynamic';
 
@@ -30,6 +31,15 @@ const STATUS_LABEL: Record<string, string> = {
   paid: 'Pagado',
   cancelled: 'Cancelado',
 };
+
+/** 17/12/2026 — los estados de los pagos por transferencia dicen en qué pago
+ *  va («Pago 2 de 3 facturado»); el resto, la etiqueta corta de esta bandeja. */
+function queueStatusLabel(webQuote: NonNullable<WebQuoteQueueRow['webQuote']>): string {
+  return (
+    STATUS_LABEL[webQuote.status] ??
+    webQuoteStatusLabel(webQuote.status, webQuote.installmentsPaid, resolveInstallments(webQuote).length)
+  );
+}
 
 const STATUS_PILL: Record<string, string> = {
   draft: 'pill-muted',
@@ -64,7 +74,7 @@ function WebQuoteQueueCard({ row }: { row: WebQuoteQueueRow }) {
         </div>
         <div className="flex items-center gap-2">
           <span className={STATUS_PILL[status] ?? 'pill-muted'}>
-            {row.webQuote ? STATUS_LABEL[status] ?? status : 'Sin presupuesto todavía'}
+            {row.webQuote ? queueStatusLabel(row.webQuote) : 'Sin presupuesto todavía'}
           </span>
           {status === 'sent' && row.webQuote?.sentAt && daysSince(row.webQuote.sentAt) >= STALE_QUOTE_DAYS ? (
             <span className="pill-danger" data-testid="web-quote-stale-badge">
