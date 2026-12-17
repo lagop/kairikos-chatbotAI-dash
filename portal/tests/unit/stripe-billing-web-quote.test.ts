@@ -168,6 +168,25 @@ describe('createWebQuoteInvoice', () => {
     expect(mockState.invoiceItemsCreate.mock.calls[0][1]).toEqual({ idempotencyKey: 'web_quote_invoice:wq_1:full:item' });
     expect(mockState.invoicesFinalize).toHaveBeenCalledWith('in_draft_1', {}, { idempotencyKey: 'web_quote_invoice:wq_1:full:finalize' });
   });
+
+  // 17/12/2026 — los datos de la transferencia van impresos en la factura.
+  it('pasa el pie a la factura cuando se le da, y no manda la clave si no', async () => {
+    await createWebQuoteInvoice({
+      stripeCustomerId: 'cus_1',
+      amountCents: 142500,
+      currency: 'eur',
+      description: 'Sitio web',
+      metadata: {},
+      footer: 'Pago por transferencia a Kairikos Ejemplo, IBAN ES91 2100 0418 4502 0005 1332.',
+    });
+    expect(mockState.invoicesCreate.mock.calls[0][0].footer).toBe(
+      'Pago por transferencia a Kairikos Ejemplo, IBAN ES91 2100 0418 4502 0005 1332.',
+    );
+
+    mockState.invoicesCreate.mockClear();
+    await createWebQuoteInvoice({ stripeCustomerId: 'cus_1', amountCents: 1, currency: 'eur', description: 'x', metadata: {} });
+    expect(mockState.invoicesCreate.mock.calls[0][0]).not.toHaveProperty('footer');
+  });
 });
 
 describe('markInvoicePaidManually', () => {
@@ -367,10 +386,54 @@ describe('activateClientProductFromWebQuotePayment', () => {
     await activateClientProductFromWebQuotePayment(DEPOSIT_INVOICE);
 
     expect(mockState.clientProductUpdate).not.toHaveBeenCalled();
-    expect(mockState.webQuoteUpdate).toHaveBeenCalledWith({ where: { id: 'wq_1' }, data: { status: 'deposit_paid' } });
+    // Sin kairikos_installment (factura de adelanto anterior al 17/12/2026): pago 1.
+    expect(mockState.webQuoteUpdate).toHaveBeenCalledWith({
+      where: { id: 'wq_1' },
+      data: { status: 'deposit_paid', installmentsPaid: 1 },
+    });
     expect(mockState.webQuoteAuditCreate).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ action: 'deposit_paid' }) }),
     );
+  });
+
+  it('role=installment: un pago intermedio se apunta desde invoiced_final sin activar la web', async () => {
+    mockState.findUniqueClientProduct.mockResolvedValueOnce({
+      id: 'cp_1', clientId: 'c1', productId: 'p1', tenantId: 't1', status: 'quote_pending', product: { code: 'web' },
+    });
+    mockState.findUniqueWebQuote.mockResolvedValueOnce({ id: 'wq_1', status: 'invoiced_final', installmentsPaid: 1 });
+
+    await activateClientProductFromWebQuotePayment({
+      metadata: {
+        kairikos_client_product_id: 'cp_1',
+        kairikos_invoice_role: 'installment',
+        kairikos_installment: '2',
+        kairikos_installments: '3',
+      },
+    } as never);
+
+    expect(mockState.clientProductUpdate).not.toHaveBeenCalled();
+    expect(mockState.webQuoteUpdate).toHaveBeenCalledWith({
+      where: { id: 'wq_1' },
+      data: { status: 'deposit_paid', installmentsPaid: 2 },
+    });
+    expect(mockState.webQuoteAuditCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ action: 'deposit_paid', metadata: { installment: 2, installments: 3 } }),
+      }),
+    );
+  });
+
+  it('role=installment: no hace nada si el presupuesto no está en invoiced_final (webhook repetido)', async () => {
+    mockState.findUniqueClientProduct.mockResolvedValueOnce({
+      id: 'cp_1', clientId: 'c1', productId: 'p1', tenantId: 't1', status: 'quote_pending', product: { code: 'web' },
+    });
+    mockState.findUniqueWebQuote.mockResolvedValueOnce({ id: 'wq_1', status: 'deposit_paid', installmentsPaid: 2 });
+
+    await activateClientProductFromWebQuotePayment({
+      metadata: { kairikos_client_product_id: 'cp_1', kairikos_invoice_role: 'installment', kairikos_installment: '2' },
+    } as never);
+
+    expect(mockState.webQuoteUpdate).not.toHaveBeenCalled();
   });
 
   it('role=deposit: is a no-op when the WebQuote is not invoiced_deposit (idempotent)', async () => {

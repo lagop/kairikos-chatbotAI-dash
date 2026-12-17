@@ -1,5 +1,6 @@
 // =============================================================================
 // Unit tests for POST /api/admin/portal/web-quotes/[id]/generate-final-invoice.
+// 17/12/2026 — desde los pagos por transferencia, «la factura del pago siguiente».
 // =============================================================================
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -19,6 +20,7 @@ const mockState = vi.hoisted(() => ({
   webQuoteUpdate: vi.fn(),
   webQuoteAuditCreate: vi.fn(),
   sendWebQuoteInvoiceEmail: vi.fn(),
+  findUniqueWebSalesSettings: vi.fn(),
 }));
 
 const mockTx = {
@@ -55,6 +57,7 @@ vi.mock('@/lib/prisma', () => ({
     clientProduct: { findUnique: (...args: unknown[]) => mockState.findUniqueClientProduct(...args) },
     invoice: { findUnique: (...args: unknown[]) => mockState.findUniqueInvoice(...args) },
     chatbotClient: { findUnique: (...args: unknown[]) => mockState.findUniqueChatbotClient(...args) },
+    webSalesSettings: { findUnique: (...args: unknown[]) => mockState.findUniqueWebSalesSettings(...args) },
   },
   isDatabaseConfigured: true,
 }));
@@ -68,6 +71,8 @@ const DEPOSIT_PAID_QUOTE = {
   status: 'deposit_paid',
   amountCents: 99900,
   depositCents: 30000,
+  installmentPercents: [] as number[],
+  installmentsPaid: 1,
   currency: 'eur',
   description: 'Sitio web a medida',
 };
@@ -86,7 +91,18 @@ beforeEach(() => {
   mockState.webQuoteAuditCreate.mockReset().mockResolvedValue({});
   mockState.findUniqueChatbotClient.mockReset().mockResolvedValue({ email: 'aurora@example.com', companyName: 'Peluquería Aurora', name: 'Aurora' });
   mockState.sendWebQuoteInvoiceEmail.mockReset().mockResolvedValue({ ok: true, messageId: 'msg_1' });
+  mockState.findUniqueWebSalesSettings
+    .mockReset()
+    .mockResolvedValue({ transferHolder: 'Kairikos Ejemplo', transferIban: 'ES9121000418450200051332' });
 });
+
+// 50/25/25 de 2.850 € — el reparto por defecto de Web Premium.
+const THREE_PAYMENTS_QUOTE = {
+  ...DEPOSIT_PAID_QUOTE,
+  amountCents: 285000,
+  depositCents: null,
+  installmentPercents: [50, 25, 25],
+};
 
 async function callRoute() {
   const { POST } = await import('@/app/api/admin/portal/web-quotes/[id]/generate-final-invoice/route');
@@ -115,20 +131,79 @@ describe('POST /api/admin/portal/web-quotes/[id]/generate-final-invoice', () => 
     expect(mockState.createWebQuoteInvoice).not.toHaveBeenCalled();
   });
 
-  it('invoices the remaining balance (amountCents - depositCents) with role=final', async () => {
+  it('legacy deposit: invoices the remaining balance (amountCents - depositCents) with role=final', async () => {
     const res = await callRoute();
     expect(res.status).toBe(200);
     expect(mockState.createWebQuoteInvoice).toHaveBeenCalledWith(
       expect.objectContaining({
         stripeCustomerId: 'cus_1',
         amountCents: 69900,
-        metadata: expect.objectContaining({ kairikos_invoice_role: 'final', kairikos_web_quote_id: 'wq_1' }),
+        metadata: expect.objectContaining({
+          kairikos_invoice_role: 'final',
+          kairikos_web_quote_id: 'wq_1',
+          kairikos_installment: '2',
+          kairikos_installments: '2',
+        }),
       }),
     );
     expect(mockState.syncInvoiceFromStripe).toHaveBeenCalled();
     expect(mockState.webQuoteUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ data: { status: 'invoiced_final' } }),
     );
+  });
+
+  it('3 pagos, pago 1 cobrado: factura el pago 2 de 3 (25 %) con papel installment', async () => {
+    mockState.findUniqueWebQuote.mockResolvedValueOnce({ ...THREE_PAYMENTS_QUOTE, installmentsPaid: 1 });
+    const res = await callRoute();
+    expect(res.status).toBe(200);
+    expect(mockState.createWebQuoteInvoice).toHaveBeenCalledWith(
+      expect.objectContaining({
+        amountCents: 71250,
+        description: 'Sitio web a medida — Pago 2 de 3 (25 %)',
+        metadata: expect.objectContaining({
+          kairikos_invoice_role: 'installment',
+          kairikos_installment: '2',
+          kairikos_installments: '3',
+        }),
+        idempotencyKey: 'web_quote_invoice:wq_1:installment-2',
+      }),
+    );
+    expect(mockState.webQuoteUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: { status: 'invoiced_final' } }));
+    expect(mockState.sendWebQuoteInvoiceEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ amountCents: 71250, installment: 2, installments: 3 }),
+    );
+  });
+
+  it('3 pagos, pagos 1 y 2 cobrados: factura el pago 3 de 3 con papel final y otra clave', async () => {
+    mockState.findUniqueWebQuote.mockResolvedValueOnce({ ...THREE_PAYMENTS_QUOTE, installmentsPaid: 2 });
+    const res = await callRoute();
+    expect(res.status).toBe(200);
+    expect(mockState.createWebQuoteInvoice).toHaveBeenCalledWith(
+      expect.objectContaining({
+        amountCents: 71250,
+        description: 'Sitio web a medida — Pago 3 de 3 (25 %)',
+        metadata: expect.objectContaining({ kairikos_invoice_role: 'final', kairikos_installment: '3' }),
+        idempotencyKey: 'web_quote_invoice:wq_1:installment-3',
+      }),
+    );
+  });
+
+  it('409 no_more_installments si ya se facturaron todos los pagos', async () => {
+    mockState.findUniqueWebQuote.mockResolvedValueOnce({ ...THREE_PAYMENTS_QUOTE, installmentsPaid: 3 });
+    const res = await callRoute();
+    expect(res.status).toBe(409);
+    expect((await res.clone().json()).error).toBe('no_more_installments');
+    expect(mockState.createWebQuoteInvoice).not.toHaveBeenCalled();
+  });
+
+  it('409 transfer_details_missing sin la cuenta de la transferencia', async () => {
+    mockState.findUniqueWebQuote.mockResolvedValueOnce({ ...THREE_PAYMENTS_QUOTE, installmentsPaid: 1 });
+    mockState.findUniqueWebSalesSettings.mockResolvedValueOnce({ transferHolder: null, transferIban: null });
+    const res = await callRoute();
+    expect(res.status).toBe(409);
+    expect((await res.clone().json()).error).toBe('transfer_details_missing');
+    expect(mockState.createWebQuoteInvoice).not.toHaveBeenCalled();
+    expect(mockState.webQuoteUpdate).not.toHaveBeenCalled();
   });
 
   it('502s stripe_error when the Stripe call throws', async () => {

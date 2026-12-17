@@ -31,7 +31,9 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   const updated = await prisma.$transaction(async (tx) => {
     const row = await tx.webQuote.update({
       where: { id: webQuote.id },
-      data: { status: 'draft', cancelledAt: null, sentAt: null, sentByOperatorId: null, acceptedAt: null },
+      // 17/12/2026 — installmentsPaid a 0: un presupuesto anulado con un pago
+      // ya cobrado empezaría el nuevo ciclo creyendo que lleva uno.
+      data: { status: 'draft', cancelledAt: null, sentAt: null, sentByOperatorId: null, acceptedAt: null, installmentsPaid: 0 },
     });
     await tx.webQuoteAudit.create({
       data: {

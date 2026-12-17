@@ -24,6 +24,9 @@ beforeEach(() => {
   delete process.env.RESEND_API_KEY;
 });
 
+// IBAN de ejemplo estándar (no es una cuenta real).
+const TRANSFER = { holder: 'Kairikos Ejemplo', iban: 'ES9121000418450200051332' };
+
 describe('sendWebQuoteSentEmail — skip branches', () => {
   it('skips with reason no_recipient when "to" has no @', async () => {
     const result = await sendWebQuoteSentEmail({
@@ -55,8 +58,11 @@ describe('sendWebQuoteInvoiceEmail — skip branches', () => {
       businessName: 'Peluquería Aurora',
       amountCents: 40000,
       currency: 'eur',
-      role: 'deposit',
-      hostInvoiceUrl: null,
+      installment: 1,
+      installments: 3,
+      invoiceNumber: null,
+      invoicePdfUrl: null,
+      transfer: TRANSFER,
     });
     expect(result).toEqual({ ok: true, skipped: true, messageId: null, reason: 'no_recipient' });
   });
@@ -67,14 +73,50 @@ describe('sendWebQuoteInvoiceEmail — skip branches', () => {
       businessName: 'Peluquería Aurora',
       amountCents: 40000,
       currency: 'eur',
-      role: 'final',
-      hostInvoiceUrl: null,
+      installment: 3,
+      installments: 3,
+      invoiceNumber: null,
+      invoicePdfUrl: null,
+      transfer: TRANSFER,
     });
     expect(result).toEqual({ ok: true, skipped: true, messageId: null, reason: 'no_api_key' });
   });
 });
 
 describe('buildWebQuoteSentEmail', () => {
+  // 17/12/2026 — el calendario de pagos va en el correo del presupuesto.
+  it('con 50/25/25, dice los tres pagos por transferencia con su importe y cuándo', () => {
+    const rendered = buildWebQuoteSentEmail({
+      businessName: 'Aurora',
+      amountCents: 285000,
+      currency: 'eur',
+      description: 'Web Premium',
+      monthlyCents: null,
+      monthlyStartsAfterMonths: 12,
+      installmentPercents: [50, 25, 25],
+      depositCents: null,
+    });
+    const expected = new RegExp(
+      'Pagos por transferencia: 50 % al firmar \\(1\\.?425,00\\s€\\), 25 % al aprobar el diseño \\(712,50\\s€\\) y 25 % antes de publicar \\(712,50\\s€\\)\\.',
+    );
+    expect(rendered.text).toMatch(expected);
+    expect(rendered.html).toMatch(expected);
+  });
+
+  it('con pago único, lo dice en una línea', () => {
+    const rendered = buildWebQuoteSentEmail({
+      businessName: 'Aurora',
+      amountCents: 99900,
+      currency: 'eur',
+      description: 'Web',
+      monthlyCents: null,
+      monthlyStartsAfterMonths: 12,
+      installmentPercents: [100],
+      depositCents: null,
+    });
+    expect(rendered.text).toContain('Un solo pago por transferencia al aceptar.');
+  });
+
   it('includes the formatted amount and description in subject/text/html', () => {
     const rendered = buildWebQuoteSentEmail({
       businessName: 'Peluquería Aurora',
@@ -137,32 +179,50 @@ describe('buildWebQuoteSentEmail', () => {
 });
 
 describe('buildWebQuoteInvoiceEmail', () => {
-  it.each([
-    ['full', 'tu factura'],
-    ['deposit', 'adelanto'],
-    ['final', 'saldo final'],
-  ] as const)('role=%s uses distinct copy mentioning "%s"', (role, expectedFragment) => {
-    const rendered = buildWebQuoteInvoiceEmail({
-      businessName: 'Peluquería Aurora',
-      amountCents: 40000,
-      currency: 'eur',
-      role,
-      hostInvoiceUrl: 'https://invoice.stripe.com/i/test',
-    });
-    expect(rendered.subject.toLowerCase()).toContain(expectedFragment);
-    expect(rendered.html).toContain('https://invoice.stripe.com/i/test');
+  // 17/12/2026 — pago por transferencia: datos de la cuenta, concepto y PDF;
+  // nada de «Pagar factura» con tarjeta ni «escríbenos para transferir».
+  const BASE = {
+    businessName: 'Peluquería Aurora',
+    amountCents: 71250,
+    currency: 'eur',
+    installment: 2,
+    installments: 3,
+    invoiceNumber: 'KAI-0002',
+    invoicePdfUrl: 'https://pay.stripe.com/invoice/acct_1/test/pdf',
+    transfer: TRANSFER,
+  };
+
+  it('nombra el pago y da titular, IBAN en grupos de 4, importe, concepto y el PDF', () => {
+    const rendered = buildWebQuoteInvoiceEmail(BASE);
+    expect(rendered.subject).toContain('La factura del pago 2 de 3 está lista');
+    expect(rendered.subject).toContain('712,50');
+    for (const body of [rendered.text, rendered.html]) {
+      expect(body).toContain('Kairikos Ejemplo');
+      expect(body).toContain('ES91 2100 0418 4502 0005 1332');
+      expect(body).toContain('KAI-0002');
+      expect(body).toContain('712,50');
+      expect(body).toContain('https://pay.stripe.com/invoice/acct_1/test/pdf');
+      expect(body).not.toContain('Pagar factura');
+      expect(body).not.toContain('pagarla online');
+      expect(body).not.toContain('¿Prefieres pagar por transferencia o efectivo?');
+    }
   });
 
-  it('falls back to the portal URL when hostInvoiceUrl is null', () => {
-    const rendered = buildWebQuoteInvoiceEmail({
-      businessName: 'Peluquería Aurora',
-      amountCents: 40000,
-      currency: 'eur',
-      role: 'full',
-      hostInvoiceUrl: null,
-    });
+  it('pago único: «Tu factura»', () => {
+    const rendered = buildWebQuoteInvoiceEmail({ ...BASE, installment: 1, installments: 1 });
+    expect(rendered.subject.startsWith('Tu factura está lista')).toBe(true);
+  });
+
+  it('sin número ni PDF todavía: concepto genérico y enlace al portal', () => {
+    const rendered = buildWebQuoteInvoiceEmail({ ...BASE, invoiceNumber: null, invoicePdfUrl: null });
+    expect(rendered.text).toContain('Concepto: el número de la factura');
     expect(rendered.html).toContain('/portal/web');
     expect(rendered.html).not.toContain('stripe.com');
+  });
+
+  it('escapa el titular en el HTML', () => {
+    const rendered = buildWebQuoteInvoiceEmail({ ...BASE, transfer: { ...TRANSFER, holder: 'A & <B>' } });
+    expect(rendered.html).toContain('A &amp; &lt;B&gt;');
   });
 });
 

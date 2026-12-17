@@ -1,7 +1,14 @@
 import 'server-only';
 import type { PrismaClient, WebQuote, Invoice } from '@prisma/client';
 import { ensureCustomerForTenant, createWebQuoteInvoice, syncInvoiceFromStripe } from './stripe-billing';
-import { resolveDepositPlan } from './web-quotes';
+import {
+  installmentLabel,
+  invoiceRoleFor,
+  nextInstallmentIndex,
+  resolveInstallmentPercents,
+  resolveInstallments,
+} from './web-quote-installments';
+import { getWebTransferDetails, transferInvoiceFooter } from './web-transfer';
 import { sendWebQuoteInvoiceEmail } from './web-quote-email';
 import { logError } from './observability';
 
@@ -30,26 +37,45 @@ import { logError } from './observability';
 // la norma.
 // =============================================================================
 
+// =============================================================================
+// 17/12/2026 — pagos por transferencia. Web Premium se cobra en varios pagos
+// (50/25/25 por defecto, editable por presupuesto: installmentPercents). Cada
+// pago tiene su propia factura; aquí se emite la del primero (al aceptar) y
+// la de cada siguiente (generateNextWebQuoteInvoice, cuando el operador
+// pulsa «Generar factura del pago 2 de 3»). Las dos comparten billInstallment
+// para que importe, papel, metadata, pie y correo no puedan divergir.
+// =============================================================================
+
 export type GenerateWebQuoteInvoiceActor = { type: 'operator'; operatorId: string } | { type: 'system'; source: string };
+
+export type GenerateWebQuoteInvoiceError =
+  | 'web_quote_not_found'
+  | 'not_accepted'
+  | 'not_deposit_paid'
+  | 'no_more_installments'
+  | 'invalid_installments'
+  | 'transfer_details_missing'
+  | 'no_tenant'
+  | 'stripe_customer_create_failed'
+  | 'stripe_error';
 
 export type GenerateWebQuoteInvoiceResult =
   | { ok: true; webQuote: WebQuote; invoice: Invoice | null }
-  | {
-      ok: false;
-      error: 'web_quote_not_found' | 'not_accepted' | 'no_tenant' | 'stripe_customer_create_failed' | 'stripe_error';
-    };
+  | { ok: false; error: GenerateWebQuoteInvoiceError };
 
 /**
- * Genera (o reintenta generar) la factura de un presupuesto ya aceptado.
- * Único punto de escritura para ambos llamantes — la ruta del operador y
- * el disparador automático al aceptar — así que el comportamiento nunca
- * puede divergir entre los dos.
+ * Genera (o reintenta generar) la factura del PRIMER pago de un presupuesto
+ * ya aceptado: el importe completo si es pago único ('invoiced'), o el primer
+ * pago del reparto ('invoiced_deposit'). Único punto de escritura para los
+ * dos llamantes — la ruta del operador y el disparador automático al aceptar —
+ * así que el comportamiento nunca puede divergir entre los dos.
  *
- * Nunca deja el presupuesto a medias: si Stripe falla, el estado se
- * queda en 'accepted' exactamente como estaba, listo para que CUALQUIERA
- * de los dos caminos lo reintente — el automático en el siguiente intento
- * del cliente (no hay uno hoy, ver la ruta de accept) o el operador desde
- * el panel, sin que haga falta ningún mecanismo de reintento nuevo.
+ * Nunca deja el presupuesto a medias: si Stripe falla (o faltan los datos de
+ * la transferencia), el estado se queda en 'accepted' exactamente como
+ * estaba, listo para que CUALQUIERA de los dos caminos lo reintente — el
+ * automático en el siguiente intento del cliente (no hay uno hoy, ver la ruta
+ * de accept) o el operador desde el panel, sin que haga falta ningún
+ * mecanismo de reintento nuevo.
  */
 export async function generateWebQuoteInvoice(
   prisma: PrismaClient,
@@ -59,6 +85,55 @@ export async function generateWebQuoteInvoice(
   const webQuote = await prisma.webQuote.findUnique({ where: { id: webQuoteId } });
   if (!webQuote) return { ok: false, error: 'web_quote_not_found' };
   if (webQuote.status !== 'accepted') return { ok: false, error: 'not_accepted' };
+  const count = resolveInstallments(webQuote).length;
+  return billInstallment(prisma, webQuote, 1, {
+    fromStatus: 'accepted',
+    nextStatus: count === 1 ? 'invoiced' : 'invoiced_deposit',
+    actor,
+  });
+}
+
+/**
+ * La factura del pago siguiente («al aprobar el diseño», «antes de
+ * publicar»). Solo desde 'deposit_paid' — el pago anterior ya cobrado —, y
+ * siempre la del pago que toca (nextInstallmentIndex), nunca uno elegido por
+ * quien llama: así no se puede facturar dos veces el mismo ni saltarse uno.
+ * El estado pasa a 'invoiced_final', que desde hoy significa «hay facturado
+ * un pago posterior al primero» (el último o uno intermedio: lo dice el papel
+ * de la factura, ver activateClientProductFromWebQuotePayment).
+ */
+export async function generateNextWebQuoteInvoice(
+  prisma: PrismaClient,
+  webQuoteId: string,
+  actor: GenerateWebQuoteInvoiceActor,
+): Promise<GenerateWebQuoteInvoiceResult> {
+  const webQuote = await prisma.webQuote.findUnique({ where: { id: webQuoteId } });
+  if (!webQuote) return { ok: false, error: 'web_quote_not_found' };
+  if (webQuote.status !== 'deposit_paid') return { ok: false, error: 'not_deposit_paid' };
+  const index = nextInstallmentIndex(webQuote.installmentsPaid);
+  if (index > resolveInstallments(webQuote).length) return { ok: false, error: 'no_more_installments' };
+  return billInstallment(prisma, webQuote, index, { fromStatus: 'deposit_paid', nextStatus: 'invoiced_final', actor });
+}
+
+async function billInstallment(
+  prisma: PrismaClient,
+  webQuote: WebQuote,
+  index: number,
+  opts: { fromStatus: string; nextStatus: string; actor: GenerateWebQuoteInvoiceActor },
+): Promise<GenerateWebQuoteInvoiceResult> {
+  const { actor } = opts;
+  const cents = resolveInstallments(webQuote);
+  const count = cents.length;
+  const amountCents = cents[index - 1];
+  // Defensa: la API ya rechaza repartos con un pago de 0 € (installmentsError),
+  // pero un presupuesto antiguo o editado a mano en la base no pasó por ahí.
+  if (amountCents === undefined || amountCents < 0 || (count > 1 && amountCents === 0)) {
+    return { ok: false, error: 'invalid_installments' };
+  }
+
+  // Antes que nada de Stripe: sin adónde transferir no hay factura que valga.
+  const transfer = await getWebTransferDetails(prisma);
+  if (!transfer) return { ok: false, error: 'transfer_details_missing' };
 
   const clientProduct = await prisma.clientProduct.findUnique({
     where: { id: webQuote.clientProductId },
@@ -69,18 +144,24 @@ export async function generateWebQuoteInvoice(
   const stripeCustomerId = await ensureCustomerForTenant(clientProduct.tenantId);
   if (!stripeCustomerId) return { ok: false, error: 'stripe_customer_create_failed' };
 
-  const plan = resolveDepositPlan(webQuote);
-  const role: 'full' | 'deposit' = plan.hasDeposit ? 'deposit' : 'full';
-  const invoiceAmountCents = plan.hasDeposit ? plan.depositCents! : webQuote.amountCents;
-  const nextStatus = plan.hasDeposit ? 'invoiced_deposit' : 'invoiced';
+  const role = invoiceRoleFor(index, count);
+  const percent = resolveInstallmentPercents(webQuote)[index - 1];
+  const description =
+    count === 1 ? webQuote.description : `${webQuote.description} — ${installmentLabel(index, count)} (${percent} %)`;
+  // Una sola factura por presupuesto y pago aunque aceptar y "generar
+  // factura" corran a la vez (ver createWebQuoteInvoice). El primer pago
+  // conserva las claves de siempre (:deposit / :full); los siguientes llevan
+  // su número, para que el pago 3 no devuelva la factura del 2.
+  const idempotencyKey =
+    index === 1 ? `web_quote_invoice:${webQuote.id}:${role}` : `web_quote_invoice:${webQuote.id}:installment-${index}`;
 
   let stripeInvoiceId: string;
   try {
     const invoice = await createWebQuoteInvoice({
       stripeCustomerId,
-      amountCents: invoiceAmountCents,
+      amountCents,
       currency: webQuote.currency,
-      description: plan.hasDeposit ? `${webQuote.description} — adelanto` : webQuote.description,
+      description,
       metadata: {
         kairikos_tenant_id: clientProduct.tenantId,
         kairikos_client_id: webQuote.clientId,
@@ -88,30 +169,31 @@ export async function generateWebQuoteInvoice(
         kairikos_web_quote_id: webQuote.id,
         kairikos_product_code: 'web',
         kairikos_invoice_role: role,
+        kairikos_installment: String(index),
+        kairikos_installments: String(count),
       },
-      // Una sola factura por presupuesto y papel aunque aceptar y
-      // "generar factura" corran a la vez — ver createWebQuoteInvoice.
-      idempotencyKey: `web_quote_invoice:${webQuote.id}:${role}`,
+      idempotencyKey,
+      footer: transferInvoiceFooter(transfer),
     });
     // Se persiste el espejo del Invoice de forma síncrona (mismo patrón
     // que la ruta de checkout de operador) para que quien lea el
-    // resultado tenga hostInvoiceUrl ya mismo, sin esperar al webhook
+    // resultado tenga el número y el PDF ya mismo, sin esperar al webhook
     // invoice.created.
     await syncInvoiceFromStripe(invoice);
     stripeInvoiceId = invoice.id ?? '';
   } catch (err) {
-    logError('web_quote_invoicing.stripe_call_failed', err, { webQuoteId: webQuote.id, actorType: actor.type }, 'warn');
+    logError('web_quote_invoicing.stripe_call_failed', err, { webQuoteId: webQuote.id, actorType: actor.type, installment: index }, 'warn');
     return { ok: false, error: 'stripe_error' };
   }
 
   const updated = await prisma.$transaction(async (tx) => {
-    const row = await tx.webQuote.update({ where: { id: webQuote.id }, data: { status: nextStatus } });
+    const row = await tx.webQuote.update({ where: { id: webQuote.id }, data: { status: opts.nextStatus } });
     await tx.webQuoteAudit.create({
       data: {
         webQuoteId: row.id,
-        action: nextStatus,
-        before: { status: 'accepted' },
-        after: { status: nextStatus, stripeInvoiceId },
+        action: opts.nextStatus,
+        before: { status: opts.fromStatus },
+        after: { status: opts.nextStatus, stripeInvoiceId, installment: index, installments: count },
         actorType: actor.type,
         actorOperatorId: actor.type === 'operator' ? actor.operatorId : null,
         actorEmail: actor.type === 'system' ? `system:${actor.source}` : null,
@@ -132,10 +214,13 @@ export async function generateWebQuoteInvoice(
     const emailResult = await sendWebQuoteInvoiceEmail({
       to: client.email,
       businessName: client.companyName ?? client.name,
-      amountCents: invoiceAmountCents,
+      amountCents,
       currency: updated.currency,
-      role,
-      hostInvoiceUrl: localInvoice?.hostInvoiceUrl ?? null,
+      installment: index,
+      installments: count,
+      invoiceNumber: localInvoice?.number ?? null,
+      invoicePdfUrl: localInvoice?.invoicePdfUrl ?? null,
+      transfer,
     });
     if (!emailResult.ok) {
       logError('web_quote_invoicing.email_failed', new Error(emailResult.error), { webQuoteId: updated.id }, 'warn');

@@ -89,17 +89,53 @@ describe('POST /api/admin/portal/web-quotes (create draft)', () => {
     );
   });
 
-  it('400s when depositCents is not less than amountCents', async () => {
-    const res = await callRoute({ clientProductId: '11111111-1111-1111-1111-111111111111', amountCents: 99900, depositCents: 99900, description: 'Sitio web' });
+  // 17/12/2026 — pagos por transferencia: el reparto va en % (installmentPercents).
+  it('sin reparto, nace con 50/25/25 y sin adelanto en euros', async () => {
+    const res = await callRoute({ clientProductId: '11111111-1111-1111-1111-111111111111', amountCents: 285000, description: 'Sitio web' });
+    expect(res.status).toBe(201);
+    expect(mockState.webQuoteCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ installmentPercents: [50, 25, 25], depositCents: null }) }),
+    );
+  });
+
+  it('guarda el reparto que se le pasa (50/50, pago único)', async () => {
+    const res = await callRoute({ clientProductId: '11111111-1111-1111-1111-111111111111', amountCents: 99900, installmentPercents: [50, 50], description: 'Sitio web' });
+    expect(res.status).toBe(201);
+    expect(mockState.webQuoteCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ installmentPercents: [50, 50] }) }),
+    );
+
+    mockState.webQuoteCreate.mockClear();
+    const single = await callRoute({ clientProductId: '11111111-1111-1111-1111-111111111111', amountCents: 99900, installmentPercents: [100], description: 'Sitio web' });
+    expect(single.status).toBe(201);
+    expect(mockState.webQuoteCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ installmentPercents: [100] }) }),
+    );
+  });
+
+  it.each([
+    ['que no suman 100', [50, 25, 20]],
+    ['con un 0', [100, 0]],
+    ['de más de 4 pagos', [20, 20, 20, 20, 20]],
+    ['con decimales', [50.5, 49.5]],
+  ])('400 con porcentajes %s', async (_label, installmentPercents) => {
+    const res = await callRoute({ clientProductId: '11111111-1111-1111-1111-111111111111', amountCents: 99900, installmentPercents, description: 'Sitio web' });
     expect(res.status).toBe(400);
     expect(mockState.webQuoteCreate).not.toHaveBeenCalled();
   });
 
-  it('201s and persists depositCents when provided and valid', async () => {
+  it('400 invalid_installments si algún pago quedaría en 0 € (1 céntimo en tres pagos)', async () => {
+    const res = await callRoute({ clientProductId: '11111111-1111-1111-1111-111111111111', amountCents: 1, description: 'Sitio web' });
+    expect(res.status).toBe(400);
+    expect((await res.clone().json()).error).toBe('invalid_installments');
+    expect(mockState.webQuoteCreate).not.toHaveBeenCalled();
+  });
+
+  it('ignora un depositCents antiguo en el cuerpo: los presupuestos nuevos no tienen adelanto en euros', async () => {
     const res = await callRoute({ clientProductId: '11111111-1111-1111-1111-111111111111', amountCents: 99900, depositCents: 30000, description: 'Sitio web' });
     expect(res.status).toBe(201);
     expect(mockState.webQuoteCreate).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ depositCents: 30000 }) }),
+      expect.objectContaining({ data: expect.objectContaining({ depositCents: null, installmentPercents: [50, 25, 25] }) }),
     );
   });
 
@@ -142,29 +178,38 @@ describe('PATCH /api/admin/portal/web-quotes/[id] (edit)', () => {
     );
   });
 
-  it('400s when the new depositCents would not be less than the (unchanged) amountCents', async () => {
-    mockState.findUniqueWebQuote.mockResolvedValueOnce({ id: 'wq_1', status: 'draft', amountCents: 99900, depositCents: null, description: 'x' });
-    const res = await callRoute({ depositCents: 99900 });
+  it('400 invalid_installments con un reparto que no suma 100', async () => {
+    mockState.findUniqueWebQuote.mockResolvedValueOnce({ id: 'wq_1', status: 'draft', amountCents: 99900, depositCents: null, installmentPercents: [50, 25, 25], description: 'x' });
+    const res = await callRoute({ installmentPercents: [60, 25, 25] });
     expect(res.status).toBe(400);
+    expect((await res.clone().json()).error).toBe('invalid_installments');
     expect(mockState.webQuoteUpdate).not.toHaveBeenCalled();
   });
 
-  it('200s and sets depositCents on a draft quote', async () => {
-    mockState.findUniqueWebQuote.mockResolvedValueOnce({ id: 'wq_1', status: 'draft', amountCents: 99900, depositCents: null, description: 'x' });
-    const res = await callRoute({ depositCents: 30000 });
+  it('200 y guarda el reparto nuevo; un adelanto antiguo en euros se borra', async () => {
+    mockState.findUniqueWebQuote.mockResolvedValueOnce({ id: 'wq_1', status: 'draft', amountCents: 99900, depositCents: 30000, installmentPercents: [], description: 'x' });
+    const res = await callRoute({ installmentPercents: [50, 50] });
     expect(res.status).toBe(200);
     expect(mockState.webQuoteUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ depositCents: 30000 }) }),
+      expect.objectContaining({ data: expect.objectContaining({ installmentPercents: [50, 50], depositCents: null }) }),
     );
   });
 
-  it('200s and clears a previously-set depositCents when passed null', async () => {
-    mockState.findUniqueWebQuote.mockResolvedValueOnce({ id: 'wq_1', status: 'draft', amountCents: 99900, depositCents: 30000, description: 'x' });
-    const res = await callRoute({ depositCents: null });
+  it('revalida el reparto guardado al cambiar solo el importe (2 céntimos en 50/25/25 → 400)', async () => {
+    mockState.findUniqueWebQuote.mockResolvedValueOnce({ id: 'wq_1', status: 'draft', amountCents: 99900, depositCents: null, installmentPercents: [50, 25, 25], description: 'x' });
+    const res = await callRoute({ amountCents: 2 });
+    expect(res.status).toBe(400);
+    expect((await res.clone().json()).error).toBe('invalid_installments');
+    expect(mockState.webQuoteUpdate).not.toHaveBeenCalled();
+  });
+
+  it('sin reparto en el cuerpo, no toca ni los porcentajes ni el adelanto guardados', async () => {
+    mockState.findUniqueWebQuote.mockResolvedValueOnce({ id: 'wq_1', status: 'draft', amountCents: 99900, depositCents: null, installmentPercents: [50, 25, 25], description: 'x' });
+    const res = await callRoute({ description: 'nuevo' });
     expect(res.status).toBe(200);
-    expect(mockState.webQuoteUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ depositCents: null }) }),
-    );
+    const data = mockState.webQuoteUpdate.mock.calls[0][0].data;
+    expect(data).not.toHaveProperty('installmentPercents');
+    expect(data).not.toHaveProperty('depositCents');
   });
 
   it("escribe el operador de la sesión en WebQuoteAudit.actorOperatorId", async () => {
@@ -226,7 +271,7 @@ describe('POST /api/admin/portal/web-quotes/[id]/reset', () => {
     const res = await callRoute();
     expect(res.status).toBe(200);
     expect(mockState.webQuoteUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ status: 'draft' }) }),
+      expect.objectContaining({ data: expect.objectContaining({ status: 'draft', installmentsPaid: 0 }) }),
     );
   });
 

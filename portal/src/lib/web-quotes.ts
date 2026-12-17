@@ -35,30 +35,9 @@ export function canVoidInvoice(status: string): boolean {
   return status === 'invoiced' || status === 'invoiced_deposit' || status === 'invoiced_final';
 }
 
-export interface DepositPlan {
-  hasDeposit: boolean;
-  depositCents: number | null;
-  /** The remaining balance once the deposit (if any) is paid. Equals
-   *  amountCents when there's no deposit. */
-  finalCents: number;
-}
-
-/** Splits a WebQuote's amountCents into its deposit/final breakdown.
- *  Pure — reused by both the API routes (to compute what to invoice) and
- *  the operator UI (to preview "Saldo final" while editing a draft). */
-export function resolveDepositPlan(webQuote: { amountCents: number; depositCents: number | null }): DepositPlan {
-  // Loose check — treats a missing/undefined depositCents (e.g. a select()
-  // that forgot the column) the same as an explicit null, rather than
-  // silently taking the "has deposit" branch with a garbage amount.
-  if (webQuote.depositCents == null) {
-    return { hasDeposit: false, depositCents: null, finalCents: webQuote.amountCents };
-  }
-  return {
-    hasDeposit: true,
-    depositCents: webQuote.depositCents,
-    finalCents: webQuote.amountCents - webQuote.depositCents,
-  };
-}
+// 17/12/2026 — resolveDepositPlan (adelanto + saldo) se sustituyó por
+// resolveInstallments en lib/web-quote-installments.ts, que cubre los dos
+// casos antiguos y el reparto en varios pagos por transferencia.
 
 export interface WebQuoteContext {
   clientProduct: { id: string; clientId: string; tenantId: string | null; status: string };

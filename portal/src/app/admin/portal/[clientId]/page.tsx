@@ -476,6 +476,7 @@ export default async function AdminClientDetailPage(props: PageProps) {
                       id: invoiceRow.id,
                       status: invoiceRow.status,
                       hostInvoiceUrl: invoiceRow.hostInvoiceUrl,
+                      number: invoiceRow.number,
                       paymentChannel: invoiceRow.paymentChannel,
                       paymentReference: invoiceRow.paymentReference,
                     }
@@ -536,6 +537,8 @@ export default async function AdminClientDetailPage(props: PageProps) {
                       status: webQuoteRow.status,
                       amountCents: webQuoteRow.amountCents,
                       depositCents: webQuoteRow.depositCents,
+                      installmentPercents: webQuoteRow.installmentPercents,
+                      installmentsPaid: webQuoteRow.installmentsPaid,
                       currency: webQuoteRow.currency,
                       description: webQuoteRow.description,
                       monthlyCents: webQuoteRow.monthlyCents,

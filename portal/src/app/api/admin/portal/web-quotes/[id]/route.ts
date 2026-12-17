@@ -4,15 +4,17 @@ import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { authenticateAdminRequest } from '@/lib/operator-session';
 import { canEditWebQuote } from '@/lib/web-quotes';
 import { MAX_TRIAL_MONTHS, normalizeMonthlyCents } from '@/lib/custom-care-rules';
+import { installmentsError, MAX_INSTALLMENTS, resolveInstallments } from '@/lib/web-quote-installments';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
 const BodySchema = z.object({
   amountCents: z.number().int().nonnegative().optional(),
-  // WebQuote v2 — null explicitly clears a previously-set deposit
-  // (reverts to a single full-amount invoice); omitted leaves it as-is.
-  depositCents: z.number().int().positive().nullable().optional(),
+  // 17/12/2026 — el reparto en pagos por transferencia ([100] = pago único).
+  // Guardarlo borra el adelanto antiguo (depositCents): nunca conviven.
+  // Omitido, se conserva el que hubiera.
+  installmentPercents: z.array(z.number().int()).min(1).max(MAX_INSTALLMENTS).optional(),
   description: z.string().min(1).optional(),
     // 11/11/2026 — cuota mensual de mantenimiento (lib/custom-care.ts). null o
     // 0 = sin mantenimiento; se guarda como null, no existe una cuota de 0 €.
@@ -27,7 +29,7 @@ const BodySchema = z.object({
 /**
  * PATCH /api/admin/portal/web-quotes/[id]
  *
- * Edits the amount/description of a quote still in 'draft' or 'sent'.
+ * Edits the amount/description/payment split of a quote still in 'draft' or 'sent'.
  * No TOTP — editing doesn't commit anything by itself; re-sending after
  * an edit (POST .../send) is the compromising step and requires it.
  */
@@ -49,9 +51,21 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
   }
 
   const effectiveAmountCents = body.data.amountCents ?? webQuote.amountCents;
-  const effectiveDepositCents = body.data.depositCents !== undefined ? body.data.depositCents : webQuote.depositCents;
-  if (effectiveDepositCents !== null && effectiveDepositCents >= effectiveAmountCents) {
-    return NextResponse.json({ error: 'invalid_body', details: 'deposit_must_be_less_than_amount' }, { status: 400 });
+  const newPercents = body.data.installmentPercents;
+  const currentPercents = webQuote.installmentPercents ?? [];
+  if (newPercents !== undefined || currentPercents.length > 0) {
+    // Se revalida también al cambiar solo el importe: 50/25/25 de 2 céntimos
+    // dejaría pagos de 0 €.
+    if (installmentsError(effectiveAmountCents, newPercents ?? currentPercents)) {
+      return NextResponse.json({ error: 'invalid_installments' }, { status: 400 });
+    }
+  } else if (
+    webQuote.depositCents !== null &&
+    resolveInstallments({ ...webQuote, amountCents: effectiveAmountCents }).some((c) => c <= 0)
+  ) {
+    // Presupuesto anterior con adelanto en euros: el saldo tiene que seguir
+    // siendo positivo.
+    return NextResponse.json({ error: 'invalid_installments' }, { status: 400 });
   }
 
   const { operatorId } = auth;
@@ -59,6 +73,7 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
   const before = {
     amountCents: webQuote.amountCents,
     depositCents: webQuote.depositCents,
+    installmentPercents: webQuote.installmentPercents,
     description: webQuote.description,
     monthlyCents: webQuote.monthlyCents,
     monthlyStartsAfterMonths: webQuote.monthlyStartsAfterMonths,
@@ -68,7 +83,7 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
       where: { id: webQuote.id },
       data: {
         amountCents: effectiveAmountCents,
-        depositCents: effectiveDepositCents,
+        ...(newPercents !== undefined ? { installmentPercents: newPercents, depositCents: null } : {}),
         description: body.data.description ?? webQuote.description,
         ...(body.data.monthlyCents !== undefined ? { monthlyCents: normalizeMonthlyCents(body.data.monthlyCents) } : {}),
         ...(body.data.monthlyStartsAfterMonths !== undefined ? { monthlyStartsAfterMonths: body.data.monthlyStartsAfterMonths } : {}),
@@ -82,6 +97,7 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
         after: {
           amountCents: row.amountCents,
           depositCents: row.depositCents,
+          installmentPercents: row.installmentPercents,
           description: row.description,
           monthlyCents: row.monthlyCents,
           monthlyStartsAfterMonths: row.monthlyStartsAfterMonths,

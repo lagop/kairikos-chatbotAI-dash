@@ -367,6 +367,9 @@ async function createDraftInvoice(
   stripeCustomerId: string,
   metadata: Record<string, string>,
   requestOptions?: Stripe.RequestOptions,
+  // 17/12/2026 — pie impreso en la factura (PDF y página de Stripe). Las de
+  // presupuesto de web llevan ahí los datos de la transferencia.
+  footer?: string,
 ): Promise<Stripe.Invoice> {
   return stripe.invoices.create(
     {
@@ -375,6 +378,7 @@ async function createDraftInvoice(
       days_until_due: 14,
       auto_advance: false,
       metadata,
+      ...(footer ? { footer } : {}),
     },
     requestOptions,
   );
@@ -408,10 +412,12 @@ export async function createWebQuoteInvoice(params: {
   // 24 h, que es de sobra para esa carrera; un reintento días después de
   // un fallo real crea una factura nueva, que es lo correcto.
   idempotencyKey?: string;
+  /** 17/12/2026 — los datos de la transferencia (lib/web-transfer.ts). */
+  footer?: string;
 }): Promise<Stripe.Invoice> {
   const stripe = await getStripe();
   const key = (step: string) => (params.idempotencyKey ? { idempotencyKey: `${params.idempotencyKey}:${step}` } : undefined);
-  const draft = await createDraftInvoice(stripe, params.stripeCustomerId, params.metadata, key('draft'));
+  const draft = await createDraftInvoice(stripe, params.stripeCustomerId, params.metadata, key('draft'), params.footer);
   await stripe.invoiceItems.create(
     {
       customer: params.stripeCustomerId,
@@ -552,6 +558,13 @@ export async function voidWebQuoteInvoice(params: {
   return { ok: true };
 }
 
+/** Metadata de Stripe (siempre texto) → entero ≥ 1, o null. */
+function parsePositiveInt(value: string | undefined | null): number | null {
+  if (!value || !/^\d+$/.test(value)) return null;
+  const n = Number(value);
+  return n >= 1 ? n : null;
+}
+
 /**
  * `invoice.paid` — the single entrypoint that reacts to a WebQuote invoice
  * being paid, by any channel (online via Stripe, or manually via
@@ -562,9 +575,13 @@ export async function voidWebQuoteInvoice(params: {
  *     'deposit_paid' but deliberately does NOT touch ClientProduct — per
  *     the confirmed design, the product only becomes 'active' once the
  *     FULL amount is collected, not on the deposit alone.
+ *   - 'installment' (17/12/2026, pagos por transferencia): un pago
+ *     intermedio (el 2 de 3). Igual que 'deposit', pero desde
+ *     'invoiced_final'. Los dos anotan installmentsPaid con el
+ *     kairikos_installment de la factura.
  *   - 'final' | 'full' | absent (old invoices with no role metadata):
  *     unchanged v1 behavior — flips ClientProduct to 'active' and
- *     WebQuote to 'paid'.
+ *     WebQuote to 'paid' (y installmentsPaid = n, si la factura lo trae).
  * Doubly defensive either way: bails unless the ClientProduct is still
  * 'quote_pending' AND is actually a 'web' product, so this never touches
  * an unrelated ClientProduct if some future flow reuses the same
@@ -582,14 +599,33 @@ export async function activateClientProductFromWebQuotePayment(invoice: Stripe.I
   const webQuote = await prisma.webQuote.findUnique({ where: { clientProductId: cpId } });
   if (!webQuote) return;
 
-  const role = (invoice.metadata?.kairikos_invoice_role ?? 'full') as 'full' | 'deposit' | 'final';
+  const role = (invoice.metadata?.kairikos_invoice_role ?? 'full') as 'full' | 'deposit' | 'installment' | 'final';
+  // 17/12/2026 — pagos por transferencia: qué pago es esta factura y de
+  // cuántos. Ausentes en las facturas anteriores (adelanto + saldo).
+  const installment = parsePositiveInt(invoice.metadata?.kairikos_installment);
+  const installments = parsePositiveInt(invoice.metadata?.kairikos_installments);
 
-  if (role === 'deposit') {
-    if (webQuote.status !== 'invoiced_deposit') return;
+  // Un pago que no es el último: se apunta, pero la web NO se activa — solo
+  // se activa con el importe completo cobrado. 'deposit' es el primero (desde
+  // invoiced_deposit); 'installment', uno intermedio (desde invoiced_final).
+  if (role === 'deposit' || role === 'installment') {
+    const expectedStatus = role === 'deposit' ? 'invoiced_deposit' : 'invoiced_final';
+    if (webQuote.status !== expectedStatus) return;
+    const paidIndex =
+      installment ?? (role === 'deposit' ? 1 : Math.max(1, webQuote.installmentsPaid) + 1);
     await prisma.$transaction(async (tx) => {
-      await tx.webQuote.update({ where: { id: webQuote.id }, data: { status: 'deposit_paid' } });
+      await tx.webQuote.update({
+        where: { id: webQuote.id },
+        data: { status: 'deposit_paid', installmentsPaid: paidIndex },
+      });
       await tx.webQuoteAudit.create({
-        data: { webQuoteId: webQuote.id, action: 'deposit_paid', actorType: 'system', actorEmail: 'stripe:invoice.paid' },
+        data: {
+          webQuoteId: webQuote.id,
+          action: 'deposit_paid',
+          actorType: 'system',
+          actorEmail: 'stripe:invoice.paid',
+          metadata: { installment: paidIndex, installments },
+        },
       });
     });
     return;
@@ -623,9 +659,18 @@ export async function activateClientProductFromWebQuotePayment(invoice: Stripe.I
         actorId: 'stripe:invoice.paid',
       },
     });
-    await tx.webQuote.update({ where: { id: webQuote.id }, data: { status: 'paid' } });
+    await tx.webQuote.update({
+      where: { id: webQuote.id },
+      data: { status: 'paid', ...(installments ? { installmentsPaid: installments } : {}) },
+    });
     await tx.webQuoteAudit.create({
-      data: { webQuoteId: webQuote.id, action: 'paid', actorType: 'system', actorEmail: 'stripe:invoice.paid' },
+      data: {
+        webQuoteId: webQuote.id,
+        action: 'paid',
+        actorType: 'system',
+        actorEmail: 'stripe:invoice.paid',
+        ...(installments ? { metadata: { installment: installment ?? installments, installments } } : {}),
+      },
     });
     // 11/11/2026 — el presupuesto traía cuota de mantenimiento: queda como
     // oferta en la página de la web, y el cliente la activa guardando su

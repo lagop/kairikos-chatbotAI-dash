@@ -5,15 +5,32 @@ import { useRouter } from 'next/navigation';
 import { TotpStepUpModal } from '@/components/portal/TotpStepUpModal';
 import { MAX_TRIAL_MONTHS, maintenanceLine } from '@/lib/custom-care-rules';
 import { CareTierPresets } from '@/components/admin/CareTierPresets';
+import {
+  DEFAULT_INSTALLMENT_PERCENTS,
+  formatInstallmentPercents,
+  installmentHint,
+  installmentLabel,
+  installmentsError,
+  nextInstallmentIndex,
+  openInstallmentIndex,
+  parseInstallmentPercents,
+  paymentScheduleLine,
+  resolveInstallmentPercents,
+  resolveInstallments,
+  webQuoteStatusLabel,
+} from '@/lib/web-quote-installments';
 
 export interface WebQuoteData {
   id: string;
   status: string;
   amountCents: number;
-  // WebQuote v2 — optional operator-entered advance. Splits billing into
-  // a deposit invoice + a final-balance invoice instead of one invoice
-  // for the full amount. Null preserves the original single-payment flow.
+  // WebQuote v2 — adelanto en euros de los presupuestos anteriores al
+  // 17/12/2026; los nuevos usan installmentPercents (y esto queda a null).
   depositCents: number | null;
+  /** 17/12/2026 — reparto en pagos por transferencia, en % (vacío = el de antes). */
+  installmentPercents: number[];
+  /** Cuántos pagos se han cobrado ya. */
+  installmentsPaid: number;
   currency: string;
   description: string;
   /** 11/11/2026 — cuota de mantenimiento (lib/custom-care.ts); null = sin. */
@@ -28,6 +45,8 @@ export interface WebQuoteInvoiceData {
   id: string;
   status: string;
   hostInvoiceUrl: string | null;
+  /** 17/12/2026 — el número de factura, que el cliente pone como concepto. */
+  number: string | null;
   paymentChannel: string | null;
   paymentReference: string | null;
 }
@@ -47,7 +66,11 @@ const ERROR_LABEL: Record<string, string> = {
   quote_locked: 'El presupuesto ya no se puede editar en este estado.',
   not_accepted: 'El cliente todavía no aceptó el presupuesto.',
   not_invoiced: 'Todavía no se generó la factura.',
-  not_deposit_paid: 'El adelanto todavía no está pagado.',
+  not_deposit_paid: 'El pago anterior todavía no está cobrado.',
+  no_more_installments: 'Ya se facturaron todos los pagos de este presupuesto.',
+  invalid_installments:
+    'El reparto de pagos no vale: porcentajes enteros que sumen 100, de 1 a 4 pagos, y ninguno de 0 €.',
+  transfer_details_missing: 'Falta tu IBAN: ponlo en Configuración → Webs.',
   not_cancelled: 'El presupuesto no está cancelado.',
   cannot_cancel: 'El presupuesto ya no se puede cancelar (facturado o pagado).',
   cannot_void: 'Esta factura ya no se puede anular.',
@@ -83,17 +106,21 @@ interface StepUpPending {
   onCancel: () => void;
 }
 
-const STATUS_LABEL: Record<string, string> = {
-  draft: 'Borrador',
-  sent: 'Enviado al cliente',
-  accepted: 'Aceptado por el cliente',
-  invoiced: 'Facturado',
-  invoiced_deposit: 'Adelanto facturado',
-  deposit_paid: 'Adelanto pagado',
-  invoiced_final: 'Saldo final facturado',
-  paid: 'Pagado',
-  cancelled: 'Cancelado',
-};
+// 17/12/2026 — la etiqueta del estado sale de webQuoteStatusLabel
+// (lib/web-quote-installments.ts), que dice en qué pago va: «Pago 2 de 3
+// facturado», «Pago 1 de 3 recibido».
+
+const INSTALLMENT_PRESETS: { label: string; percents: readonly number[] }[] = [
+  { label: '50/25/25', percents: DEFAULT_INSTALLMENT_PERCENTS },
+  { label: '50/50', percents: [50, 50] },
+  { label: 'Pago único', percents: [100] },
+];
+
+/** Lo que el campo «Pagos» enseña al abrir el editor. */
+function initialPercentsText(webQuote: WebQuoteData | null): string {
+  if (!webQuote) return formatInstallmentPercents(DEFAULT_INSTALLMENT_PERCENTS);
+  return formatInstallmentPercents(resolveInstallmentPercents(webQuote));
+}
 
 const VOIDABLE_STATUSES = new Set(['invoiced', 'invoiced_deposit', 'invoiced_final']);
 
@@ -112,9 +139,7 @@ export function WebQuoteEditor({
   const [stepUp, setStepUp] = useState<StepUpPending | null>(null);
   const [editing, setEditing] = useState(!webQuote);
   const [amountEuros, setAmountEuros] = useState(webQuote ? (webQuote.amountCents / 100).toFixed(2) : '');
-  const [depositEuros, setDepositEuros] = useState(
-    webQuote?.depositCents != null ? (webQuote.depositCents / 100).toFixed(2) : '',
-  );
+  const [percentsText, setPercentsText] = useState(initialPercentsText(webQuote));
   const [description, setDescription] = useState(webQuote?.description ?? '');
   const [monthlyEuros, setMonthlyEuros] = useState(
     webQuote?.monthlyCents != null ? (webQuote.monthlyCents / 100).toFixed(2) : '',
@@ -157,13 +182,13 @@ export function WebQuoteEditor({
 
   async function saveDraft() {
     const amountCents = Math.round(parseFloat(amountEuros) * 100);
-    const depositCents = depositEuros.trim() ? Math.round(parseFloat(depositEuros) * 100) : null;
+    const installmentPercents = parseInstallmentPercents(percentsText);
     if (!Number.isFinite(amountCents) || amountCents < 0 || !description.trim()) {
       showToast({ kind: 'error', message: 'Completa el monto y la descripción.' });
       return;
     }
-    if (depositCents !== null && (!Number.isFinite(depositCents) || depositCents <= 0 || depositCents >= amountCents)) {
-      showToast({ kind: 'error', message: 'El adelanto debe ser mayor a 0 y menor al monto total.' });
+    if (!installmentPercents || installmentsError(amountCents, installmentPercents)) {
+      showToast({ kind: 'error', message: errorLabel('invalid_installments') });
       return;
     }
     // Vacía o 0 = sin mantenimiento (se guarda null).
@@ -183,7 +208,7 @@ export function WebQuoteEditor({
         ? await fetch(`/api/admin/portal/web-quotes/${webQuote.id}`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ amountCents, depositCents, description, monthlyCents, monthlyStartsAfterMonths }),
+            body: JSON.stringify({ amountCents, installmentPercents, description, monthlyCents, monthlyStartsAfterMonths }),
           })
         : await fetch('/api/admin/portal/web-quotes', {
             method: 'POST',
@@ -191,7 +216,7 @@ export function WebQuoteEditor({
             body: JSON.stringify({
               clientProductId,
               amountCents,
-              ...(depositCents !== null ? { depositCents } : {}),
+              installmentPercents,
               description,
               monthlyCents,
               monthlyStartsAfterMonths,
@@ -286,7 +311,7 @@ export function WebQuoteEditor({
       async (res) => {
         const body = await safeJson(res);
         if (res.ok) {
-          showToast({ kind: 'success', message: 'Factura del saldo final generada.' });
+          showToast({ kind: 'success', message: `Factura del ${nextLabel.toLowerCase()} generada.` });
           router.refresh();
         } else {
           showToast({ kind: 'error', message: errorLabel(body.error as string) });
@@ -338,6 +363,24 @@ export function WebQuoteEditor({
   }
 
   const status = webQuote?.status ?? 'none';
+  // 17/12/2026 — los pagos del presupuesto guardado (no del que se edita).
+  const installmentCount = webQuote ? resolveInstallments(webQuote).length : 1;
+  const paidCount = webQuote?.installmentsPaid ?? 0;
+  const openIndex = openInstallmentIndex(status, paidCount);
+  const nextIndex = nextInstallmentIndex(paidCount);
+  const nextLabel = installmentLabel(nextIndex, installmentCount);
+  const nextHint = installmentHint(nextIndex, installmentCount);
+
+  // Vista previa del reparto mientras se edita: lo que se facturará.
+  const previewAmountCents = Math.round(parseFloat(amountEuros) * 100);
+  const previewHasAmount = Number.isFinite(previewAmountCents) && previewAmountCents >= 0;
+  const previewPercents = parseInstallmentPercents(percentsText);
+  const previewValid =
+    previewHasAmount && previewPercents !== null && installmentsError(previewAmountCents, previewPercents) === null;
+  const previewCents =
+    previewValid && previewPercents
+      ? resolveInstallments({ amountCents: previewAmountCents, depositCents: null, installmentPercents: previewPercents })
+      : [];
 
   return (
     <section className="card space-y-4" aria-label="Presupuesto de web" data-testid="web-quote-editor">
@@ -345,7 +388,7 @@ export function WebQuoteEditor({
         <h2 className="text-lg font-semibold">Presupuesto</h2>
         {webQuote ? (
           <span className="rounded-full border border-kairikos-border bg-kairikos-surface2 px-3 py-1 text-xs text-kairikos-muted">
-            {STATUS_LABEL[status] ?? status}
+            {webQuoteStatusLabel(status, paidCount, installmentCount)}
           </span>
         ) : null}
       </div>
@@ -382,25 +425,53 @@ export function WebQuoteEditor({
             />
           </div>
           <div>
-            <label className="label" htmlFor="web-quote-deposit">
-              Adelanto (EUR, opcional)
+            <label className="label" htmlFor="web-quote-installments">
+              Pagos (% por pago)
             </label>
-            <input
-              id="web-quote-deposit"
-              type="number"
-              step="0.01"
-              min="0"
-              className="input w-40"
-              placeholder="Sin adelanto"
-              value={depositEuros}
-              onChange={(e) => setDepositEuros(e.target.value)}
-              data-testid="web-quote-deposit-input"
-            />
-            {depositEuros.trim() && Number.isFinite(parseFloat(amountEuros)) && Number.isFinite(parseFloat(depositEuros)) ? (
-              <p className="mt-1 text-xs text-kairikos-muted" data-testid="web-quote-final-preview">
-                Saldo final: {formatPrice(Math.round((parseFloat(amountEuros) - parseFloat(depositEuros)) * 100), 'eur')}
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                id="web-quote-installments"
+                type="text"
+                className="input w-40"
+                placeholder="50/25/25"
+                value={percentsText}
+                onChange={(e) => setPercentsText(e.target.value)}
+                data-testid="web-quote-installments-input"
+              />
+              {INSTALLMENT_PRESETS.map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  className="btn-ghost text-xs"
+                  onClick={() => setPercentsText(formatInstallmentPercents(preset.percents))}
+                  data-testid={`web-quote-installments-preset-${preset.percents.join('-')}`}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+            {previewValid ? (
+              <ul className="mt-1 space-y-0.5 text-xs text-kairikos-muted" data-testid="web-quote-installments-preview">
+                {previewCents.map((cents, i) => {
+                  const hint = installmentHint(i + 1, previewCents.length);
+                  return (
+                    <li key={i}>
+                      {installmentLabel(i + 1, previewCents.length)}
+                      {hint ? ` (${hint})` : ''}: {previewPercents?.[i]} % · {formatPrice(cents, 'eur')}
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : !previewHasAmount ? (
+              <p className="mt-1 text-xs text-kairikos-muted">Pon el monto para ver cuánto es cada pago.</p>
+            ) : (
+              <p className="mt-1 text-xs text-kairikos-danger" data-testid="web-quote-installments-invalid">
+                Porcentajes enteros separados por «/» que sumen 100, de 1 a 4 pagos (p. ej. 50/25/25), sin ningún pago de 0 €.
               </p>
-            ) : null}
+            )}
+            <p className="mt-1 text-xs text-kairikos-muted">
+              Cada pago es una factura aparte; el cliente paga por transferencia y tú marcas cada una como cobrada.
+            </p>
           </div>
           <CareTierPresets
             testIdPrefix="web-quote"
@@ -493,12 +564,9 @@ export function WebQuoteEditor({
           <div>
             <p className="text-2xl font-semibold">{formatPrice(webQuote.amountCents, webQuote.currency)}</p>
             <p className="mt-1 text-sm text-kairikos-muted">{webQuote.description}</p>
-            {webQuote.depositCents != null ? (
-              <p className="mt-1 text-xs text-kairikos-muted" data-testid="web-quote-deposit-breakdown">
-                Adelanto: {formatPrice(webQuote.depositCents, webQuote.currency)} · Saldo final:{' '}
-                {formatPrice(webQuote.amountCents - webQuote.depositCents, webQuote.currency)}
-              </p>
-            ) : null}
+            <p className="mt-1 text-xs text-kairikos-muted" data-testid="web-quote-installments-schedule">
+              {paymentScheduleLine(webQuote)}
+            </p>
             <p className="mt-1 text-xs text-kairikos-muted" data-testid="web-quote-maintenance">
               {maintenanceLine(webQuote.monthlyCents, webQuote.monthlyStartsAfterMonths, webQuote.currency)}
             </p>
@@ -545,8 +613,8 @@ export function WebQuoteEditor({
                 >
                   {busyKey === 'generate-invoice'
                     ? 'Generando…'
-                    : webQuote.depositCents != null
-                      ? 'Generar factura del adelanto'
+                    : installmentCount > 1
+                      ? `Generar factura del pago 1 de ${installmentCount}`
                       : 'Generar factura'}
                 </button>
               ) : null}
@@ -558,7 +626,9 @@ export function WebQuoteEditor({
                   onClick={generateFinalInvoice}
                   data-testid="web-quote-generate-final-invoice"
                 >
-                  {busyKey === 'generate-final-invoice' ? 'Generando…' : 'Generar factura final'}
+                  {busyKey === 'generate-final-invoice'
+                    ? 'Generando…'
+                    : `Generar factura del ${nextLabel.toLowerCase()}${nextHint ? ` (${nextHint})` : ''}`}
                 </button>
               ) : null}
               {status === 'draft' || status === 'sent' || status === 'accepted' ? (
@@ -593,10 +663,11 @@ export function WebQuoteEditor({
                   Ver factura en Stripe →
                 </a>
               ) : null}
-              <p className="text-sm font-semibold">
-                Marcar{' '}
-                {status === 'invoiced_deposit' ? 'el adelanto' : status === 'invoiced_final' ? 'el saldo final' : ''} como
-                pagada por transferencia o efectivo
+              <p className="text-sm font-semibold" data-testid="web-quote-mark-paid-heading">
+                {openIndex && installmentCount > 1
+                  ? `Marcar el ${installmentLabel(openIndex, installmentCount).toLowerCase()} como cobrado`
+                  : 'Marcar la factura como cobrada'}
+                {invoice?.number ? ` (factura ${invoice.number})` : ''} — transferencia o efectivo
               </p>
               <div className="flex flex-wrap items-end gap-3">
                 <div>
@@ -643,7 +714,9 @@ export function WebQuoteEditor({
 
           {status === 'deposit_paid' ? (
             <p className="text-sm text-kairikos-muted" data-testid="web-quote-deposit-paid-note">
-              Adelanto pagado ✓ — listo para generar la factura del saldo final.
+              {installmentLabel(Math.max(1, paidCount), installmentCount)} recibido ✓ — listo para generar la factura del{' '}
+              {nextLabel.toLowerCase()}
+              {nextHint ? ` (${nextHint})` : ''}.
             </p>
           ) : null}
 

@@ -3,13 +3,24 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { maintenanceLine } from '@/lib/custom-care-rules';
+import {
+  installmentHint,
+  installmentLabel,
+  nextInstallmentIndex,
+  openInstallmentIndex,
+  resolveInstallmentPercents,
+  resolveInstallments,
+} from '@/lib/web-quote-installments';
 
 export interface ClientWebQuoteData {
   status: string;
   amountCents: number;
-  // WebQuote v2 — optional advance the operator configured. Null means
-  // the single-payment flow, unchanged from v1.
+  // WebQuote v2 — adelanto en euros de los presupuestos anteriores al
+  // 17/12/2026. Los nuevos usan installmentPercents.
   depositCents: number | null;
+  /** 17/12/2026 — reparto en pagos por transferencia (vacío = el de antes). */
+  installmentPercents: number[];
+  installmentsPaid: number;
   currency: string;
   description: string;
   /** 11/11/2026 — cuota de mantenimiento; null = sin mantenimiento. */
@@ -19,6 +30,15 @@ export interface ClientWebQuoteData {
 
 export interface ClientWebQuoteInvoiceData {
   hostInvoiceUrl: string | null;
+  /** 17/12/2026 — el PDF y el número (el concepto de la transferencia). */
+  invoicePdfUrl: string | null;
+  number: string | null;
+}
+
+/** La cuenta a la que se transfiere, con el IBAN ya en grupos de 4. */
+export interface ClientWebTransferData {
+  holder: string;
+  iban: string;
 }
 
 // =============================================================================
@@ -39,19 +59,26 @@ function formatPrice(cents: number, currency: string): string {
   return new Intl.NumberFormat('es-ES', { style: 'currency', currency }).format(cents / 100);
 }
 
+// 17/12/2026 — Web Premium se paga por transferencia (decisión del
+// 20/11/2026): la tarjeta ya no ofrece «Pagar factura» con tarjeta ni remite
+// a soporte para transferir; da los datos de la transferencia y el concepto,
+// y enlaza el PDF de la factura.
 function InvoicedAmount({
   amountCents,
   currency,
   description,
   label,
   invoice,
+  transfer,
 }: {
   amountCents: number;
   currency: string;
   description: string;
   label: string | null;
   invoice: ClientWebQuoteInvoiceData | null;
+  transfer: ClientWebTransferData | null;
 }) {
+  const invoiceUrl = invoice?.invoicePdfUrl ?? invoice?.hostInvoiceUrl ?? null;
   return (
     <>
       <p className="text-2xl font-semibold">
@@ -59,15 +86,34 @@ function InvoicedAmount({
         {formatPrice(amountCents, currency)}
       </p>
       <p className="text-sm text-kairikos-text">{description}</p>
-      {invoice?.hostInvoiceUrl ? (
-        <a href={invoice.hostInvoiceUrl} target="_blank" rel="noreferrer" className="btn-primary inline-block" data-testid="web-quote-card-pay-link">
-          Pagar factura →
+      {transfer ? (
+        <div className="space-y-1 rounded-lg border border-kairikos-border bg-kairikos-surface2 p-3 text-sm" data-testid="web-quote-card-transfer">
+          <p className="font-semibold">Págala por transferencia</p>
+          <p>
+            <span className="text-kairikos-muted">Titular:</span> {transfer.holder}
+          </p>
+          <p>
+            <span className="text-kairikos-muted">IBAN:</span> <span className="font-mono">{transfer.iban}</span>
+          </p>
+          <p>
+            <span className="text-kairikos-muted">Importe:</span> {formatPrice(amountCents, currency)}
+          </p>
+          <p>
+            <span className="text-kairikos-muted">Concepto:</span> {invoice?.number ?? 'el número de la factura'}
+          </p>
+        </div>
+      ) : (
+        <p className="text-sm text-kairikos-muted">Te hemos enviado por correo los datos para pagarla por transferencia.</p>
+      )}
+      {invoiceUrl ? (
+        <a href={invoiceUrl} target="_blank" rel="noreferrer" className="btn-ghost inline-block" data-testid="web-quote-card-invoice-link">
+          Ver factura (PDF) →
         </a>
       ) : null}
       <p className="text-xs text-kairikos-muted">
-        ¿Prefieres pagar por transferencia o efectivo?{' '}
+        Cuando recibamos la transferencia, la verás aquí como pagada. ¿Alguna duda?{' '}
         <a href="/portal/support" className="underline hover:text-kairikos-text">
-          Contáctanos
+          Escríbenos
         </a>
         .
       </p>
@@ -79,10 +125,12 @@ export function WebQuoteCard({
   clientProductId,
   webQuote,
   invoice,
+  transfer,
 }: {
   clientProductId: string;
   webQuote: ClientWebQuoteData | null;
   invoice: ClientWebQuoteInvoiceData | null;
+  transfer: ClientWebTransferData | null;
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -111,6 +159,16 @@ export function WebQuoteCard({
   }
 
   const status = webQuote && webQuote.status !== 'cancelled' ? webQuote.status : 'waiting';
+  const installments = webQuote ? resolveInstallments(webQuote) : [];
+  const percents = webQuote ? resolveInstallmentPercents(webQuote) : [];
+  const count = installments.length;
+  const openIndex = webQuote ? openInstallmentIndex(status, webQuote.installmentsPaid) : null;
+  const openLabel =
+    openIndex && count > 1
+      ? [installmentLabel(openIndex, count), installmentHint(openIndex, count)].filter(Boolean).join(', ')
+      : null;
+  const nextIndex = webQuote ? nextInstallmentIndex(webQuote.installmentsPaid) : 0;
+  const nextHint = installmentHint(nextIndex, count);
 
   return (
     <section className="card space-y-3" aria-label="Estado del presupuesto" data-testid="web-quote-card" data-status={status}>
@@ -126,12 +184,25 @@ export function WebQuoteCard({
         <>
           <p className="text-2xl font-semibold">{formatPrice(webQuote.amountCents, webQuote.currency)}</p>
           <p className="text-sm text-kairikos-text">{webQuote.description}</p>
-          {webQuote.depositCents != null ? (
-            <p className="text-xs text-kairikos-muted" data-testid="web-quote-card-deposit-breakdown">
-              Adelanto: {formatPrice(webQuote.depositCents, webQuote.currency)} · Saldo final:{' '}
-              {formatPrice(webQuote.amountCents - webQuote.depositCents, webQuote.currency)}
-            </p>
-          ) : null}
+          <div className="text-sm text-kairikos-text" data-testid="web-quote-card-schedule">
+            {count === 1 ? (
+              <p>Un solo pago por transferencia al aceptar.</p>
+            ) : (
+              <>
+                <p>Se paga por transferencia, en {count} pagos:</p>
+                <ul className="mt-1 list-disc pl-5">
+                  {installments.map((cents, i) => {
+                    const hint = installmentHint(i + 1, count);
+                    return (
+                      <li key={i}>
+                        {percents[i]} %{hint ? ` ${hint}` : ''}: {formatPrice(cents, webQuote.currency)}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </>
+            )}
+          </div>
           <p className="text-sm text-kairikos-text" data-testid="web-quote-card-maintenance">
             {maintenanceLine(webQuote.monthlyCents, webQuote.monthlyStartsAfterMonths, webQuote.currency)}
           </p>
@@ -158,40 +229,22 @@ export function WebQuoteCard({
         </p>
       ) : null}
 
-      {status === 'invoiced' && webQuote ? (
+      {openIndex && webQuote && installments[openIndex - 1] !== undefined ? (
         <InvoicedAmount
-          amountCents={webQuote.amountCents}
+          amountCents={installments[openIndex - 1]}
           currency={webQuote.currency}
           description={webQuote.description}
-          label={null}
+          label={openLabel}
           invoice={invoice}
+          transfer={transfer}
         />
       ) : null}
 
-      {status === 'invoiced_deposit' && webQuote && webQuote.depositCents != null ? (
-        <InvoicedAmount
-          amountCents={webQuote.depositCents}
-          currency={webQuote.currency}
-          description={webQuote.description}
-          label="Adelanto"
-          invoice={invoice}
-        />
-      ) : null}
-
-      {status === 'deposit_paid' ? (
+      {status === 'deposit_paid' && webQuote ? (
         <p className="text-sm text-kairikos-muted" data-testid="web-quote-card-deposit-paid">
-          Adelanto recibido — estamos preparando la factura del saldo final.
+          {installmentLabel(Math.max(1, webQuote.installmentsPaid), count)} recibido. Te enviaremos la factura del
+          siguiente pago{nextHint ? ` ${nextHint}` : ''}.
         </p>
-      ) : null}
-
-      {status === 'invoiced_final' && webQuote && webQuote.depositCents != null ? (
-        <InvoicedAmount
-          amountCents={webQuote.amountCents - webQuote.depositCents}
-          currency={webQuote.currency}
-          description={webQuote.description}
-          label="Saldo final"
-          invoice={invoice}
-        />
       ) : null}
 
       {status === 'paid' ? (
