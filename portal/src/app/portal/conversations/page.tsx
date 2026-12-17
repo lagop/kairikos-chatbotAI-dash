@@ -14,6 +14,7 @@ import { HandoffInbox, type HandoffInboxRow } from '@/components/portal/HandoffI
 import { handoffState } from '@/lib/chatbot-handoff';
 import { ConversationsExport } from '@/components/portal/ConversationsExport';
 import { conversationChannelLabel } from '@/lib/conversation-channel';
+import { conversationOutcomeLabel } from '@/lib/conversation-outcome';
 
 export const metadata: Metadata = {
   title: 'Conversaciones',
@@ -23,16 +24,11 @@ export const metadata: Metadata = {
 };
 
 
-const OUTCOME_LABEL: Record<string, string> = {
-  resolved: 'Resuelta',
-  escalated: 'Derivada',
-  abandoned: 'Abandonada',
-};
-
 const OUTCOME_PILL: Record<string, string> = {
   resolved: 'pill-success',
   escalated: 'pill-warning',
   abandoned: 'pill-muted',
+  fallback: 'pill-warning',
 };
 
 // Hora de Madrid, no la del proceso: en la VPS el servidor va en UTC, y sin
@@ -246,9 +242,9 @@ export default async function ConversationsPage(
                         data-testid="conversation-outcome"
                       >
                         {c.outcome === 'escalated' ? (
-                          <span data-testid="escalated-badge">{OUTCOME_LABEL[c.outcome] ?? c.outcome}</span>
+                          <span data-testid="escalated-badge">{conversationOutcomeLabel(c.outcome)}</span>
                         ) : (
-                          (OUTCOME_LABEL[c.outcome] ?? c.outcome)
+                          conversationOutcomeLabel(c.outcome)
                         )}
                       </span>
                     </td>

@@ -9,6 +9,7 @@ import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { HandoffReplyPanel } from '@/components/portal/HandoffReplyPanel';
 import { handoffState, isHandoffChannel, type HandoffState } from '@/lib/chatbot-handoff';
 import { conversationChannelLabel } from '@/lib/conversation-channel';
+import { conversationOutcomeLabel } from '@/lib/conversation-outcome';
 
 interface PageProps {
   params: Promise<{ id: string }>;
@@ -37,12 +38,6 @@ const CONSENT_FMT = new Intl.DateTimeFormat('es-ES', {
   timeZone: 'Europe/Madrid',
   timeZoneName: 'short',
 });
-
-const OUTCOME_LABEL: Record<string, string> = {
-  resolved: 'Resuelta',
-  escalated: 'Derivada',
-  abandoned: 'Abandonada',
-};
 
 export async function generateMetadata(props: PageProps): Promise<Metadata> {
   const params = await props.params;
@@ -112,7 +107,7 @@ export default async function ConversationDetailPage(props: PageProps) {
       <PageHeading
         eyebrow="Conversación"
         title={DATE_FMT.format(new Date(conversation.startedAt))}
-        description={`Canal: ${conversationChannelLabel(conversation.channel)} · Resultado: ${OUTCOME_LABEL[conversation.outcome] ?? conversation.outcome}`}
+        description={`Canal: ${conversationChannelLabel(conversation.channel)} · Resultado: ${conversationOutcomeLabel(conversation.outcome)}`}
       />
 
       {/* Widget v2 (25/11/2026) — el visitante dejó sus datos marcando la
