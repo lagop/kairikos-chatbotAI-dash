@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { escapeCsvValue } from './lead-export';
 import { toWebStream } from './web-stream';
+import { conversationOutcomeLabel } from './conversation-outcome';
 import type { ExportFormat } from './client-data-audit';
 
 // =============================================================================
@@ -42,14 +43,6 @@ const CHANNEL_LABEL: Record<string, string> = {
   telegram: 'Telegram',
   messenger: 'Messenger',
   instagram: 'Instagram',
-};
-
-const OUTCOME_LABEL: Record<string, string> = {
-  resolved: 'Resuelta',
-  escalated: 'Derivada',
-  abandoned: 'Abandonada',
-  fallback: 'Sin respuesta del bot',
-  unknown: 'Sin resultado',
 };
 
 /** Quién habla en un turno, en palabras del cliente. */
@@ -178,7 +171,7 @@ function channelLabel(channel: string | null): string {
 
 function outcomeLabel(outcome: string | null): string {
   if (!outcome) return 'En curso';
-  return OUTCOME_LABEL[outcome] ?? outcome;
+  return conversationOutcomeLabel(outcome);
 }
 
 /** Las filas CSV de una conversación: una por turno, o una sola sin turno. */
