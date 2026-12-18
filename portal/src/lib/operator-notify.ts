@@ -105,7 +105,8 @@ export type NotificationKind =
   | 'chat-retention-short'
   // 26/11/2026 — la baja automática de los datos de un cliente se ha parado
   // en algo que el cron no resuelve solo (lib/client-data-exit-auto.ts).
-  | 'client-data-exit';
+  | 'client-data-exit'
+  | 'email-undelivered';
 
 export const ALLOWED_KINDS: ReadonlySet<NotificationKind> = new Set([
   'stuck',
@@ -122,6 +123,7 @@ export const ALLOWED_KINDS: ReadonlySet<NotificationKind> = new Set([
   'premium-quote',
   'chat-retention-short',
   'client-data-exit',
+  'email-undelivered',
 ]);
 
 // Severity → NotificationKind. Used by review-overdue/fire so the route
@@ -337,6 +339,46 @@ export function renderUsageSpike(ctx: UsageSpikeContext): { subject: string; tex
      <p style="margin: 24px 0;">${portalLink(ctx.portalUrl, 'Abrir la cola de recall')}</p>`,
   );
   return { subject, text, html };
+}
+
+// ----- email-undelivered ----------------------------------------------------
+
+export interface EmailUndeliveredContext {
+  /** Null = la dirección es de alguien del equipo. */
+  clientId: string | null;
+  clientName: string | null;
+  email: string;
+  kind: 'bounced' | 'suppressed' | 'complained' | 'transient';
+  reason: string | null;
+}
+
+export const EMAIL_PROBLEM_LABEL: Record<EmailUndeliveredContext['kind'], string> = {
+  bounced: 'el servidor de destino rechazó el correo',
+  suppressed: 'Resend tiene bloqueada la dirección y descarta lo que se le envía',
+  complained: 'marcó un correo como spam y Resend deja de enviarle',
+  transient: 'el correo ha rebotado de forma temporal (por ejemplo, buzón lleno)',
+};
+
+export function renderEmailUndelivered(ctx: EmailUndeliveredContext): { subject: string; text: string; html: string } {
+  const who = ctx.clientName ?? 'el equipo';
+  const url = ctx.clientId ? `${PORTAL_BASE_URL}/admin/portal/${ctx.clientId}` : `${PORTAL_BASE_URL}/admin/portal/settings/alerts`;
+  const what = `Los correos a ${ctx.email} (${who}) no llegan: ${EMAIL_PROBLEM_LABEL[ctx.kind]}.`;
+  const impact = 'Mientras siga así, esa dirección no recibe ningún aviso del portal.';
+  const action =
+    ctx.kind === 'complained'
+      ? 'Acción: habla con esa persona antes de volver a escribirle. Si quiere los avisos, quita la dirección de resend.com → Emails → Suppressions.'
+      : 'Acción: comprueba la dirección. Si está mal, corrígela en el portal. Si está bien y el buzón ya funciona, quítala de resend.com → Emails → Suppressions.';
+  return {
+    subject: `[Kairikos] No llegan los correos a ${who}`,
+    text: ['Hola,', '', what, impact, ...(ctx.reason ? ['', `Detalle: ${ctx.reason}`] : []), '', action, `Portal: ${url}`, '', '— Kairikos Ops'].join('\n'),
+    html: renderShell(
+      'Correos que no llegan',
+      `<p>${escapeHtml(what)} <strong>${impact}</strong></p>
+     ${ctx.reason ? `<p style="color: #6b7280; font-size: 13px;">Detalle: ${escapeHtml(ctx.reason)}</p>` : ''}
+     <p>${escapeHtml(action)}</p>
+     <p style="margin: 24px 0;">${portalLink(url, 'Abrir en el portal')}</p>`,
+    ),
+  };
 }
 
 // ----- connection-lost ------------------------------------------------------
