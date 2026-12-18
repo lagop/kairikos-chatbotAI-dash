@@ -5,6 +5,7 @@ import { formatBookingSlotLabel } from './booking-labels';
 import { isHandoffChannel, parseRecipient } from './chatbot-handoff';
 import { canTransitionBooking, syncDecisionToCalendar } from './chatbot-bookings';
 import { sendBookingRequestEmail } from './booking-request-email';
+import { omitPersonalDataInEmails } from './health-privacy';
 
 // =============================================================================
 // Citas (04/12/2026, después de la fase C): la persona cancela su cita desde
@@ -334,6 +335,7 @@ async function notifyBusinessOfCancellation(
       conversationId: vars.conversationId ?? '',  // vacío: el correo omite el enlace
       calendarEventCreated: vars.hadCalendarEvent,
       cancelledByCustomer: true,
+      omitPersonalData: await omitPersonalDataInEmails(prisma, vars.clientId),
       calendarEventDeleted: vars.calendarEventDeleted,
     });
     if (!result.ok) {

@@ -38,6 +38,7 @@ vi.mock('@/lib/prisma', () => ({
     lead: { findFirst: (...args: unknown[]) => mockState.leadFindFirst(...args) },
     chatbotClient: { findUnique: (...args: unknown[]) => mockState.chatbotClientFindUnique(...args) },
     leadQualificationProfile: { findUnique: (...args: unknown[]) => mockState.leadQualificationProfileFindUnique(...args) },
+    chatbotConfigStep: { findMany: async () => [{ payload: { vertical: 'otro', nombre_comercial: 'Peluquería Aurora' } }] },
   },
 }));
 
@@ -269,6 +270,8 @@ describe('POST /api/internal/leads', () => {
         score: 80,
         scoreReason: 'Pide precio exacto y disponibilidad esta semana.',
         channel: 'telegram',
+        leadId: expect.any(String),
+        omitPersonalData: false,
       }),
     );
   });

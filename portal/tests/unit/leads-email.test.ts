@@ -28,6 +28,7 @@ const VARS = {
   score: 78,
   scoreReason: 'Pregunta precio exacto y quiere cita esta semana.',
   channel: 'whatsapp',
+  omitPersonalData: false,
 };
 
 describe('sendNewLeadEmail — skip branches', () => {

@@ -29,6 +29,8 @@ import { notifyFromAddress } from './email-sender';
 const FROM_ADDRESS = notifyFromAddress();
 const PORTAL_BASE_URL = process.env.NEXT_PUBLIC_PORTAL_URL ?? 'https://portal.kairikos.com';
 
+const PRIVACY_NOTE = 'Por privacidad, este correo no incluye datos de la persona ni lo que ha escrito.';
+
 const CHANNEL_LABEL: Record<string, string> = {
   web: 'el chat de tu web',
   telegram: 'Telegram',
@@ -66,6 +68,9 @@ export interface SendHandoffAlertEmailInput {
   lastMessage: string;
   /** Por qué escaló, en las palabras del modelo. Puede no venir. */
   reason: string | null;
+  /** Negocio de salud: el correo avisa y enlaza, sin copiar nada de la
+   *  persona (health-privacy.ts). Obligatorio: quien llama lo decide. */
+  omitPersonalData: boolean;
 }
 
 function trim(value: string, max: number): string {
@@ -80,6 +85,7 @@ export function buildHandoffAlertEmail(
   const url = `${PORTAL_BASE_URL}/portal/conversations/${vars.conversationId}`;
   const canReply = REPLYABLE_CHANNELS.includes(vars.channel);
   const message = trim(vars.lastMessage, 300);
+  // El motivo lo redacta el modelo a partir de lo que leyó: también es dato.
   const reason = vars.reason ? trim(vars.reason, 200) : null;
 
   const subject = `Alguien espera respuesta en ${channelLabel}`;
@@ -94,8 +100,9 @@ export function buildHandoffAlertEmail(
     '',
     `El chatbot ha derivado una conversación de ${channelLabel} porque no supo resolverla.`,
     '',
-    `Lo último que te escribieron: «${message}»`,
-    ...(reason ? [`Motivo: ${reason}`] : []),
+    ...(vars.omitPersonalData
+      ? [PRIVACY_NOTE]
+      : [`Lo último que te escribieron: «${message}»`, ...(reason ? [`Motivo: ${reason}`] : [])]),
     '',
     action,
     '',
@@ -107,8 +114,12 @@ export function buildHandoffAlertEmail(
   const html = [
     `<p>Hola ${escapeHtml(vars.businessName)},</p>`,
     `<p>El chatbot ha derivado una conversación de <strong>${escapeHtml(channelLabel)}</strong> porque no supo resolverla.</p>`,
-    `<p>Lo último que te escribieron:<br><em>«${escapeHtml(message)}»</em></p>`,
-    ...(reason ? [`<p>Motivo: ${escapeHtml(reason)}</p>`] : []),
+    ...(vars.omitPersonalData
+      ? [`<p>${PRIVACY_NOTE}</p>`]
+      : [
+          `<p>Lo último que te escribieron:<br><em>«${escapeHtml(message)}»</em></p>`,
+          ...(reason ? [`<p>Motivo: ${escapeHtml(reason)}</p>`] : []),
+        ]),
     `<p>${escapeHtml(action)}</p>`,
     `<p><a href="${escapeHtml(url)}">Ver la conversación en el portal</a></p>`,
     '<p>— Kairikos</p>',
@@ -163,13 +174,16 @@ export interface SendWidgetContactEmailInput {
   /** Un email o un teléfono, sin interpretar: se enseña tal cual. */
   contact: string;
   lastMessage: string;
+  /** Negocio de salud: el correo avisa y enlaza, sin copiar nada de la
+   *  persona (health-privacy.ts). Obligatorio: quien llama lo decide. */
+  omitPersonalData: boolean;
 }
 
 export function buildWidgetContactEmail(
   vars: Omit<SendWidgetContactEmailInput, 'to'>,
 ): { subject: string; text: string; html: string } {
   const url = `${PORTAL_BASE_URL}/portal/conversations/${vars.conversationId}`;
-  const name = vars.visitorName ? trim(vars.visitorName, 80) : null;
+  const name = vars.visitorName && !vars.omitPersonalData ? trim(vars.visitorName, 80) : null;
   const contact = trim(vars.contact, 120);
   const message = trim(vars.lastMessage, 300);
   const quien = name ?? 'Alguien';
@@ -183,9 +197,9 @@ export function buildWidgetContactEmail(
     '',
     `${quien} escribió en el chat de tu web, el bot no supo resolverlo y dejó cómo localizarle.`,
     '',
-    `Contacto: ${contact}`,
-    ...(name ? [`Nombre: ${name}`] : []),
-    `Lo que preguntaba: «${message}»`,
+    ...(vars.omitPersonalData
+      ? ['Su contacto y lo que preguntaba están en la conversación.', PRIVACY_NOTE]
+      : [`Contacto: ${contact}`, ...(name ? [`Nombre: ${name}`] : []), `Lo que preguntaba: «${message}»`]),
     '',
     'Escríbele tú: por el chat de la web no se le puede responder, porque ya cerró la página.',
     '',
@@ -197,9 +211,13 @@ export function buildWidgetContactEmail(
   const html = [
     `<p>Hola ${escapeHtml(vars.businessName)},</p>`,
     `<p>${escapeHtml(quien)} escribió en el chat de tu web, el bot no supo resolverlo y dejó cómo localizarle.</p>`,
-    `<p><strong>Contacto:</strong> ${escapeHtml(contact)}</p>`,
-    ...(name ? [`<p><strong>Nombre:</strong> ${escapeHtml(name)}</p>`] : []),
-    `<p>Lo que preguntaba:<br><em>«${escapeHtml(message)}»</em></p>`,
+    ...(vars.omitPersonalData
+      ? [`<p>Su contacto y lo que preguntaba están en la conversación.<br>${PRIVACY_NOTE}</p>`]
+      : [
+          `<p><strong>Contacto:</strong> ${escapeHtml(contact)}</p>`,
+          ...(name ? [`<p><strong>Nombre:</strong> ${escapeHtml(name)}</p>`] : []),
+          `<p>Lo que preguntaba:<br><em>«${escapeHtml(message)}»</em></p>`,
+        ]),
     '<p>Escríbele tú: por el chat de la web no se le puede responder, porque ya cerró la página.</p>',
     `<p><a href="${escapeHtml(url)}">Ver la conversación en el portal</a></p>`,
     '<p>— Kairikos</p>',

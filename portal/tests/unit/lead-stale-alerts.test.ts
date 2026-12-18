@@ -32,6 +32,7 @@ const prismaState = {
   leadUpdateMany: vi.fn(),
   clientFindUnique: vi.fn(),
   profileFindUnique: vi.fn(),
+  configStepFindMany: vi.fn(),
 };
 
 const prismaMock = {
@@ -41,6 +42,7 @@ const prismaMock = {
   },
   chatbotClient: { findUnique: (...a: unknown[]) => prismaState.clientFindUnique(...a) },
   leadQualificationProfile: { findUnique: (...a: unknown[]) => prismaState.profileFindUnique(...a) },
+  chatbotConfigStep: { findMany: (...a: unknown[]) => prismaState.configStepFindMany(...a) },
 } as unknown as Parameters<typeof sweepStaleLeadAlerts>[0];
 
 function lead(over: Record<string, unknown> = {}) {
@@ -65,6 +67,7 @@ beforeEach(() => {
     email: 'aurora@example.com', name: 'Aurora', companyName: 'Peluquería Aurora',
   });
   prismaState.profileFindUnique.mockReset().mockResolvedValue(null);
+  prismaState.configStepFindMany.mockReset().mockResolvedValue([{ payload: { vertical: 'otro', nombre_comercial: 'Peluquería Aurora' } }]);
   mockState.sendStaleLeadEmail.mockReset().mockResolvedValue({ ok: true, messageId: 'm1' });
   mockState.logError.mockReset();
 });
@@ -137,6 +140,16 @@ describe('sweepStaleLeadAlerts — cómo avisa', () => {
     const primerCorreo = mockState.sendStaleLeadEmail.mock.calls[0][0];
     expect(primerCorreo.leads).toHaveLength(2);
     expect(primerCorreo.leads[0]).toMatchObject({ status: 'nuevo', days: 5, thresholdDays: 2 });
+  });
+
+  it('en una clínica pide el correo sin datos; en una peluquería, con datos', async () => {
+    prismaState.leadFindMany.mockResolvedValue([lead()]);
+    await sweepStaleLeadAlerts(prismaMock, NOW);
+    expect(mockState.sendStaleLeadEmail.mock.calls[0][0].omitPersonalData).toBe(false);
+
+    prismaState.configStepFindMany.mockResolvedValue([{ payload: { vertical: 'clinica' } }]);
+    await sweepStaleLeadAlerts(prismaMock, NOW);
+    expect(mockState.sendStaleLeadEmail.mock.calls[1][0].omitPersonalData).toBe(true);
   });
 
   it('prefiere el email de aviso configurado sobre el de la cuenta', async () => {

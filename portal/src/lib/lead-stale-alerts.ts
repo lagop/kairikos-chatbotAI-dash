@@ -3,6 +3,7 @@ import type { PrismaClient } from '@prisma/client';
 import { isStuck, stuckThresholdDays, LEADS_AWAITING_CLIENT_WHERE } from './leads';
 import { LEADS_ENTITLEMENT_WHERE } from './lead-entitlement';
 import { sendStaleLeadEmail } from './leads-email';
+import { omitPersonalDataInEmails } from './health-privacy';
 import { logError } from './observability';
 
 // =============================================================================
@@ -110,6 +111,7 @@ export async function sweepStaleLeadAlerts(
     const result = await sendStaleLeadEmail({
       to,
       businessName: client.companyName ?? client.name,
+      omitPersonalData: await omitPersonalDataInEmails(prisma, clientId),
       leads: leads.map((lead) => ({
         description: describeLead(lead),
         status: lead.status,

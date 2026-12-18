@@ -36,6 +36,30 @@ export interface SendConversationDigestEmailInput {
   escalatedCount: number;
   summaryText: string;
   highlights: string[];
+  /** Negocio de salud: el correo avisa y enlaza, sin copiar nada de la
+   *  persona (health-privacy.ts). Obligatorio: quien llama lo decide. */
+  omitPersonalData: boolean;
+}
+
+/** La versión sin datos: solo los recuentos. El resumen y las solicitudes los
+ *  redacta el modelo con lo que escribió cada persona. */
+function buildPrivateDigestEmail(
+  vars: Omit<SendConversationDigestEmailInput, 'to'>,
+  subject: string,
+): { subject: string; text: string; html: string } {
+  const counts = `Conversaciones: ${vars.totalConversations}. Derivadas a una persona: ${vars.escalatedCount}.`;
+  const note = 'Por privacidad, este correo no incluye lo que se ha hablado. El resumen completo está en el portal.';
+  return {
+    subject,
+    text: [`Hola ${vars.businessName},`, '', counts, note, '', `Verlo en el portal: ${PORTAL_CONVERSATIONS_URL}`, '', '— Kairikos'].join('\n'),
+    html: [
+      `<p>Hola ${escapeHtml(vars.businessName)},</p>`,
+      `<p>${counts}</p>`,
+      `<p>${note}</p>`,
+      `<p><a href="${escapeHtml(PORTAL_CONVERSATIONS_URL)}">Verlo en el portal</a></p>`,
+      '<p>— Kairikos</p>',
+    ].join('\n'),
+  };
 }
 
 export function buildConversationDigestEmail(
@@ -45,6 +69,8 @@ export function buildConversationDigestEmail(
     vars.escalatedCount > 0
       ? `Resumen de conversaciones — ${vars.totalConversations} conversaciones, ${vars.escalatedCount} derivadas`
       : `Resumen de conversaciones — ${vars.totalConversations} conversaciones`;
+
+  if (vars.omitPersonalData) return buildPrivateDigestEmail(vars, subject);
 
   const highlightLines = vars.highlights.length > 0 ? vars.highlights : ['Nada que requiera tu atención en esta ventana.'];
 

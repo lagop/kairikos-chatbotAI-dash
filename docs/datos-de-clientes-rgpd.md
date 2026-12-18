@@ -149,6 +149,16 @@ modelo:
 - Redacción del marco del aviso pendiente de revisión jurídica. La base del tratamiento es atender
   la consulta; el aviso cumple el deber de información (art. 13 RGPD, primera capa).
 
+### Avisos por correo en negocios de salud (`lib/health-privacy.ts`, desde el 18/12/2026)
+
+En una clínica, lo que se escribe en el chat puede ser un dato de salud (art. 9 RGPD). Sus avisos por correo no llevan nombre, contacto, servicio, mensaje ni resumen, tampoco en el asunto: dicen que hay algo y enlazan al portal. En el resto de sectores, los correos siguen igual (decisión del propietario).
+
+- **Correos afectados:** solicitud nueva, solicitudes paradas, conversación derivada, contacto dejado en el chat, resumen periódico y citas (estas conservan el día y la hora).
+- **Qué cuenta como salud:** el paso 1 aprobado con `vertical: clinica`, o un nombre comercial que lo indique (fisioterapia, psicología, podología…) aunque el sector sea otro. Sin paso 1 aprobado, o si la consulta falla, van sin datos. Con varios chatbots, basta uno de salud.
+- **No es configurable** por el cliente.
+- **Excepción:** el formulario de una web sin bandeja contratada (`lib/website-form.ts`) sigue mandando el mensaje completo por correo, porque no se guarda en ningún otro sitio.
+- **Fuera de esto:** el evento del Google Calendar del negocio, los avisos de Llamadas por WhatsApp y los envíos a su CRM.
+
 ### Envíos al CRM y mensajes enviados (`lib/processor-retention.ts`, desde el 26/11/2026)
 
 Corre con el cron `retention-purge`, después del chat; su recuento sale bajo `processor`.

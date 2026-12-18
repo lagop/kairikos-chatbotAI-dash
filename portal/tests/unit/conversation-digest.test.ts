@@ -18,6 +18,7 @@ const mockState = vi.hoisted(() => ({
   scheduleUpdate: vi.fn(),
   scheduleFindMany: vi.fn(),
   clientFindUnique: vi.fn(),
+  configStepFindMany: vi.fn(),
   generateConversationDigest: vi.fn(),
   sendConversationDigestEmail: vi.fn(),
   logError: vi.fn(),
@@ -32,6 +33,7 @@ vi.mock('@/lib/prisma', () => ({
       findMany: (...args: unknown[]) => mockState.scheduleFindMany(...args),
     },
     chatbotClient: { findUnique: (...args: unknown[]) => mockState.clientFindUnique(...args) },
+    chatbotConfigStep: { findMany: (...args: unknown[]) => mockState.configStepFindMany(...args) },
     // Fase 4 multi-instancia — el nombre del negocio de la cadencia sale del
     // sitio de su contratación.
     clientProduct: {
@@ -76,6 +78,7 @@ beforeEach(() => {
   mockState.scheduleUpdate.mockReset().mockResolvedValue({});
   mockState.scheduleFindMany.mockReset();
   mockState.clientFindUnique.mockReset().mockResolvedValue({ companyName: 'Clínica Orly', name: 'Orly', email: 'orly@example.com' });
+  mockState.configStepFindMany.mockReset().mockResolvedValue([{ payload: { vertical: 'clinica' } }]);
   mockState.generateConversationDigest.mockReset().mockResolvedValue({ ok: true, summaryText: 'Resumen IA', highlights: ['Atender a Ana'] });
   mockState.sendConversationDigestEmail.mockReset().mockResolvedValue({ ok: true, messageId: 'm1' });
   mockState.logError.mockReset();
@@ -203,7 +206,7 @@ describe('generateDigestForSchedule', () => {
     mockState.conversationFindMany.mockResolvedValueOnce([{ startedAt: new Date(), outcome: 'escalated', duration: 60, transcript: null }]);
     await generateDigestForSchedule(baseSchedule({ lastGeneratedAt: null }), new Date('2026-08-19T10:00:00Z'));
     expect(mockState.sendConversationDigestEmail).toHaveBeenCalledWith(
-      expect.objectContaining({ to: 'orly@example.com', totalConversations: 1, escalatedCount: 1 }),
+      expect.objectContaining({ to: 'orly@example.com', totalConversations: 1, escalatedCount: 1, omitPersonalData: true }),
     );
   });
 

@@ -15,6 +15,7 @@ const VARS = {
   channel: 'whatsapp',
   conversationId: 'conv_1',
   calendarEventCreated: true,
+  omitPersonalData: false,
 };
 
 afterEach(() => vi.unstubAllEnvs());

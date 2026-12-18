@@ -3,6 +3,7 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 import { isProductContracted } from './client-product-access';
 import { hasLeadsProduct } from './lead-entitlement';
 import { sendNewLeadEmail } from './leads-email';
+import { omitPersonalDataInEmails } from './health-privacy';
 import { deliverLeadToCrm } from './lead-webhook';
 import { logError } from './observability';
 
@@ -245,6 +246,8 @@ export async function ingestClassifiedLead(
           score: created.score,
           scoreReason: created.scoreReason,
           channel: created.channel,
+          leadId: created.id,
+          omitPersonalData: await omitPersonalDataInEmails(prisma, created.clientId),
         });
         if (!emailResult.ok) {
           logError('leads.new_lead_email_failed', new Error(emailResult.error), { leadId: created.id }, 'warn');

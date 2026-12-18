@@ -15,6 +15,7 @@ const mockState = vi.hoisted(() => ({
   conversationFindUnique: vi.fn(),
   conversationUpdate: vi.fn(),
   clientFindUnique: vi.fn(),
+  configStepFindMany: vi.fn(),
   sendWidgetContactEmail: vi.fn(),
   logError: vi.fn(),
 }));
@@ -30,6 +31,7 @@ vi.mock('@/lib/prisma', () => ({
       update: (...a: unknown[]) => mockState.conversationUpdate(...a),
     },
     chatbotClient: { findUnique: (...a: unknown[]) => mockState.clientFindUnique(...a) },
+    chatbotConfigStep: { findMany: (...a: unknown[]) => mockState.configStepFindMany(...a) },
   },
 }));
 
@@ -77,6 +79,7 @@ beforeEach(() => {
   mockState.conversationFindUnique.mockReset().mockResolvedValue(CONVERSATION);
   mockState.conversationUpdate.mockReset().mockResolvedValue({});
   mockState.clientFindUnique.mockReset().mockResolvedValue({ email: 'duena@clinica.example' });
+  mockState.configStepFindMany.mockReset().mockResolvedValue([{ payload: { vertical: 'clinica' } }]);
   mockState.sendWidgetContactEmail.mockReset().mockResolvedValue({ ok: true, messageId: 'm1' });
   mockState.logError.mockReset();
 });
@@ -103,6 +106,16 @@ describe('POST /api/public/channels/web/contact', () => {
         lastMessage: '¿Hacéis urgencias los domingos?',
       }),
     );
+  });
+
+  it('pide el correo sin datos en una clínica, y con datos en un hotel', async () => {
+    const { POST } = await import('@/app/api/public/channels/web/contact/route');
+    await POST(makeRequest(validBody()));
+    expect(mockState.sendWidgetContactEmail.mock.calls[0][0].omitPersonalData).toBe(true);
+
+    mockState.configStepFindMany.mockResolvedValue([{ payload: { vertical: 'otro', nombre_comercial: 'Hotel Mar' } }]);
+    await POST(makeRequest(validBody()));
+    expect(mockState.sendWidgetContactEmail.mock.calls[1][0].omitPersonalData).toBe(false);
   });
 
   it('acepta un teléfono y aguanta sin nombre', async () => {

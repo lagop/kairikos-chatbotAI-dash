@@ -3,6 +3,7 @@ import type { ConversationDigestSchedule } from '@prisma/client';
 import { prisma } from './prisma';
 import { generateConversationDigest } from './conversation-summary-ai';
 import { sendConversationDigestEmail } from './conversation-digest-email';
+import { omitPersonalDataInEmails } from './health-privacy';
 import { logError } from './observability';
 
 // =============================================================================
@@ -191,6 +192,7 @@ export async function generateDigestForSchedule(
       escalatedCount,
       summaryText,
       highlights,
+      omitPersonalData: await omitPersonalDataInEmails(prisma, schedule.clientId),
     }).catch((err) => {
       logError('conversation_digest.email_failed', err, { route: 'lib/conversation-digest.ts', clientId: schedule.clientId }, 'warn');
     });

@@ -20,6 +20,8 @@ const FROM_ADDRESS = notifyFromAddress();
 const PORTAL_BASE_URL = process.env.NEXT_PUBLIC_PORTAL_URL ?? 'https://portal.kairikos.com';
 const PORTAL_LEADS_URL = `${PORTAL_BASE_URL}/portal/leads`;
 
+const PRIVACY_NOTE = 'Por privacidad, este correo no incluye datos de la persona ni lo que ha escrito.';
+
 const CHANNEL_LABEL: Record<string, string> = {
   telegram: 'Telegram',
   whatsapp: 'WhatsApp',
@@ -66,6 +68,25 @@ async function sendEmail(to: string, rendered: { subject: string; text: string; 
   }
 }
 
+/** La versión sin datos: ni el asunto ni el cuerpo dicen quién es ni qué pide.
+ *  Tampoco la prioridad, que sale de lo que escribió. */
+function buildPrivateNewLeadEmail(vars: NewLeadEmailVars): { subject: string; text: string; html: string } {
+  const via = vars.channel ? CHANNEL_LABEL[vars.channel] ?? vars.channel : null;
+  const url = vars.leadId ? `${PORTAL_LEADS_URL}#solicitud-${vars.leadId}` : PORTAL_LEADS_URL;
+  const intro = `Tienes una solicitud nueva${via ? ` por ${via}` : ''}.`;
+  return {
+    subject: 'Tienes una solicitud nueva',
+    text: [`Hola ${vars.businessName},`, '', intro, PRIVACY_NOTE, '', `Verla en el portal: ${url}`, '', '— Kairikos'].join('\n'),
+    html: [
+      `<p>Hola ${escapeHtml(vars.businessName)},</p>`,
+      `<p>${escapeHtml(intro)}</p>`,
+      `<p>${PRIVACY_NOTE}</p>`,
+      `<p><a href="${escapeHtml(url)}">Ver la solicitud en el portal</a></p>`,
+      '<p>— Kairikos</p>',
+    ].join('\n'),
+  };
+}
+
 export interface NewLeadEmailVars {
   businessName: string;
   contactName: string | null;
@@ -78,9 +99,15 @@ export interface NewLeadEmailVars {
    *  behind it. */
   scoreReason: string | null;
   channel: string | null;
+  /** Para enlazar a la solicitud concreta en la bandeja. */
+  leadId?: string;
+  /** Negocio de salud: el correo avisa y enlaza, sin copiar nada de la
+   *  persona (health-privacy.ts). Obligatorio: quien llama lo decide. */
+  omitPersonalData: boolean;
 }
 
 export function buildNewLeadEmail(vars: NewLeadEmailVars): { subject: string; text: string; html: string } {
+  if (vars.omitPersonalData) return buildPrivateNewLeadEmail(vars);
   const contactParts = [vars.contactName, vars.contactPhone, vars.contactEmail].filter((v): v is string => Boolean(v));
   const contactLine = contactParts.length > 0 ? contactParts.join(' · ') : 'sin datos de contacto';
   const via = vars.channel ? CHANNEL_LABEL[vars.channel] ?? vars.channel : null;
@@ -137,6 +164,9 @@ export interface StaleLeadLine {
 export interface StaleLeadEmailVars {
   businessName: string;
   leads: StaleLeadLine[];
+  /** Negocio de salud: el correo avisa y enlaza, sin copiar nada de la
+   *  persona (health-privacy.ts). Obligatorio: quien llama lo decide. */
+  omitPersonalData: boolean;
 }
 
 const STALE_STATUS_LABEL: Record<string, string> = {
@@ -150,7 +180,7 @@ export function buildStaleLeadEmail(vars: StaleLeadEmailVars): { subject: string
   const subject = `${count} ${plural} esperando en tu bandeja`;
 
   const line = (lead: StaleLeadLine) =>
-    `${lead.description} — ${STALE_STATUS_LABEL[lead.status] ?? lead.status} desde hace ${lead.days} ${lead.days === 1 ? 'día' : 'días'}`;
+    `${vars.omitPersonalData ? 'Solicitud' : lead.description} — ${STALE_STATUS_LABEL[lead.status] ?? lead.status} desde hace ${lead.days} ${lead.days === 1 ? 'día' : 'días'}`;
 
   const text = [
     `Hola ${vars.businessName},`,

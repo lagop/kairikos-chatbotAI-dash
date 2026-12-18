@@ -6,6 +6,7 @@ import { findAvailableSlots, isSlotStillFree, type BusyInterval, type Slot } fro
 import { calendarProvider } from './calendar-provider';
 import { getCalendarAccess, type BookingMode, type CalendarForBot } from './chatbot-calendar';
 import { sendBookingRequestEmail } from './booking-request-email';
+import { omitPersonalDataInEmails } from './health-privacy';
 import { localParts, formatBookingSlotLabel } from './booking-labels';
 import { notifyBookingCustomer, type NoticeOutcome } from './chatbot-booking-notices';
 
@@ -669,7 +670,11 @@ async function notifyBusiness(
   try {
     const client = await prisma.chatbotClient.findUnique({ where: { id: vars.clientId }, select: { email: true } });
     if (!client?.email) return;
-    const result = await sendBookingRequestEmail({ to: client.email, ...vars });
+    const result = await sendBookingRequestEmail({
+      to: client.email,
+      ...vars,
+      omitPersonalData: await omitPersonalDataInEmails(prisma, vars.clientId),
+    });
     if (!result.ok) {
       logError('chatbot_bookings.notify_failed', new Error(result.error), { conversationId: vars.conversationId }, 'warn');
     }

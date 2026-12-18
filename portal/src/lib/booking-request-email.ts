@@ -62,6 +62,9 @@ export interface SendBookingRequestEmailInput {
   customerName: string | null;
   channel: string;
   conversationId: string;
+  /** Negocio de salud: van el día y la hora, no el nombre ni el servicio
+   *  (health-privacy.ts). Obligatorio: quien llama lo decide. */
+  omitPersonalData: boolean;
   /** false si el calendario no aceptó el evento: hay que apuntarla a mano. */
   calendarEventCreated: boolean;
   /** Reserva directa con el evento en la agenda: ya está confirmada. */
@@ -97,8 +100,8 @@ export function buildBookingRequestEmail(vars: Omit<SendBookingRequestEmailInput
   const conversationUrl = vars.conversationId
     ? `${PORTAL_BASE_URL}/portal/conversations/${vars.conversationId}`
     : null;
-  const who = vars.customerName ? ` de ${vars.customerName}` : '';
-  const what = vars.service ? ` (${vars.service})` : '';
+  const who = vars.customerName && !vars.omitPersonalData ? ` de ${vars.customerName}` : '';
+  const what = vars.service && !vars.omitPersonalData ? ` (${vars.service})` : '';
 
   if (vars.cancelledByCustomer) {
     const intro = `Se ha cancelado desde ${channel} la cita${who}: ${vars.label}${what}. La ha cancelado la propia persona en el chat.`;
