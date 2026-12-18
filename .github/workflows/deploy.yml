@@ -237,6 +237,11 @@ jobs:
           #     CRON_SECRET                        openssl rand -hex 32
           #     LEAD_WEBHOOK_ENCRYPTION_KEY        openssl rand -hex 32 —
           #       cifra la URL y el secreto del webhook de leads al CRM.
+          #     PERSONAL_TEXT_ENCRYPTION_KEY       openssl rand -hex 32 —
+          #       cifra los textos que escriben las personas en el chat y en
+          #       las llamadas. Si ya hay algo cifrado tiene que ser la MISMA
+          #       clave. GitHub no deja volver a leerla: antes de ponerla aquí,
+          #       dos copias fuera del servidor. Sin ellas no hay vuelta atrás.
           #     SEO_CMS_CREDENTIAL_ENCRYPTION_KEY  openssl rand -hex 32 —
           #       si ya hay contraseñas de WordPress cifradas en esta VPS,
           #       tiene que ser la MISMA clave que se usó entonces.
@@ -354,6 +359,7 @@ jobs:
             CRON_SECRET=${{ secrets.CRON_SECRET }}
             SEO_CMS_CREDENTIAL_ENCRYPTION_KEY=${{ secrets.SEO_CMS_CREDENTIAL_ENCRYPTION_KEY }}
             LEAD_WEBHOOK_ENCRYPTION_KEY=${{ secrets.LEAD_WEBHOOK_ENCRYPTION_KEY }}
+            PERSONAL_TEXT_ENCRYPTION_KEY=${{ secrets.PERSONAL_TEXT_ENCRYPTION_KEY }}
             STRIPE_CREDENTIAL_ENCRYPTION_KEY=${{ secrets.STRIPE_CREDENTIAL_ENCRYPTION_KEY }}
             VILLAS_STRIPE_CREDENTIAL_ENCRYPTION_KEY=${{ secrets.VILLAS_STRIPE_CREDENTIAL_ENCRYPTION_KEY }}
             VILLAS_STRIPE_LIVE_ENABLED=${{ vars.VILLAS_STRIPE_LIVE_ENABLED }}
@@ -572,3 +578,53 @@ jobs:
           done
           echo "::error::La VPS sigue sin servir ${ESPERADA} unos 12 minutos después; corre ${DESPLEGADA:-una versión desconocida (el portal no contesta)}. Hostinger aceptó el despliegue, pero no se ha aplicado: comprueba en la VPS la revisión de kairikos-portal-app antes de relanzar este workflow, porque puede seguir aplicándose."
           exit 1
+
+      # ---------------------------------------------------------------
+      # La clave que cifra los textos de las personas (18/12/2026).
+      #
+      # El .env de la VPS se reescribe entero en cada despliegue: si el
+      # secreto se borra o cambia, los textos ya cifrados dejan de leerse y
+      # nadie lo nota hasta abrir una conversación. El portal compara su clave
+      # con la de las filas cifradas y contesta:
+      #   ok              todo se puede leer.
+      #   not_configured  no hay clave y no hay nada cifrado: aviso, y sigue.
+      #   broken          clave mal escrita, o filas que no puede leer: falla.
+      # Falla DESPUÉS de desplegar: no impide el corte, avisa en el momento. El
+      # arreglo es restaurar el secreto y relanzar; las filas siguen intactas.
+      - name: Verificar la clave que cifra los textos
+        if: ${{ steps.guard.outputs.saltar != 'true' && steps.turno.outputs.saltar != 'true' }}
+        env:
+          PORTAL_URL: ${{ vars.NEXT_PUBLIC_PORTAL_URL }}
+          PORTAL_API_KEY: ${{ secrets.PORTAL_API_KEY }}
+        run: |
+          set -u
+          if [ -z "${PORTAL_API_KEY}" ] || [ -z "${PORTAL_URL}" ]; then
+            echo "::warning::Sin PORTAL_API_KEY o NEXT_PUBLIC_PORTAL_URL no se puede verificar; se omite."
+            exit 0
+          fi
+          RESPUESTA=''
+          VEREDICTO=''
+          for intento in $(seq 1 6); do
+            RESPUESTA=$(curl -sS --max-time 15 \
+              -H "x-kairikos-internal-key: ${PORTAL_API_KEY}" \
+              "${PORTAL_URL}/api/internal/personal-text-key" || true)
+            VEREDICTO=$(printf '%s' "${RESPUESTA}" | sed -n 's/.*"verdict":"\([a-z_]*\)".*/\1/p')
+            [ -n "${VEREDICTO}" ] && break
+            sleep 10
+          done
+          case "${VEREDICTO}" in
+            ok)
+              echo "✅ La clave de textos está y es la de todo lo cifrado: ${RESPUESTA}"
+              ;;
+            not_configured)
+              echo "::warning::Falta el secreto PERSONAL_TEXT_ENCRYPTION_KEY. No hay nada cifrado, así que el portal funciona con normalidad."
+              ;;
+            broken)
+              echo "::error::La clave de textos está mal escrita o no es la que cifró los datos guardados: ${RESPUESTA}. Restaura el secreto PERSONAL_TEXT_ENCRYPTION_KEY con la copia del propietario y relanza. Si ya hay textos cifrados, NO generes una clave nueva."
+              exit 1
+              ;;
+            *)
+              echo "::error::No se pudo comprobar la clave de textos: /api/internal/personal-text-key no contesta. Mira los logs de kairikos-portal-app."
+              exit 1
+              ;;
+          esac
