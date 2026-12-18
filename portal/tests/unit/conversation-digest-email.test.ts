@@ -19,6 +19,8 @@ describe('sendConversationDigestEmail — skip branches', () => {
     escalatedCount: 1,
     summaryText: 'Todo tranquilo hoy.',
     highlights: ['Un cliente preguntó por horarios de fin de semana.'],
+
+    omitPersonalData: false,
   };
 
   it('skips with reason no_recipient when "to" has no @', async () => {
@@ -40,6 +42,8 @@ describe('buildConversationDigestEmail', () => {
       escalatedCount: 2,
       summaryText: 'Se atendieron 12 conversaciones, 2 derivadas a un humano.',
       highlights: ['Reservar mesa para 8 el sábado', 'Confirmar horario de Navidad'],
+
+      omitPersonalData: false,
     });
     expect(rendered.subject).toContain('12 conversaciones');
     expect(rendered.subject).toContain('2 derivadas');
@@ -56,6 +60,8 @@ describe('buildConversationDigestEmail', () => {
       escalatedCount: 0,
       summaryText: 'Todo resuelto.',
       highlights: [],
+
+      omitPersonalData: false,
     });
     expect(rendered.subject).not.toContain('derivadas');
   });
@@ -67,6 +73,8 @@ describe('buildConversationDigestEmail', () => {
       escalatedCount: 0,
       summaryText: 'Todo resuelto.',
       highlights: [],
+
+      omitPersonalData: false,
     });
     expect(rendered.text).toContain('Nada que requiera tu atención');
   });
@@ -78,6 +86,8 @@ describe('buildConversationDigestEmail', () => {
       escalatedCount: 0,
       summaryText: '<script>alert(1)</script>',
       highlights: ['<b>urgente</b>'],
+
+      omitPersonalData: false,
     });
     expect(rendered.html).not.toContain('<script>alert(1)</script>');
     expect(rendered.html).toContain('&lt;script&gt;');

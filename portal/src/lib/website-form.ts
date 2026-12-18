@@ -151,6 +151,9 @@ export async function handleWebsiteFormSubmission(
     channel: 'web',
     score: null,
     scoreReason: null,
+    // Con datos siempre, también en salud: sin bandeja contratada el mensaje no
+    // se guarda en ningún sitio, y quitarlo del correo sería perderlo.
+    omitPersonalData: false,
   });
   if (!sent.ok) {
     logError('website_form.email_failed', new Error(sent.error), { websiteId: website.id }, 'warn');

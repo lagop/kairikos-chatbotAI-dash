@@ -6,6 +6,7 @@ import { containsContactData, contactNoticeText, withContactNotice } from './con
 import { retrieveKnowledge } from './chatbot-knowledge';
 import { botShouldReply } from './chatbot-handoff';
 import { sendHandoffAlertEmail } from './handoff-alert-email';
+import { omitPersonalDataInEmails } from './health-privacy';
 import { logError } from './observability';
 import { consumeMessageAllowance } from './chatbot-usage';
 import { notifyChatbotCapReached } from './chatbot-cap-email';
@@ -647,6 +648,7 @@ async function notifyHandoff(
     channel: input.channel,
     lastMessage: input.message,
     reason: escalateReason,
+    omitPersonalData: await omitPersonalDataInEmails(prisma, input.clientId),
   });
   if (!result.ok) {
     logError('chatbot_conversation.handoff_alert_failed', new Error(result.error), { conversationId }, 'warn');

@@ -547,7 +547,7 @@ function LeadRow({
   const emptyLabel = lead.placesPurgedAt ? 'Datos de Google caducados (más de 30 días sin contactar)' : 'Sin datos de contacto';
   const canRefresh = Boolean(lead.placesPurgedAt && lead.externalPlaceId);
   return (
-    <div className="card space-y-2" data-testid="lead-row" data-status={lead.status} data-source={lead.source}>
+    <div id={`solicitud-${lead.id}`} className="card scroll-mt-24 space-y-2" data-testid="lead-row" data-status={lead.status} data-source={lead.source}>
       {canRefresh ? (
         <div className="flex flex-wrap items-center gap-2" data-testid="lead-places-expired">
           {lead.placesUnavailable ? (

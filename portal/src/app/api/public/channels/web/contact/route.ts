@@ -7,6 +7,7 @@ import { resolveChatbotForChannel } from '@/lib/client-product-access';
 import { InMemoryRateLimiter } from '@/lib/operator-crypto';
 import { isReservedSessionId } from '@/lib/conversation-session-id';
 import { sendWidgetContactEmail } from '@/lib/handoff-alert-email';
+import { omitPersonalDataInEmails } from '@/lib/health-privacy';
 import { logError } from '@/lib/observability';
 import { isKnownWidgetContactNoticeVersion } from '@/lib/web-widget-context';
 
@@ -194,6 +195,7 @@ export async function POST(req: NextRequest) {
         visitorName,
         contact,
         lastMessage: lastVisitorMessage,
+        omitPersonalData: await omitPersonalDataInEmails(prisma, embed.clientId),
       });
       if (!result.ok) {
         logError('widget_contact.email_failed', new Error(result.error), { conversationId: conversation.id }, 'warn');
