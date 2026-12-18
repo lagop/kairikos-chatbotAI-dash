@@ -1,5 +1,6 @@
 import 'server-only';
 import type { PrismaClient } from '@prisma/client';
+import { openText } from './personal-text-crypto';
 
 // =============================================================================
 // Fase 4 — salida de los leads hacia fuera del portal.
@@ -95,7 +96,7 @@ export async function loadLeadsForExport(
   prisma: PrismaClient,
   clientId: string,
 ): Promise<Record<string, unknown>[]> {
-  return prisma.lead.findMany({
+  const leads = await prisma.lead.findMany({
     where: { clientId },
     orderBy: { createdAt: 'desc' },
     select: {
@@ -118,6 +119,8 @@ export async function loadLeadsForExport(
       optedOutAt: true,
     },
   });
+  // Lanza si algo no se puede leer: un fichero incompleto no pasa por completo.
+  return leads.map((lead) => ({ ...lead, scoreReason: openText(lead.scoreReason), summary: openText(lead.summary) }));
 }
 
 /** `leads-kairikos-2026-09-08.csv` — con la fecha dentro, para que el

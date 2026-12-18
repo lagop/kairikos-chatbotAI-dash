@@ -161,7 +161,7 @@ En una clínica, lo que se escribe en el chat puede ser un dato de salud (art. 9
 
 ### Cifrado de los textos que escriben las personas (`lib/personal-text-crypto.ts`, desde el 18/12/2026)
 
-**Estado: preparado, todavía no se cifra nada.** Está la función, la clave y la comprobación del despliegue; los guardados siguen en claro. Cubrirá conversaciones, resúmenes, solicitudes, transcripciones de llamadas y lo que se manda al CRM.
+**Estado: el portal ya sabe leer lo cifrado, pero todavía no cifra nada.** Los guardados siguen en claro. Cubrirá conversaciones, resúmenes, solicitudes, citas (servicio y nombre), lo que se manda al CRM, transcripciones de llamadas y notas de voz, mensajes de villas y cartera, y peticiones de ayuda.
 
 - **De qué protege:** de quien se lleve la base de datos o una copia. No protege de quien entre en el servidor, porque la clave está en su entorno.
 - **Formato:** `kte1:<id de clave>:<iv>:<tag>:<texto>` en la misma columna (AES-256-GCM), sin migración. El id es la huella de la clave (12 caracteres) y deja sitio para rotarla o pasar a una clave por cliente.
@@ -169,7 +169,9 @@ En una clínica, lo que se escribe en el chat puede ser un dato de salud (art. 9
 - **Si se pierde, los textos cifrados no se recuperan**, tampoco desde una copia de seguridad.
 - **Orden:** primero el secreto en GitHub, después el despliegue. Sin clave y sin nada cifrado, el portal funciona igual y el despliegue solo avisa.
 - **Cada despliegue lo comprueba** (`/api/internal/personal-text-key`): falla si la clave está mal escrita o no es la de las filas cifradas. El arreglo es restaurar el secreto y volver a desplegar, nunca generar otra clave.
-- **Un texto ilegible no es un texto vacío:** lo que lee para volver a guardar usa `openText`/`openJson`, que lanzan; las pantallas usan `readText`/`readJson`, que avisan sin tumbar la página.
+- **Un texto ilegible no es un texto vacío:** lo que lee para volver a guardar usa `openText`/`openJson`, que lanzan; las pantallas usan `readText`/`readJson`, que avisan sin tumbar la página. Las exportaciones también lanzan: un fichero al que le faltan textos no puede pasar por completo. Si falta la clave, el chat no contesta en una conversación cifrada, pero no la borra.
+- **Quien hace la consulta descifra.** `tests/unit/personal-text-readers-guard.test.ts` falla si un archivo nuevo lee uno de estos campos sin pasar por aquí.
+- **No se vuelve a una versión anterior a esta una vez se empiece a cifrar.** El código viejo toma una conversación cifrada por vacía y la borra con el mensaje siguiente. Para dejar de cifrar, se quita la escritura y se conserva la lectura.
 
 Prueba contra un Postgres real: `tests/real/personal-text-key-check.test.ts`.
 

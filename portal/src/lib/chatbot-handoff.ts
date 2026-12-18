@@ -7,6 +7,7 @@ import { sendMessage as sendTelegram } from './telegram-api';
 import { sendMessage as sendMessenger } from './messenger-api';
 import { sendMessage as sendInstagram } from './instagram-api';
 import { logError } from './observability';
+import { openJson } from './personal-text-crypto';
 
 // =============================================================================
 // Fase 3 — bandeja de traspaso a humano: el envío saliente.
@@ -125,6 +126,10 @@ export async function sendAgentMessage(
   const recipient = parseRecipient(conversation.channel, conversation.externalSessionId);
   if (!recipient) return { ok: false, error: 'no_recipient' };
 
+  // Antes de enviar: si el historial no se puede leer, lanza aquí y no sale un
+  // mensaje que después no se podría guardar.
+  const transcript = openJson(conversation.transcript);
+
   const delivery = await deliverOnChannel(
     prisma,
     conversation.clientId,
@@ -135,7 +140,7 @@ export async function sendAgentMessage(
   );
   if (!delivery.ok) return delivery;
 
-  const entries = Array.isArray(conversation.transcript) ? [...(conversation.transcript as unknown[])] : [];
+  const entries = Array.isArray(transcript) ? [...(transcript as unknown[])] : [];
   entries.push({
     // 'assistant' porque desde el lado del cliente final es la misma voz
     // del negocio, y porque así el motor lo lee como turno propio si la

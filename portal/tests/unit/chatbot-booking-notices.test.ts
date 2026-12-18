@@ -12,7 +12,7 @@
 // Atlantic/Canary va a UTC+0 en invierno: las horas locales y las Z coinciden.
 // =============================================================================
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const m = vi.hoisted(() => ({
   deliverOnChannel: vi.fn(),
@@ -57,6 +57,7 @@ import {
   reminderDecision,
   sendDueBookingReminders,
 } from '@/lib/chatbot-booking-notices';
+import { sealJson } from '@/lib/personal-text-crypto';
 
 const TZ = 'Atlantic/Canary';
 const NOW = new Date('2026-12-07T08:00:00Z'); // lunes, 08:00
@@ -453,5 +454,31 @@ describe('ensureBookingTemplatesSubmitted', () => {
     expect(r.failed).toBe(1);
     expect(m.markConnectionNeedsReconnect).toHaveBeenCalledWith(prisma, 'wa_1', 'Session has expired', NOW);
     expect(db.templateUpsert).not.toHaveBeenCalled();
+  });
+});
+
+describe('notifyBookingCustomer — conversación cifrada', () => {
+  const TURNS = [{ role: 'user', content: 'Quiero cita', at: ago(2 * HOUR) }];
+  beforeEach(() => {
+    vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_KEY', 'a1'.repeat(32));
+    db.bookingFindUnique.mockResolvedValue(
+      bookingWith({ channel: 'whatsapp', externalSessionId: 'whatsapp-34600111222-1', transcript: sealJson(TURNS) }),
+    );
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('ve la ventana de 24 horas y conserva el historial', async () => {
+    expect(await notifyBookingCustomer(prisma, { bookingId: 'bk_1', kind: 'reminder', now: NOW })).toEqual({ outcome: 'sent_text' });
+    const entries = db.conversationUpdate.mock.calls[0][0].data.transcript;
+    expect(entries).toHaveLength(2);
+    expect(entries[0]).toEqual(TURNS[0]);
+  });
+
+  it('si no se puede leer, ni avisa ni guarda', async () => {
+    vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_KEY', '');
+    expect(await notifyBookingCustomer(prisma, { bookingId: 'bk_1', kind: 'reminder', now: NOW })).toMatchObject({ outcome: 'failed' });
+    expect(m.deliverOnChannel).not.toHaveBeenCalled();
+    expect(m.sendTemplate).not.toHaveBeenCalled();
+    expect(db.conversationUpdate).not.toHaveBeenCalled();
   });
 });

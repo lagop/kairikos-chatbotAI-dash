@@ -33,6 +33,7 @@ import {
 } from './chatbot-booking-cancel';
 import { offerReschedule, offerSlotsToReplace, resolveReplacement } from './chatbot-booking-reschedule';
 import type { BotConfig } from './chatbot-config';
+import { openJson } from './personal-text-crypto';
 
 // =============================================================================
 // Fase 1.2 — orquestación de un turno de conversación.
@@ -235,6 +236,8 @@ export class ReservedSessionIdError extends Error {
   }
 }
 
+/** El transcript sale ya descifrado. Si no se puede leer, LANZA, y el turno
+ *  falla: seguir con un historial vacío lo borraría al guardar. */
 async function findOpenConversation(
   prisma: PrismaClient,
   clientId: string,
@@ -265,7 +268,7 @@ async function findOpenConversation(
     // Segunda capa: una fila de otro canal nunca se devuelve a este, aunque
     // la clave coincida. NULL es una fila anterior a Fase 1.5 y se acepta.
     if (row && row.channel != null && row.channel !== channel) throw new ReservedSessionIdError();
-    return row;
+    return row && { ...row, transcript: openJson(row.transcript) };
   }
 
   const latest = await prisma.chatbotConversation.findFirst({
@@ -285,7 +288,7 @@ async function findOpenConversation(
   if (!latest) return null;
 
   const lastActivityMs = latest.startedAt.getTime() + (latest.duration ?? 0) * 1000;
-  return now.getTime() - lastActivityMs <= INACTIVITY_MS ? latest : null;
+  return now.getTime() - lastActivityMs <= INACTIVITY_MS ? { ...latest, transcript: openJson(latest.transcript) } : null;
 }
 
 /**

@@ -14,9 +14,13 @@ import type { PlaceDraftData } from './google-places';
 import type { WebDraftCopy } from './web-draft-ai';
 import type { WebDraftSubject } from './web-draft-html';
 import { filterDraftReviews, groupOpeningHours, renderableHighlights } from './web-draft-reviews';
+import { readText } from './personal-text-crypto';
 
-/** La dirección que se guardó en Lead.summary al crear el prospecto. */
-export function addressFromLeadSummary(summary: string | null | undefined): string | null {
+/** La dirección que se guardó en Lead.summary al crear el prospecto. Recibe la
+ *  columna tal cual, cifrada o no; ilegible es null, porque esto sale en una
+ *  página que ve el prospecto. */
+export function addressFromLeadSummary(stored: string | null | undefined): string | null {
+  const summary = readText(stored ?? null, 'Lead.summary', null);
   if (!summary) return null;
   const address = summary
     .replace(/^Negocio encontrado en\s*/i, '')

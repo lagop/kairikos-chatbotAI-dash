@@ -7,7 +7,7 @@
 // en el `outcome` de la conversación.
 // =============================================================================
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const mockState = vi.hoisted(() => ({
   findUnique: vi.fn(),
@@ -99,6 +99,7 @@ vi.mock('@/lib/chatbot-booking-reschedule', () => ({
 
 import { replyToIncomingMessage, readTranscriptTurns, dropDanglingRetry, ReservedSessionIdError, calendarTurnContext, containsWholeUrl } from '@/lib/chatbot-conversation';
 import { isReservedSessionId } from '@/lib/conversation-session-id';
+import { sealJson } from '@/lib/personal-text-crypto';
 
 const prismaMock = {
   chatbotConversation: {
@@ -1337,5 +1338,35 @@ describe('replyToIncomingMessage — reserva directa (citas, fase B)', () => {
     mockState.loadCalendarForBot.mockResolvedValue({ ...CALENDAR, bookingMode: 'solicitud' });
     await replyToIncomingMessage(prismaMock, { ...BASE, instance: INSTANCE });
     expect(mockState.generateBotReply.mock.calls[1][0].calendarBooking).not.toHaveProperty('mode');
+  });
+});
+
+describe('replyToIncomingMessage — conversación cifrada', () => {
+  const TURNS = [{ role: 'user', content: 'hola', at: 'x' }, { role: 'assistant', content: '¿en qué te ayudo?', at: 'x' }];
+  const sealedRow = () => {
+    vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_KEY', 'a1'.repeat(32));
+    return { id: 'conv_existing', startedAt: new Date('2026-09-07T09:30:00Z'), duration: 60, outcome: null, transcript: sealJson(TURNS) };
+  };
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each([
+    ['por inactividad', BASE, mockState.findFirst],
+    ['por sesión exacta (web)', { ...BASE, channel: 'web', key: { kind: 'exact' as const, externalSessionId: 's1' } }, mockState.findUnique],
+  ])('la continúa con su historial: %s', async (_name, input, find) => {
+    find.mockResolvedValue(sealedRow());
+    await replyToIncomingMessage(prismaMock, input);
+    expect(mockState.generateBotReply.mock.calls[0][0].history).toEqual(TURNS.map(({ role, content }) => ({ role, content })));
+    const written = transcriptOf(mockState.update.mock.calls[0][0]);
+    expect(written).toHaveLength(4);
+    expect(written.slice(0, 2)).toEqual(TURNS);
+  });
+
+  it.each([['sin clave', ''], ['con otra clave', 'b2'.repeat(32)]])('%s falla y no toca lo guardado', async (_name, key) => {
+    mockState.findFirst.mockResolvedValue(sealedRow());
+    vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_KEY', key);
+    await expect(replyToIncomingMessage(prismaMock, BASE)).rejects.toThrow('unreadable_personal_text');
+    expect(mockState.update).not.toHaveBeenCalled();
+    expect(mockState.create).not.toHaveBeenCalled();
+    expect(mockState.generateBotReply).not.toHaveBeenCalled();
   });
 });

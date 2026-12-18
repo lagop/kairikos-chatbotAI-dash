@@ -63,6 +63,7 @@ import { webFeedState } from '@/lib/review-feed-rules';
 import { parseCallerLanguages, type CallerLanguage } from '@/lib/recall-caller-language';
 import { resolvePortalChatbot, type PortalChatbotSelection } from '@/lib/portal-chatbot';
 import { ChatbotPicker } from '@/components/portal/ChatbotPicker';
+import { readText } from '@/lib/personal-text-crypto';
 
 export const dynamic = 'force-dynamic';
 
@@ -661,6 +662,8 @@ export default async function AdminClientDetailPage(props: PageProps) {
           });
           leads = rows.map((row) => ({
             ...row,
+            summary: readText(row.summary, 'Lead.summary'),
+            scoreReason: readText(row.scoreReason, 'Lead.scoreReason'),
             hasWebDraft: row.webDraft !== null,
             hasReport: row.competitorSnapshot !== null,
           }));
@@ -777,7 +780,7 @@ export default async function AdminClientDetailPage(props: PageProps) {
                 fromNumber: call.fromNumber,
                 withheld: call.withheld,
                 outcome: call.outcome,
-                transcript: call.transcript,
+                transcript: readText(call.transcript, 'CallEvent.transcript'),
                 recordingDurationSeconds: call.recordingDurationSeconds,
                 leadId: call.leadId,
                 callerNotifyChannel: call.callerNotifyChannel,

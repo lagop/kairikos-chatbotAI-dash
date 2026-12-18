@@ -9,6 +9,7 @@ import { sendBookingRequestEmail } from './booking-request-email';
 import { omitPersonalDataInEmails } from './health-privacy';
 import { localParts, formatBookingSlotLabel } from './booking-labels';
 import { notifyBookingCustomer, type NoticeOutcome } from './chatbot-booking-notices';
+import { openText, readText } from './personal-text-crypto';
 
 // =============================================================================
 // Citas, fase A (04/12/2026) — huecos libres y solicitudes de cita desde el
@@ -879,7 +880,9 @@ export async function syncDecisionToCalendar(
             token.accessToken,
             booking.calendarId,
             booking.externalEventId,
-            eventSummary('Cita', booking.serviceName, booking.customerName),
+            // Lanza si no se puede leer: el catch lo cuenta como no
+            // sincronizado, y el calendario del negocio no se toca.
+            eventSummary('Cita', openText(booking.serviceName), openText(booking.customerName)),
           )
         : await provider.deleteEvent(token.accessToken, booking.calendarId, booking.externalEventId);
     return result.ok;
@@ -952,8 +955,8 @@ export async function listBookingsForClient(prisma: PrismaClient, clientId: stri
   return rows.map((r) => ({
     id: r.id,
     status: r.status,
-    serviceName: r.serviceName,
-    customerName: r.customerName,
+    serviceName: readText(r.serviceName, 'ChatbotBooking.serviceName'),
+    customerName: readText(r.customerName, 'ChatbotBooking.customerName'),
     startsAt: r.startsAt.toISOString(),
     endsAt: r.endsAt.toISOString(),
     timezone: r.timezone,

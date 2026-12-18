@@ -6,6 +6,7 @@ import { sendNewLeadEmail } from './leads-email';
 import { omitPersonalDataInEmails } from './health-privacy';
 import { deliverLeadToCrm } from './lead-webhook';
 import { logError } from './observability';
+import { readText } from './personal-text-crypto';
 
 // =============================================================================
 // WP-XX — shared status-transition rules for Lead ("Captación con IA").
@@ -78,7 +79,8 @@ export async function applyLeadEnrichment(
     next.contactEmail !== existing.contactEmail ||
     next.contactPhone !== existing.contactPhone ||
     next.contactName !== existing.contactName ||
-    next.scoreReason !== existing.scoreReason;
+    // Lo guardado puede estar cifrado: se compara el texto, no la columna.
+    (fields.scoreReason != null && fields.scoreReason !== readText(existing.scoreReason, 'Lead.scoreReason'));
 
   await prisma.$transaction(async (tx) => {
     await tx.lead.update({ where: { id: existing.id }, data: next });
@@ -215,6 +217,10 @@ export async function ingestClassifiedLead(
     return row;
   });
 
+  // La fila recién creada puede llevar estos dos cifrados.
+  const createdSummary = readText(created.summary, 'Lead.summary');
+  const createdScoreReason = readText(created.scoreReason, 'Lead.scoreReason');
+
   // Best-effort, never blocks the caller. Gated on the leads entitlement
   // (the 'leads' add-on or a Chatbot Premium, plan de precios 01/10/2026):
   // a Lead can exist for a client without that product (recall's
@@ -242,9 +248,9 @@ export async function ingestClassifiedLead(
           contactName: created.contactName,
           contactPhone: created.contactPhone,
           contactEmail: created.contactEmail,
-          summary: created.summary,
+          summary: createdSummary,
           score: created.score,
-          scoreReason: created.scoreReason,
+          scoreReason: createdScoreReason,
           channel: created.channel,
           leadId: created.id,
           omitPersonalData: await omitPersonalDataInEmails(prisma, created.clientId),
@@ -277,8 +283,8 @@ export async function ingestClassifiedLead(
     source: created.source,
     channel: created.channel,
     score: created.score,
-    scoreReason: created.scoreReason,
-    summary: created.summary,
+    scoreReason: createdScoreReason,
+    summary: createdSummary,
   });
 
   return { leadId: created.id, created: true };

@@ -4,6 +4,7 @@ import { resolveClientFromSession } from '@/lib/portal-session';
 import { getSession } from '@/lib/session';
 import { MOCK_CONVERSATIONS } from '@/lib/portal-data';
 import { resolveConversationChannel } from '@/lib/conversation-channel';
+import { readJson, UNREADABLE_TEXT } from '@/lib/personal-text-crypto';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -45,7 +46,9 @@ export async function GET(_req: NextRequest, props: { params: Promise<{ id: stri
   if (!row) {
     return NextResponse.json({ error: 'not_found' }, { status: 404 });
   }
-  const transcript = row.transcript as
+  const transcript = readJson(row.transcript, 'ChatbotConversation.transcript', {
+    messages: [{ role: 'system', content: UNREADABLE_TEXT }],
+  }) as
     | { messages?: Array<{ id?: string; role?: string; content?: string; at?: string }>; channel?: string }
     | null;
   const endedAt = new Date(new Date(row.startedAt).getTime() + (row.duration ?? 0) * 1000).toISOString();

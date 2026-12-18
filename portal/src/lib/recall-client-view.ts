@@ -9,6 +9,7 @@ import {
 } from './recall-reports';
 import { RECORDING_RETENTION_DAYS } from './recall-retention';
 import { reviewRecipientKey, reviewRequestedAtByNumber } from './recall-reviews';
+import { readText } from './personal-text-crypto';
 
 // =============================================================================
 // WP-XX — what a 'recall' client sees when they choose to log in.
@@ -343,6 +344,7 @@ export async function loadRecallClientView(
     history: buildHistory(historyRows, localMonth, metrics),
     calls: callRows.map((call) => ({
       ...call,
+      transcript: readText(call.transcript, 'CallEvent.transcript'),
       reviewRequestedAt:
         call.fromNumber && !call.withheld
           ? (requested.get(reviewRecipientKey(call.fromNumber)) ?? null)

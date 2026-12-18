@@ -32,6 +32,7 @@ import { sendPushToClient } from './push-notifications';
 import { summarise } from './recall-transcription';
 import { logError } from './observability';
 import { recallTierIncludesExtras } from './recall';
+import { readText } from './personal-text-crypto';
 
 // =============================================================================
 // WP-XX (Fase 9) — the messaging engine.
@@ -915,7 +916,8 @@ function describeCaller(call: CallRow): string {
 }
 
 function describeMessage(call: CallRow): string {
-  if (call.transcript) return summarise(call.transcript, 700);
+  const transcript = readText(call.transcript, 'CallEvent.transcript');
+  if (transcript) return summarise(transcript, 700);
   if (call.outcome === 'no_message') return 'Colgó sin dejar mensaje.';
   return 'Dejó un mensaje que aún no hemos podido transcribir.';
 }

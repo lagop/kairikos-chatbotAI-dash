@@ -5,6 +5,7 @@ import { escapeCsvValue } from './lead-export';
 import { toWebStream } from './web-stream';
 import { conversationOutcomeLabel } from './conversation-outcome';
 import type { ExportFormat } from './client-data-audit';
+import { openJson } from './personal-text-crypto';
 
 // =============================================================================
 // RGPD, encargo del tratamiento (25/11/2026, PR 1 del plan) — las
@@ -253,7 +254,9 @@ export async function* conversationPages(
       select: CHATBOT_EXPORT_SELECT,
     });
     if (page.length === 0) return;
-    yield page;
+    // Lanza si algo no se puede leer: mejor una descarga cortada que un fichero
+    // al que le faltan conversaciones sin decirlo.
+    yield page.map((row) => ({ ...row, transcript: openJson(row.transcript) }));
     if (page.length < pageSize) return;
     const last = page[page.length - 1];
     cursor = { startedAt: last.startedAt, id: last.id };
