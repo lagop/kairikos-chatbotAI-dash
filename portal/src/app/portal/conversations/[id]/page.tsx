@@ -10,6 +10,7 @@ import { HandoffReplyPanel } from '@/components/portal/HandoffReplyPanel';
 import { handoffState, isHandoffChannel, type HandoffState } from '@/lib/chatbot-handoff';
 import { conversationChannelLabel } from '@/lib/conversation-channel';
 import { conversationOutcomeLabel } from '@/lib/conversation-outcome';
+import { readJson } from '@/lib/personal-text-crypto';
 
 interface PageProps {
   params: Promise<{ id: string }>;
@@ -95,7 +96,7 @@ export default async function ConversationDetailPage(props: PageProps) {
       : null;
 
   const state: HandoffState | null = handoffRow ? handoffState(handoffRow) : null;
-  const agentTimes = agentTurnTimes(handoffRow?.transcript);
+  const agentTimes = agentTurnTimes(handoffRow ? readJson(handoffRow.transcript, 'ChatbotConversation.transcript', []) : null);
 
   return (
     <div className="space-y-6">

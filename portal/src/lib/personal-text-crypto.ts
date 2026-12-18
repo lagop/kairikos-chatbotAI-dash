@@ -162,16 +162,19 @@ function logUnreadable(err: unknown, where: string): void {
   logError('personal_text.unreadable', err, { route: where });
 }
 
-/** Como `openText`, para pantallas, listados, correos y exportaciones.
- *  `where` dice en el log qué se estaba leyendo («Lead.summary»). */
+/** Como `openText`, para pantallas, listados y correos. Las exportaciones usan
+ *  `openText`/`openJson`: un fichero incompleto no puede pasar por completo.
+ *  `where` dice en el log qué se estaba leyendo («Lead.summary»). Con
+ *  `fallback` null, un texto ilegible sale como si no estuviera: para lo que
+ *  acaba delante de un tercero o de la IA, donde el aviso no pinta nada. */
 export function readText(value: string, where: string): string;
-export function readText(value: string | null, where: string): string | null;
-export function readText(value: string | null, where: string): string | null {
+export function readText(value: string | null, where: string, fallback?: string | null): string | null;
+export function readText(value: string | null, where: string, fallback: string | null = UNREADABLE_TEXT): string | null {
   try {
     return openText(value);
   } catch (err) {
     logUnreadable(err, where);
-    return UNREADABLE_TEXT;
+    return fallback;
   }
 }
 

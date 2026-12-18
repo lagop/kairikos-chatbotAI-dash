@@ -8,6 +8,7 @@ import { slugify } from '@/lib/website-publish';
 import type { WebDraftCopy } from '@/lib/web-draft-ai';
 import { copyDraftImagesToWebsite } from '@/lib/web-draft-images';
 import { logError } from '@/lib/observability';
+import { readText } from '@/lib/personal-text-crypto';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -87,7 +88,7 @@ export async function POST(req: NextRequest) {
     seed = {
       businessName: body.data.businessName ?? lead.contactName ?? 'Sin nombre',
       phone: lead.contactPhone,
-      address: lead.summary?.replace(/^Negocio encontrado en\s*/i, '').replace(/\.$/, '') ?? null,
+      address: readText(lead.summary, 'Lead.summary', null)?.replace(/^Negocio encontrado en\s*/i, '').replace(/\.$/, '') ?? null,
       city: lead.searchLocation,
       primaryType: lead.primaryType,
       themeKey: lead.webDraft.themeKey,

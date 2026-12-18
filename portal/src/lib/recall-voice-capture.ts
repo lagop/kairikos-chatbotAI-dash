@@ -4,6 +4,7 @@ import { fetchMediaBytes } from './whatsapp-api';
 import { postAudioToWhisper, isWhisperConfigured } from './whisper';
 import { extractJobFromTranscript, nextServiceDate, type JobCaptureFields } from './job-capture-ai';
 import { logError } from './observability';
+import { openJson, openText } from './personal-text-crypto';
 
 // =============================================================================
 // Fase 2b — de una nota de voz a un Job, pasando por una persona.
@@ -291,7 +292,10 @@ export async function resolveDraftWithReply(
     return { status: 'discarded', reply: 'Descartado. No he guardado nada.' };
   }
 
-  const fields = draft.extracted as unknown as JobCaptureFields;
+  // Lanzan si no se puede leer, antes de crear nada: el borrador sigue
+  // pendiente y se puede volver a confirmar.
+  const fields = openJson(draft.extracted) as unknown as JobCaptureFields;
+  const transcript = openText(draft.transcript);
 
   if (draft.kind === 'quote') {
     const quote = await prisma.serviceQuote.create({
@@ -308,7 +312,7 @@ export async function resolveDraftWithReply(
         status: 'open',
         description: fields.description ?? fields.serviceType ?? null,
         captureMethod: 'voice_note',
-        rawCapture: draft.transcript,
+        rawCapture: transcript,
       },
       select: { id: true },
     });
@@ -336,7 +340,7 @@ export async function resolveDraftWithReply(
       currency: fields.currency ?? 'EUR',
       nextServiceDueAt: nextDue,
       captureMethod: 'voice_note',
-      rawCapture: draft.transcript,
+      rawCapture: transcript,
     },
     select: { id: true },
   });

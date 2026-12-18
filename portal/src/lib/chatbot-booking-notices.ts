@@ -9,6 +9,7 @@ import { metaSenderFor } from './recall-messaging';
 import { namesAlreadySubmitted } from './recall-templates';
 import { markConnectionNeedsReconnect } from './whatsapp-health';
 import { metaMessageId, recordSend } from './message-ledger';
+import { openJson } from './personal-text-crypto';
 
 // =============================================================================
 // Citas, fase C (04/12/2026) — avisar a la persona que pidió la cita, por el
@@ -186,9 +187,12 @@ export async function notifyBookingCustomer(
         },
       },
     });
-    const conversation = booking?.conversation;
-    if (!booking || !conversation || !isHandoffChannel(conversation.channel)) return { outcome: 'skipped_no_channel' };
-    const channel = conversation.channel;
+    const row = booking?.conversation;
+    if (!booking || !row || !isHandoffChannel(row.channel)) return { outcome: 'skipped_no_channel' };
+    // Antes de enviar nada: si el historial no se puede leer, lanza y el aviso
+    // cuenta como fallido. appendNoticeTurn lo reescribe entero.
+    const conversation = { ...row, transcript: openJson(row.transcript) };
+    const channel = row.channel;
     const recipient = parseRecipient(channel, conversation.externalSessionId);
     if (!recipient) return { outcome: 'skipped_no_recipient' };
 
