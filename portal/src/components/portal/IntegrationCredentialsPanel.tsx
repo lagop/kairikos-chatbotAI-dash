@@ -270,6 +270,7 @@ export function IntegrationCredentialsPanel({
   initialGoogleCalendar,
   initialMicrosoftCalendar,
   initialPixabay,
+  initialResendWebhook,
 }: {
   initialGooglePlaces: IntegrationCredentialStatus;
   initialGoogleBusiness: IntegrationCredentialStatus;
@@ -278,6 +279,7 @@ export function IntegrationCredentialsPanel({
   initialGoogleCalendar: IntegrationCredentialStatus;
   initialMicrosoftCalendar: IntegrationCredentialStatus;
   initialPixabay: IntegrationCredentialStatus;
+  initialResendWebhook: IntegrationCredentialStatus;
 }) {
   return (
     <div className="space-y-4">
@@ -332,6 +334,14 @@ export function IntegrationCredentialsPanel({
         endpoint="/api/admin/portal/settings/integrations/pixabay"
         placeholder="Clave de la API de Pixabay"
         initial={initialPixabay}
+      />
+      <ApiKeyCard
+        toolKey="resend-webhook"
+        title="Resend (avisos de entrega)"
+        description="Con ella, el portal se entera de los correos que rebotan o que Resend descarta, lo apunta en la ficha del cliente y te avisa. En resend.com → Webhooks, crea uno hacia https://portal.kairikos.cloud/api/webhooks/resend con los eventos email.delivered, email.bounced, email.complained y email.suppressed, y pega aquí su «Signing secret»."
+        endpoint="/api/admin/portal/settings/integrations/resend-webhook"
+        placeholder="whsec_…"
+        initial={initialResendWebhook}
       />
     </div>
   );

@@ -192,6 +192,7 @@ model ChatbotClient {
   //     bien.
   isInternal                  Boolean                         @default(false) @map("is_internal")
 
+  emailDeliveryProblems          EmailDeliveryProblem[]
   referralCodes                  ReferralCode[]                  @relation("ReferralCodeOwner")
   referredBy                     ReferralAttribution?            @relation("ReferredClient")
   prospectingWebDrafts           ProspectingWebDraft[]
@@ -5362,6 +5363,30 @@ model WebSalesSettings {
   updatedBy           String?  @map("updated_by")
 
   @@map("web_sales_settings")
+}
+
+// 18/12/2026 — direcciones de clientes (o del equipo) a las que Resend no está
+// entregando. Una fila por dirección, en minúsculas; la rellena el webhook de
+// Resend y se cierra sola (`resolvedAt`) con la siguiente entrega. Ver
+// lib/email-delivery.ts. No guarda asuntos ni direcciones de terceros.
+model EmailDeliveryProblem {
+  email      String    @id
+  // Null = es la dirección de un operador.
+  clientId   String?   @map("client_id")
+  // 'bounced' | 'suppressed' | 'complained' | 'transient'
+  kind       String
+  reason     String?
+  since      DateTime
+  // Fecha del último aviso de Resend, no de cuándo llegó: no vienen en orden.
+  lastAt     DateTime  @map("last_at")
+  // Cuándo se avisó al operador. Null = pendiente.
+  alertedAt  DateTime? @map("alerted_at")
+  resolvedAt DateTime? @map("resolved_at")
+
+  client ChatbotClient? @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([clientId])
+  @@map("email_delivery_problems")
 }
 
 // 2026-09-15 — a quién le llegan las alertas de operador. Singleton, mismo

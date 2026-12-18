@@ -8,6 +8,9 @@ import { OnboardingTimeline } from '@/components/portal/OnboardingTimeline';
 import { EmptyState } from '@/components/portal/EmptyState';
 import { OperatorEditor } from '@/components/portal/OperatorEditor';
 import { prisma, isDatabaseConfigured } from '@/lib/prisma';
+import { getOpenEmailProblems, type OpenEmailProblem } from '@/lib/email-delivery';
+import { EMAIL_PROBLEM_LABEL } from '@/lib/operator-notify';
+import { logError } from '@/lib/observability';
 import { getSession } from '@/lib/session';
 import { MOCK_CLIENT, MOCK_SECONDARY_CLIENT, MOCK_TIMELINE } from '@/lib/portal-data';
 import type { OnboardingTimelineRow } from '@/types/portal';
@@ -1095,6 +1098,16 @@ export default async function AdminClientDetailPage(props: PageProps) {
     }
   }
 
+  // 18/12/2026 — direcciones del cliente a las que no llegan los correos.
+  let emailProblems: OpenEmailProblem[] = [];
+  if (resolvedClientId) {
+    try {
+      emailProblems = await getOpenEmailProblems(prisma, resolvedClientId);
+    } catch (err) {
+      logError('admin.client.email_problems_failed', err, { clientId: resolvedClientId }, 'warn');
+    }
+  }
+
   const status: 'live' | 'in-progress' = goLiveAt ? 'live' : 'in-progress';
 
   return (
@@ -1115,6 +1128,25 @@ export default async function AdminClientDetailPage(props: PageProps) {
           </span>
         }
       />
+
+      {emailProblems.length > 0 ? (
+        <section className="card space-y-2" role="alert" data-testid="client-email-problems">
+          <h2 className="text-lg font-semibold text-kairikos-danger">Hay correos que no le llegan</h2>
+          <ul className="space-y-1 text-sm">
+            {emailProblems.map((problem) => (
+              <li key={problem.email}>
+                <strong className="break-all">{problem.email}</strong>: {EMAIL_PROBLEM_LABEL[problem.kind]}, desde el{' '}
+                {problem.since.toLocaleDateString('es-ES', { timeZone: 'Europe/Madrid' })}.
+                {problem.reason ? <span className="block text-xs text-kairikos-muted">{problem.reason}</span> : null}
+              </li>
+            ))}
+          </ul>
+          <p className="text-sm text-kairikos-muted">
+            Si la dirección está mal, corrígela. Si está bien y el buzón ya funciona, quítala de resend.com → Emails →
+            Suppressions. Este aviso desaparece con el siguiente correo que le llegue.
+          </p>
+        </section>
+      ) : null}
 
       <nav
         aria-label="Pestañas del cliente"
