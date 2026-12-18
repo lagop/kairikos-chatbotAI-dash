@@ -7,6 +7,9 @@
 #
 #   ./scripts/restore-postgres.sh backups/kairikos-portal-20260101T030000Z.sql.gz
 #
+# Desde el 18/12/2026 las copias de la VPS también van cifradas (.sql.gz.age):
+# primero hay que descifrarlas, ver COPIAS CIFRADAS más abajo.
+#
 # This restores into a FRESH throwaway database by default (never the
 # live `kairikos_portal` DB) so a restore drill never risks the real
 # data — see "Restoring over the live database" below for the
@@ -15,17 +18,26 @@
 # Test this at least once right after the first real deploy. A backup
 # nobody has restored is not a backup.
 #
-# COPIAS EXTERNAS (29/09/2026). Las copias que scripts/backup-postgres.sh sube
-# fuera acaban en .sql.gz.age: están cifradas con age. Para restaurar una hace
+# COPIAS CIFRADAS (.sql.gz.age). Las externas desde el 29/09/2026 y las
+# locales desde el 18/12/2026 están cifradas con age. Para restaurar una hace
 # falta la clave PRIVADA, que no está en la VPS (la guarda el titular fuera de
-# línea). Se le pasa la ruta en AGE_IDENTITY:
+# línea). Lo recomendado, en el ordenador del titular y sin que la clave salga
+# de él:
+#
+#   scp root@<vps>:/var/lib/docker/volumes/kairikos-portal-backups/_data/<copia>.sql.gz.age .
+#   age -d -i clave-privada.txt -o <copia>.sql.gz <copia>.sql.gz.age
+#   scp <copia>.sql.gz root@<vps>:<repo>/backups/
+#
+# y en la VPS, este script con el .sql.gz. Al acabar, borrar los .sql.gz
+# legibles de los dos sitios.
+#
+# También acepta el .age directamente, con la ruta de la clave en AGE_IDENTITY:
 #
 #   AGE_IDENTITY=/ruta/a/clave-privada.txt ./scripts/restore-postgres.sh copia.sql.gz.age
 #
 # Hace falta el programa age en la máquina donde se ejecute
 # (https://age-encryption.org). Descifrar en la VPS obliga a copiar allí la
-# clave privada: mejor descifrar en local, quedarse con el .sql.gz y subir
-# solo ese.
+# clave privada: por eso se recomienda lo de arriba.
 # =============================================================================
 
 set -eu
@@ -70,5 +82,9 @@ echo "   1. docker compose stop app"
 echo "   2. docker compose exec postgres psql -U \$POSTGRES_USER -d postgres \\"
 echo "        -c \"DROP DATABASE ${POSTGRES_DB:-kairikos_portal};\" \\"
 echo "        -c \"CREATE DATABASE ${POSTGRES_DB:-kairikos_portal};\""
-echo "   3. gunzip -c $DUMP_FILE | docker compose exec -T postgres psql -U \$POSTGRES_USER -d ${POSTGRES_DB:-kairikos_portal}"
+case "$DUMP_FILE" in
+  *.age) leer="age -d -i \$AGE_IDENTITY $DUMP_FILE | gunzip -c" ;;
+  *) leer="gunzip -c $DUMP_FILE" ;;
+esac
+echo "   3. $leer | docker compose exec -T postgres psql -U \$POSTGRES_USER -d ${POSTGRES_DB:-kairikos_portal}"
 echo "   4. docker compose start app"
