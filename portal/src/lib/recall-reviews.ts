@@ -24,6 +24,7 @@ import {
 import { logError } from './observability';
 import { RECALL_WITH_EXTRAS_WHERE } from './recall';
 import { isNumberBlocked } from './recall-blocklist';
+import { readText } from './personal-text-crypto';
 
 // =============================================================================
 // WP-XX (Fase 10) — the review half, over WhatsApp.
@@ -191,7 +192,7 @@ async function hydrateCalls(prisma: PrismaClient, ids: readonly string[]): Promi
     where: { id: { in: [...ids] } },
     select: { id: true, fromNumber: true, withheld: true, transcript: true, outcome: true },
   });
-  const byId = new Map(rows.map((row) => [row.id, row]));
+  const byId = new Map(rows.map((row) => [row.id, { ...row, transcript: readText(row.transcript, 'CallEvent.transcript') }]));
   return ids.map((id) => byId.get(id)).filter((row): row is DigestCall => row !== undefined);
 }
 

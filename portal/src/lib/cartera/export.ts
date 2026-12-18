@@ -9,6 +9,7 @@ import { carteraFotosDir, resolvePhotoPath } from './photos';
 import { KIND_LABELS, type EnquiryKind } from './enquiry-rules';
 import { zipStream, type ZipEntry } from './zip';
 import { toWebStream } from '../web-stream';
+import { openJson } from '../personal-text-crypto';
 
 // =============================================================================
 // Cartera — la exportación (PR 6): un ZIP con la estructura del repositorio de
@@ -217,6 +218,8 @@ export async function planCarteraExport(db: Db, site: { id: string; clientId: st
       select: { createdAt: true, kind: true, refs: true, name: true, contact: true, lang: true, consentAt: true, status: true, payload: true },
     }),
   ]);
+  // Lanza si algo no se puede leer: la copia no puede salir con huecos.
+  const contacts = enquiries.map((e) => ({ ...e, payload: openJson(e.payload) }));
   const agency = client?.companyName?.trim() || client?.name?.trim() || 'agencia';
 
   // Las casas de src/content/ son las del feed, tal cual van en él.
@@ -303,7 +306,7 @@ export async function planCarteraExport(db: Db, site: { id: string; clientId: st
     ...contentEntries,
     ...photoEntries,
     ...draftEntries,
-    { name: 'contactos.csv', data: Buffer.from(buildContactsCsv(enquiries), 'utf8') },
+    { name: 'contactos.csv', data: Buffer.from(buildContactsCsv(contacts), 'utf8') },
   ];
   return { ok: true, plan: { filename: exportFileName(agency, now), entries, counts } };
 }

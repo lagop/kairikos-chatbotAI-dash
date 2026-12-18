@@ -2,6 +2,7 @@ import 'server-only';
 import type { Prisma } from '@prisma/client';
 import { prisma } from './prisma';
 import { logError } from './observability';
+import { openJson } from './personal-text-crypto';
 
 // =============================================================================
 // WP: conexión de canales — the push bridge toward n8n. Portal → n8n
@@ -186,12 +187,20 @@ export async function retryChannelWebhookDelivery(deliveryId: string): Promise<C
     return { ok: false, deliveryId: delivery.id, status: 'skipped', error: 'not_configured' };
   }
 
+  let payload: Record<string, unknown>;
+  try {
+    payload = openJson(delivery.payload) as Record<string, unknown>;
+  } catch (err) {
+    // Ni se envía ni gasta un intento: la fila queda como estaba.
+    logError('channel_webhook.payload_unreadable', err, { deliveryId: delivery.id });
+    return { ok: false, deliveryId: delivery.id, status: 'failed', error: 'payload_unreadable' };
+  }
   const fullPayload = {
     deliveryId: delivery.id,
     connectionType: delivery.connectionType,
     connectionId: delivery.connectionId,
     clientId: delivery.clientId,
-    ...(delivery.payload as Record<string, unknown>),
+    ...payload,
   };
   const attempt = await attemptDelivery(fullPayload);
   const nextAttempts = delivery.attempts + 1;

@@ -12,6 +12,7 @@ import { portalBaseUrl } from './portal-base-url';
 import { logError } from './observability';
 import { isGoogleBusinessOAuthConfigured } from './google-business';
 import { refreshLeadFromPlaces } from './places-retention';
+import { readText } from './personal-text-crypto';
 
 // =============================================================================
 // 04/10/2026 — la lista diaria de llamadas.
@@ -234,7 +235,8 @@ export async function loadCallList(prisma: PrismaClient, limit = CALL_LIST_SIZE)
   const list: CallListLead[] = [];
   for (const row of rows) {
     if (list.length >= limit) break;
-    const { externalPlaceId, placesPurgedAt, ...lead } = row;
+    const { externalPlaceId, placesPurgedAt, ...stored } = row;
+    const lead = { ...stored, scoreReason: readText(stored.scoreReason, 'Lead.scoreReason') };
     if (placesPurgedAt) {
       const fresh = await refreshLeadFromPlaces(prisma, { id: lead.id, externalPlaceId });
       if (!fresh?.contactPhone) continue;

@@ -6,6 +6,7 @@ import { isHandoffChannel, parseRecipient } from './chatbot-handoff';
 import { canTransitionBooking, syncDecisionToCalendar } from './chatbot-bookings';
 import { sendBookingRequestEmail } from './booking-request-email';
 import { omitPersonalDataInEmails } from './health-privacy';
+import { readText } from './personal-text-crypto';
 
 // =============================================================================
 // Citas (04/12/2026, después de la fase C): la persona cancela su cita desde
@@ -163,7 +164,7 @@ export async function listCancellableBookings(
   prisma: PrismaClient,
   input: { clientProductId: string; scope: CancelScope; now: Date },
 ): Promise<CancellableRow[]> {
-  const rows = (await prisma.chatbotBooking.findMany({
+  const stored = (await prisma.chatbotBooking.findMany({
     where: {
       clientProductId: input.clientProductId,
       status: { in: CANCELLABLE_STATUSES },
@@ -191,6 +192,13 @@ export async function listCancellableBookings(
       conversation: { select: { externalSessionId: true, channel: true } },
     },
   })) as CancellableRow[];
+  // Ilegible sale como si no estuviera: esto se le escribe a la persona, y la
+  // fecha basta para reconocer la cita.
+  const rows = stored.map((r) => ({
+    ...r,
+    serviceName: readText(r.serviceName, 'ChatbotBooking.serviceName', null),
+    customerName: readText(r.customerName, 'ChatbotBooking.customerName', null),
+  }));
 
   if (input.scope.kind === 'conversation') return rows;
   // El prefijo solo no basta: el id de quien escribe tiene que coincidir

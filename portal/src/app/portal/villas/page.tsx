@@ -13,6 +13,7 @@ import { isBlocking } from '@/lib/villas/request-rules';
 import { portalBaseUrl } from '@/lib/portal-base-url';
 import { VILLAS_TAB_PARAM, parseVillasTab } from '@/lib/villas/panel-tabs';
 import { calendarHistoryStart } from '@/lib/villas/panel-calendar';
+import { readText } from '@/lib/personal-text-crypto';
 
 export const dynamic = 'force-dynamic';
 
@@ -238,7 +239,7 @@ export default async function VillasPage(props: { searchParams: Promise<Record<s
         guestName: r.guestName,
         guestEmail: r.guestEmail,
         guestPhone: r.guestPhone,
-        message: r.message,
+        message: readText(r.message, 'VillaBookingRequest.message'),
         totalCents: r.totalCents,
         depositCents: r.depositCents,
         expiresAt: r.expiresAt.toISOString(),

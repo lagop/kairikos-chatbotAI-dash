@@ -16,6 +16,7 @@ import {
   villaRecords,
   type ExportKind,
 } from './export-format';
+import { openText } from '../personal-text-crypto';
 
 // =============================================================================
 // Reserva propia para villas — exportación de los datos del dueño.
@@ -50,7 +51,7 @@ export async function buildVillaExport(
       include: { villa: { select: { name: true } } },
       orderBy: [{ checkIn: 'asc' }, { createdAt: 'asc' }],
     });
-    result = csv(kind, rental, now, buildCsv(rows.map(requestRecord), REQUEST_COLUMNS), rows.length);
+    result = csv(kind, rental, now, buildCsv(rows.map((r) => requestRecord({ ...r, message: openText(r.message) })), REQUEST_COLUMNS), rows.length);
   } else if (kind === 'villas') {
     const villas = await db.villa.findMany({
       where: { rentalId: rental.id },

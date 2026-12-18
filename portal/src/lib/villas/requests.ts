@@ -35,6 +35,7 @@ import {
   stripeForRental,
   type DepositStripe,
 } from './stripe-deposit';
+import { readText } from '../personal-text-crypto';
 
 // =============================================================================
 // Reserva propia para villas — las solicitudes, de principio a fin.
@@ -288,7 +289,7 @@ export async function createVillaRequest(
           guestName: created.guestName,
           guestEmail: created.guestEmail,
           guestPhone: created.guestPhone,
-          message: created.message,
+          message: readText(created.message, 'VillaBookingRequest.message'),
           paymentDueAt: new Date(accepted.paymentDueAt),
           timeZone: rental.timeZone,
         }),
@@ -317,7 +318,7 @@ export async function createVillaRequest(
         guestName: created.guestName,
         guestEmail: created.guestEmail,
         guestPhone: created.guestPhone,
-        message: created.message,
+        message: readText(created.message, 'VillaBookingRequest.message'),
         expiresAt: created.expiresAt,
         timeZone: rental.timeZone,
         instantFallback,

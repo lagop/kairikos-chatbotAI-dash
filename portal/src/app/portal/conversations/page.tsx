@@ -15,6 +15,7 @@ import { handoffState } from '@/lib/chatbot-handoff';
 import { ConversationsExport } from '@/components/portal/ConversationsExport';
 import { conversationChannelLabel } from '@/lib/conversation-channel';
 import { conversationOutcomeLabel } from '@/lib/conversation-outcome';
+import { readJson, readText, UNREADABLE_TEXT } from '@/lib/personal-text-crypto';
 
 export const metadata: Metadata = {
   title: 'Conversaciones',
@@ -144,7 +145,9 @@ export default async function ConversationsPage(
         state: handoffState(row),
         requestedAt: row.handoffRequestedAt!.toISOString(),
         takenBy: row.handoffTakenBy,
-        lastMessage: lastUserMessage(row.transcript),
+        lastMessage: lastUserMessage(
+          readJson(row.transcript, 'ChatbotConversation.transcript', [{ role: 'user', content: UNREADABLE_TEXT }]),
+        ),
         chatbotName:
           selection.chatbots.length > 1 && row.clientProductId ? chatbotName.get(row.clientProductId) ?? null : null,
       }))
@@ -161,17 +164,20 @@ export default async function ConversationsPage(
         where: { clientProductId: selection.selected!.clientProductId },
       }),
     ]);
-    digestSummaries = digests.map((d) => ({
-      id: d.id,
-      windowStart: d.windowStart.toISOString(),
-      windowEnd: d.windowEnd.toISOString(),
-      generatedAt: d.generatedAt.toISOString(),
-      totalConversations: d.totalConversations,
-      escalatedCount: d.escalatedCount,
-      fallbackCount: d.fallbackCount,
-      summaryText: d.summaryText,
-      highlights: Array.isArray(d.highlights) ? (d.highlights as unknown[]).filter((h): h is string => typeof h === 'string') : [],
-    }));
+    digestSummaries = digests.map((d) => {
+      const highlights = readJson(d.highlights, 'ConversationDigest.highlights', []);
+      return {
+        id: d.id,
+        windowStart: d.windowStart.toISOString(),
+        windowEnd: d.windowEnd.toISOString(),
+        generatedAt: d.generatedAt.toISOString(),
+        totalConversations: d.totalConversations,
+        escalatedCount: d.escalatedCount,
+        fallbackCount: d.fallbackCount,
+        summaryText: readText(d.summaryText, 'ConversationDigest.summaryText'),
+        highlights: Array.isArray(highlights) ? (highlights as unknown[]).filter((h): h is string => typeof h === 'string') : [],
+      };
+    });
     if (schedule) {
       scheduleConfig = {
         enabled: schedule.enabled,

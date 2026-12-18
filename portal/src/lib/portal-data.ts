@@ -19,6 +19,7 @@ import { resolveConversationChannel } from './conversation-channel';
 // scope — only inside function bodies, evaluated after the module graph
 // finishes loading.
 import { resolveClientFromSession } from './portal-session';
+import { readJson, UNREADABLE_TEXT } from './personal-text-crypto';
 
 // Limitación conocida: es la tarifa de catálogo, no la de la suscripción. Desde
 // el plan de precios del 01/10/2026 quien contrató antes sigue pagando su precio
@@ -391,7 +392,11 @@ export async function getConversation(
           },
         });
         if (!row) return null;
-        const rawMessages = extractTranscriptMessages(row.transcript);
+        const rawMessages = extractTranscriptMessages(
+          // readJson y no openJson: si lanzara, el catch de abajo enseñaría una
+          // conversación de muestra como si fuera la del cliente.
+          readJson(row.transcript, 'ChatbotConversation.transcript', [{ role: 'system', content: UNREADABLE_TEXT }]),
+        );
         const endedAt = new Date(row.startedAt.getTime() + (row.duration ?? 0) * 1000).toISOString();
         return {
           id: row.id,
