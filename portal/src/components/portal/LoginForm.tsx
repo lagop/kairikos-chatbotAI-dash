@@ -3,6 +3,7 @@
 import { signIn } from 'next-auth/react';
 import { useSearchParams } from 'next/navigation';
 import { useId, useState } from 'react';
+import { afterLoginPath } from '@/lib/login-return';
 
 export function LoginForm() {
   const params = useSearchParams();
@@ -51,8 +52,8 @@ export function LoginForm() {
         window.location.href = url.toString();
         return;
       }
-      // Redirect to portal home on success
-      window.location.href = '/portal';
+      // A la página que pedía (p. ej. la del enlace de un correo) o a la portada.
+      window.location.href = afterLoginPath(params.get('next'), window.location.hash);
     } finally {
       setSubmitting(false);
     }
