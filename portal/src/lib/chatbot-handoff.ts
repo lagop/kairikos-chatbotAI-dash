@@ -7,7 +7,7 @@ import { sendMessage as sendTelegram } from './telegram-api';
 import { sendMessage as sendMessenger } from './messenger-api';
 import { sendMessage as sendInstagram } from './instagram-api';
 import { logError } from './observability';
-import { openJson } from './personal-text-crypto';
+import { openJson, sealJson } from './personal-text-crypto';
 
 // =============================================================================
 // Fase 3 — bandeja de traspaso a humano: el envío saliente.
@@ -156,7 +156,7 @@ export async function sendAgentMessage(
   await prisma.chatbotConversation.update({
     where: { id: conversation.id },
     data: {
-      transcript: entries as Prisma.InputJsonValue,
+      transcript: sealJson(entries as Prisma.InputJsonValue),
       duration: Math.max(0, Math.round((now.getTime() - conversation.startedAt.getTime()) / 1000)),
     },
   });

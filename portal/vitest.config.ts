@@ -42,6 +42,10 @@ export default defineConfig({
     // arranque en frío sin que un cuelgue real se quede colgado para
     // siempre.
     testTimeout: 30_000,
+    // Los tests guardan en claro salvo que pidan lo contrario: la mayoría
+    // comprueban lo escrito tal cual. Los del cifrado ponen la clave y
+    // PERSONAL_TEXT_ENCRYPTION_WRITES='on' (tests/unit/personal-text-*).
+    env: { PERSONAL_TEXT_ENCRYPTION_WRITES: 'off' },
     // next-auth@beta (5.0.0-beta) reaches into `next/server` via a bare
     // specifier that the Next 14 package.json#exports field gates behind
     // a `server` condition vitest's resolver does not honor by default.

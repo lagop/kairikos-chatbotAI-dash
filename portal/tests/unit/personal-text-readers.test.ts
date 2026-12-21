@@ -26,6 +26,9 @@ import { resolveDraftWithReply } from '@/lib/recall-voice-capture';
 import { listSupportRequests } from '@/lib/support-requests';
 import { addressFromLeadSummary } from '@/lib/web-draft-subject';
 
+// Estos tests cifran: la configuración de vitest guarda en claro por defecto.
+beforeEach(() => vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_WRITES', 'on'));
+
 const NOW = new Date('2026-12-18T10:00:00Z');
 const db = (tables: Record<string, unknown>) => tables as unknown as PrismaClient;
 const loseKey = () => vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_KEY', '');

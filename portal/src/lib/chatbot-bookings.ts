@@ -9,7 +9,7 @@ import { sendBookingRequestEmail } from './booking-request-email';
 import { omitPersonalDataInEmails } from './health-privacy';
 import { localParts, formatBookingSlotLabel } from './booking-labels';
 import { notifyBookingCustomer, type NoticeOutcome } from './chatbot-booking-notices';
-import { openText, readText } from './personal-text-crypto';
+import { openText, readText, sealText } from './personal-text-crypto';
 
 // =============================================================================
 // Citas, fase A (04/12/2026) — huecos libres y solicitudes de cita desde el
@@ -514,8 +514,9 @@ export async function requestCalendarBooking(
           conversationId: input.conversationId,
           channel: input.channel,
           status: 'solicitada',
-          serviceName: input.offer.service,
-          customerName: input.customerName,
+          // Cifrados al guardar; el evento y el correo llevan el texto.
+          serviceName: sealText(input.offer.service),
+          customerName: sealText(input.customerName),
           startsAt: slot.start,
           endsAt: slot.end,
           timezone: ctx.timezone,

@@ -4,6 +4,7 @@ import type { PrismaClient } from '@prisma/client';
 import { getPlaceDetails } from './google-places';
 import { MIN_PHONE_MATCH_DIGITS, phoneDigits } from './prospecting-replies';
 import { logError } from './observability';
+import { sealText } from './personal-text-crypto';
 
 // =============================================================================
 // 26/10/2026 — caducidad del contenido de Google Places en la prospección.
@@ -362,6 +363,7 @@ export async function refreshLeadPlacesData(
       where: { id: lead.id },
       data: {
         ...fields,
+        summary: sealText(fields.summary),
         // Sin teléfono nuevo se conserva la huella que hubiera: una baja no
         // se olvida porque Google haya dejado de dar el número.
         ...(hash ? { phoneHash: hash } : {}),

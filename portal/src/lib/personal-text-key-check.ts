@@ -1,6 +1,6 @@
 import 'server-only';
 import { Prisma, type PrismaClient } from '@prisma/client';
-import { personalTextKeyStatus, type PersonalTextKeyStatus } from './personal-text-crypto';
+import { personalTextKeyStatus, personalTextWritesEnabled, type PersonalTextKeyStatus } from './personal-text-crypto';
 
 // =============================================================================
 // ¿Tiene este servidor la clave con la que están cifrados sus textos?
@@ -15,6 +15,8 @@ import { personalTextKeyStatus, type PersonalTextKeyStatus } from './personal-te
 //     igual; el despliegue avisa y sigue.
 //   - clave mal escrita, o filas cifradas con una clave que no está →
 //     'broken'. El despliegue falla.
+//   - sin clave con la escritura cifrada encendida (PR 4) → 'broken': el chat
+//     no podría guardar nada.
 //
 // Solo mira columnas Json. Ahí el texto en claro es siempre una lista o un
 // objeto, así que una cadena solo puede ser nuestro cifrado. En una columna
@@ -31,14 +33,20 @@ const JSON_COLUMNS = [
 export interface PersonalTextKeyCheck {
   verdict: 'ok' | 'not_configured' | 'broken';
   key: PersonalTextKeyStatus;
+  /** Si lo nuevo se guarda cifrado (PERSONAL_TEXT_ENCRYPTION_WRITES). */
+  writes: boolean;
   /** Filas cifradas por id de clave. Solo recuentos. */
   sealedRows: Record<string, number>;
 }
 
-export function keyVerdict(key: PersonalTextKeyStatus, sealedRows: Record<string, number>): PersonalTextKeyCheck['verdict'] {
+export function keyVerdict(
+  key: PersonalTextKeyStatus,
+  sealedRows: Record<string, number>,
+  writes = false,
+): PersonalTextKeyCheck['verdict'] {
   if (key.status === 'invalid') return 'broken';
   const ids = Object.keys(sealedRows);
-  if (key.status === 'missing') return ids.length === 0 ? 'not_configured' : 'broken';
+  if (key.status === 'missing') return ids.length === 0 && !writes ? 'not_configured' : 'broken';
   return ids.every((id) => id === key.keyId) ? 'ok' : 'broken';
 }
 
@@ -54,5 +62,6 @@ export async function checkPersonalTextKey(prisma: PrismaClient): Promise<Person
     for (const row of rows) sealedRows[row.key_id] = (sealedRows[row.key_id] ?? 0) + row.n;
   }
   const key = personalTextKeyStatus();
-  return { verdict: keyVerdict(key, sealedRows), key, sealedRows };
+  const writes = personalTextWritesEnabled();
+  return { verdict: keyVerdict(key, sealedRows, writes), key, writes, sealedRows };
 }

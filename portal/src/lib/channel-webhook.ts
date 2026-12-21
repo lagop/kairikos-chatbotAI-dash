@@ -2,7 +2,7 @@ import 'server-only';
 import type { Prisma } from '@prisma/client';
 import { prisma } from './prisma';
 import { logError } from './observability';
-import { openJson } from './personal-text-crypto';
+import { openJson, sealJson } from './personal-text-crypto';
 
 // =============================================================================
 // WP: conexión de canales — the push bridge toward n8n. Portal → n8n
@@ -109,7 +109,8 @@ export async function deliverChannelEvent(event: ChannelWebhookEvent): Promise<C
       connectionType: event.connectionType,
       connectionId: event.connectionId,
       clientId: event.clientId,
-      payload: event.payload as Prisma.InputJsonValue,
+      // Se guarda cifrado; a n8n se le manda event.payload, en claro.
+      payload: sealJson(event.payload as Prisma.InputJsonValue),
       status: 'pending',
     },
   });

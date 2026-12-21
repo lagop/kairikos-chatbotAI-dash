@@ -5,7 +5,7 @@ import { generateConversationDigest } from './conversation-summary-ai';
 import { sendConversationDigestEmail } from './conversation-digest-email';
 import { omitPersonalDataInEmails } from './health-privacy';
 import { logError } from './observability';
-import { openJson } from './personal-text-crypto';
+import { openJson, sealJson, sealText } from './personal-text-crypto';
 
 // =============================================================================
 // Canales Fase 7 — resúmenes periódicos de conversaciones. Mismo patrón
@@ -176,8 +176,9 @@ export async function generateDigestForSchedule(
       totalConversations,
       escalatedCount,
       fallbackCount,
-      summaryText,
-      highlights,
+      // Cifrados al guardar; el correo de abajo lleva el texto.
+      summaryText: sealText(summaryText),
+      highlights: sealJson(highlights),
     },
   });
 

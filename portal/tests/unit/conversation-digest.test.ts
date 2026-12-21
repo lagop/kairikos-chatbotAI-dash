@@ -10,7 +10,7 @@
 // per-schedule error isolation in the sweep.
 // =============================================================================
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const mockState = vi.hoisted(() => ({
   conversationFindMany: vi.fn(),
@@ -55,6 +55,7 @@ vi.mock('@/lib/observability', () => ({
 }));
 
 import { isDigestDue, mostRecentSlotBoundary, generateDigestForSchedule, generateDueDigests } from '@/lib/conversation-digest';
+import { isSealed, openJson, openText } from '@/lib/personal-text-crypto';
 
 function baseSchedule(overrides: Record<string, unknown> = {}) {
   return {
@@ -282,6 +283,27 @@ describe('generateDigestForSchedule — un chatbot concreto', () => {
     expect(where).not.toHaveProperty('clientProductId');
     expect(mockState.generateConversationDigest).toHaveBeenCalledWith(
       expect.objectContaining({ businessName: 'Clínica Orly' }),
+    );
+  });
+});
+
+describe('generateDigestForSchedule — cifrado al guardar', () => {
+  beforeEach(() => {
+    vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_KEY', 'a1'.repeat(32));
+    vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_WRITES', 'on');
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('guarda el resumen cifrado y el correo lo lleva en claro', async () => {
+    mockState.conversationFindMany.mockResolvedValueOnce([{ startedAt: new Date(), outcome: 'answered', duration: 60, transcript: null }]);
+    await generateDigestForSchedule(baseSchedule({ lastGeneratedAt: null }), new Date('2026-08-19T10:00:00Z'));
+    const { data } = mockState.digestCreate.mock.calls[0][0];
+    expect(isSealed(data.summaryText)).toBe(true);
+    expect(isSealed(data.highlights)).toBe(true);
+    expect(openText(data.summaryText)).toBe('Resumen IA');
+    expect(openJson(data.highlights)).toEqual(['Atender a Ana']);
+    expect(mockState.sendConversationDigestEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ summaryText: 'Resumen IA', highlights: ['Atender a Ana'] }),
     );
   });
 });

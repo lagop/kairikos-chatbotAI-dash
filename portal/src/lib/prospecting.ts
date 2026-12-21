@@ -2,6 +2,7 @@ import 'server-only';
 import type { PrismaClient } from '@prisma/client';
 import { isGooglePlacesConfigured, searchPlaces, getPlaceDetails } from './google-places';
 import { logError } from './observability';
+import { sealText } from './personal-text-crypto';
 
 // =============================================================================
 // Prospección con IA, Fase A — runProspectingSearch is the whole engine:
@@ -357,9 +358,9 @@ async function processCandidates(
             latitude: details.data.latitude,
             longitude: details.data.longitude,
             primaryType: details.data.primaryType,
-            summary: details.data.formattedAddress
-              ? `Negocio encontrado en ${details.data.formattedAddress}.`
-              : null,
+            summary: sealText(
+              details.data.formattedAddress ? `Negocio encontrado en ${details.data.formattedAddress}.` : null,
+            ),
             // 26/10/2026 — desde aquí cuentan los 30 días que se puede
             // guardar este contenido de Google (lib/places-retention.ts).
             placesFetchedAt: new Date(),

@@ -56,6 +56,9 @@ vi.stubGlobal('fetch', fetchMock);
 import { getBilling, getConversation, listConversations, MOCK_BILLING_EXPORT, MOCK_CONVERSATIONS } from '@/lib/portal-data';
 import { sealJson, UNREADABLE_TEXT } from '@/lib/personal-text-crypto';
 
+// Estos tests cifran: la configuración de vitest guarda en claro por defecto.
+beforeEach(() => vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_WRITES', 'on'));
+
 function resetAll() {
   conversationFindMany.mockReset();
   conversationFindFirst.mockReset();

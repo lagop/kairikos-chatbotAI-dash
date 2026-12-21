@@ -161,7 +161,7 @@ En una clínica, lo que se escribe en el chat puede ser un dato de salud (art. 9
 
 ### Cifrado de los textos que escriben las personas (`lib/personal-text-crypto.ts`, desde el 18/12/2026)
 
-**Estado: el portal ya sabe leer lo cifrado, pero todavía no cifra nada.** Los guardados siguen en claro. Cubrirá conversaciones, resúmenes, solicitudes, citas (servicio y nombre), lo que se manda al CRM, transcripciones de llamadas y notas de voz, mensajes de villas y cartera, y peticiones de ayuda.
+**Estado: se cifra al guardar la fase A** (PR 4, 21/12/2026): conversaciones (`ChatbotConversation.transcript`), resúmenes periódicos (`ConversationDigest.summaryText` y `highlights`), solicitudes (`Lead.summary` y `scoreReason`), copias de lo que se manda al CRM o a n8n (`ChannelWebhookDelivery.payload`) y citas (`ChatbotBooking.serviceName` y `customerName`). Lo guardado antes sigue en claro y se lee igual; nada lo convierte todavía. Falta la fase B: transcripciones de llamadas y notas de voz, mensajes de villas y cartera, y peticiones de ayuda.
 
 - **De qué protege:** de quien se lleve la base de datos o una copia. No protege de quien entre en el servidor, porque la clave está en su entorno.
 - **Formato:** `kte1:<id de clave>:<iv>:<tag>:<texto>` en la misma columna (AES-256-GCM), sin migración. El id es la huella de la clave (12 caracteres) y deja sitio para rotarla o pasar a una clave por cliente.
@@ -170,8 +170,11 @@ En una clínica, lo que se escribe en el chat puede ser un dato de salud (art. 9
 - **Orden:** primero el secreto en GitHub, después el despliegue. Sin clave y sin nada cifrado, el portal funciona igual y el despliegue solo avisa.
 - **Cada despliegue lo comprueba** (`/api/internal/personal-text-key`): falla si la clave está mal escrita o no es la de las filas cifradas. El arreglo es restaurar el secreto y volver a desplegar, nunca generar otra clave.
 - **Un texto ilegible no es un texto vacío:** lo que lee para volver a guardar usa `openText`/`openJson`, que lanzan; las pantallas usan `readText`/`readJson`, que avisan sin tumbar la página. Las exportaciones también lanzan: un fichero al que le faltan textos no puede pasar por completo. Si falta la clave, el chat no contesta en una conversación cifrada, pero no la borra.
+- **Se cifra al guardar y se manda en claro.** Correos, CRM, n8n, IA y calendario reciben el texto; la fila guarda `sealText`/`sealJson`. Sin clave, la escritura lanza, lo deja en el log (`personal_text.seal_failed`) y no guarda nada en claro: el chat contesta su mensaje de respaldo, en WhatsApp, Messenger, Instagram y Telegram no contesta, y el mensaje de la persona no queda guardado. Por eso el despliegue también falla si falta la clave con la escritura encendida. `tests/unit/personal-text-writers-guard.test.ts` falla si una escritura nueva de estos campos se salta el cifrado.
+- **Interruptor de vuelta atrás:** la variable de GitHub `PERSONAL_TEXT_ENCRYPTION_WRITES` (en *Variables*, no en *Secrets*). Vacía, se cifra; `off`, lo nuevo se guarda en claro y lo cifrado se sigue leyendo con la clave. Se cambia y se relanza el despliegue, sin tocar el código.
+- **Consultas sobre estos campos:** ninguna busca dentro del texto ni ordena por él. `summary: { not: null }` (barrido de clasificación) sigue valiendo porque NULL se guarda como NULL, y el vaciado a los 30 días de `payload` compara con `{}`, que un cifrado nunca es.
 - **Quien hace la consulta descifra.** `tests/unit/personal-text-readers-guard.test.ts` falla si un archivo nuevo lee uno de estos campos sin pasar por aquí.
-- **No se vuelve a una versión anterior a esta una vez se empiece a cifrar.** El código viejo toma una conversación cifrada por vacía y la borra con el mensaje siguiente. Para dejar de cifrar, se quita la escritura y se conserva la lectura.
+- **No se vuelve a una versión anterior a esta una vez se empiece a cifrar.** El código viejo toma una conversación cifrada por vacía y la borra con el mensaje siguiente. Para dejar de cifrar está el interruptor de arriba.
 
 Prueba contra un Postgres real: `tests/real/personal-text-key-check.test.ts`.
 

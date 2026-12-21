@@ -9,7 +9,7 @@ import { metaSenderFor } from './recall-messaging';
 import { namesAlreadySubmitted } from './recall-templates';
 import { markConnectionNeedsReconnect } from './whatsapp-health';
 import { metaMessageId, recordSend } from './message-ledger';
-import { openJson } from './personal-text-crypto';
+import { openJson, sealJson } from './personal-text-crypto';
 
 // =============================================================================
 // Citas, fase C (04/12/2026) — avisar a la persona que pidió la cita, por el
@@ -315,7 +315,7 @@ async function appendNoticeTurn(
     await prisma.chatbotConversation.update({
       where: { id: conversation.id },
       data: {
-        transcript: entries as Prisma.InputJsonValue,
+        transcript: sealJson(entries as Prisma.InputJsonValue),
         duration: Math.max(0, Math.round((now.getTime() - conversation.startedAt.getTime()) / 1000)),
       },
     });

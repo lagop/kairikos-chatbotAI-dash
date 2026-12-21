@@ -135,6 +135,7 @@ services:
       # Con `:-`: vacía no impide arrancar, y deploy.yml comprueba después si
       # hace falta (solo cuando ya hay algo cifrado).
       PERSONAL_TEXT_ENCRYPTION_KEY: ${PERSONAL_TEXT_ENCRYPTION_KEY:-}
+      PERSONAL_TEXT_ENCRYPTION_WRITES: ${PERSONAL_TEXT_ENCRYPTION_WRITES:-}
       GOOGLE_GA4_OAUTH_CLIENT_ID: ${GOOGLE_GA4_OAUTH_CLIENT_ID:-}
       GOOGLE_GA4_OAUTH_CLIENT_SECRET: ${GOOGLE_GA4_OAUTH_CLIENT_SECRET:-}
       GOOGLE_GA4_OAUTH_REDIRECT_URI: ${GOOGLE_GA4_OAUTH_REDIRECT_URI:-}

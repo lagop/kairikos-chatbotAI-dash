@@ -1,10 +1,11 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
+import type { Prisma } from '@prisma/client';
 import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { resolveChatbotForChannel } from '@/lib/client-product-access';
 import { authenticateInternalRequest, internalAuthFailureResponse } from '@/lib/internal-auth';
 import { isReservedSessionId } from '@/lib/conversation-session-id';
-import { openJson } from '@/lib/personal-text-crypto';
+import { openJson, sealJson } from '@/lib/personal-text-crypto';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -80,7 +81,7 @@ export async function POST(req: NextRequest) {
         startedAt: now,
         duration: 0,
         outcome: body.data.outcome ?? null,
-        transcript: [entry],
+        transcript: sealJson([entry]),
       },
     });
     return NextResponse.json({ ok: true, conversationId: created.id });
@@ -95,7 +96,7 @@ export async function POST(req: NextRequest) {
       duration: Math.max(0, Math.round((now.getTime() - existing.startedAt.getTime()) / 1000)),
       outcome: body.data.outcome ?? existing.outcome,
       channel: 'web',
-      transcript: [...priorTranscript, entry],
+      transcript: sealJson([...priorTranscript, entry] as Prisma.InputJsonValue),
     },
   });
   return NextResponse.json({ ok: true, conversationId: updated.id });

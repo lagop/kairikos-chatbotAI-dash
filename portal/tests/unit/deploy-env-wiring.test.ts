@@ -201,6 +201,14 @@ describe('PERSONAL_TEXT_ENCRYPTION_KEY llega al contenedor', () => {
     );
   });
 
+  it('el interruptor de vuelta atrás llega igual, como variable', () => {
+    expect(portal('.env.example')).toMatch(/^PERSONAL_TEXT_ENCRYPTION_WRITES=$/m);
+    expect(repo('docker-compose.yml')).toContain('PERSONAL_TEXT_ENCRYPTION_WRITES: ${PERSONAL_TEXT_ENCRYPTION_WRITES:-}');
+    expect(repo('.github/workflows/deploy.yml')).toContain(
+      'PERSONAL_TEXT_ENCRYPTION_WRITES=${{ vars.PERSONAL_TEXT_ENCRYPTION_WRITES }}',
+    );
+  });
+
   it('el despliegue la comprueba después de aplicarse', () => {
     const deploy = repo('.github/workflows/deploy.yml');
     expect(deploy.indexOf('/api/internal/personal-text-key')).toBeGreaterThan(

@@ -53,7 +53,7 @@ describe('GET /api/internal/personal-text-key', () => {
     mock.queryRaw.mockResolvedValue([{ key_id: keyId, n: 2 }]);
     const res = await GET(req);
     const text = await res.text();
-    expect(JSON.parse(text)).toEqual({ verdict: 'ok', status: 'ok', keyId, sealedRows: { [keyId as string]: 6 } });
+    expect(JSON.parse(text)).toEqual({ verdict: 'ok', status: 'ok', keyId, writes: 'plain', sealedRows: { [keyId as string]: 6 } });
     expect(text).not.toContain(KEY);
   });
 
