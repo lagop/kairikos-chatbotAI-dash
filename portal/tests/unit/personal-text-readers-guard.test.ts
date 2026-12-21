@@ -40,12 +40,8 @@ const ALLOWED: Record<string, string> = {
   'app/borrador/[token]/route.ts': 'descifra addressFromLeadSummary, dentro de leadDraftSubject',
   'lib/web-draft-editor.ts': 'descifra addressFromLeadSummary, dentro de leadDraftSubject',
   'lib/web-draft-sweep.ts': 'descifra addressFromLeadSummary',
-  'lib/places-retention.ts': 'solo escribe summary: lo vacía o lo renueva con Google',
   'lib/retention-purge.ts': 'solo vacía los campos',
-  'lib/processor-retention.ts': 'solo vacía el payload',
-  'lib/prospecting.ts': 'solo escribe summary al crear el prospecto',
-  'lib/recall-transcription.ts': 'solo mira si ya hay transcripción y la escribe',
-};
+  'lib/processor-retention.ts': 'solo vacía el payload',};
 
 function files(dir: string): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {

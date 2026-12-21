@@ -12,6 +12,9 @@ import {
   sealText,
 } from '@/lib/personal-text-crypto';
 
+// Estos tests cifran: la configuración de vitest guarda en claro por defecto.
+beforeEach(() => vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_WRITES', 'on'));
+
 const KEY_A = 'a1'.repeat(32);
 const KEY_B = 'b2'.repeat(32);
 const setKey = (value: string) => vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_KEY', value);

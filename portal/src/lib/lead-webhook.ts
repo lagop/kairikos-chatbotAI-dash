@@ -4,7 +4,7 @@ import type { PrismaClient, Prisma } from '@prisma/client';
 import { logError } from './observability';
 import { safeFetch, BlockedUrlError } from './safe-fetch';
 import { decryptLeadWebhook } from './lead-webhook-crypto';
-import { openJson } from './personal-text-crypto';
+import { openJson, sealJson } from './personal-text-crypto';
 
 // =============================================================================
 // Fase 4 — entrega de leads al CRM del cliente.
@@ -170,7 +170,8 @@ export async function deliverLeadToCrm(
         connectionType: 'lead_crm',
         connectionId: hook.id,
         clientId: lead.clientId,
-        payload: payload as unknown as Prisma.InputJsonValue,
+        // Se guarda cifrado; al CRM ya salió `body`, en claro.
+        payload: sealJson(payload as unknown as Prisma.InputJsonValue),
         status: result.ok ? 'delivered' : 'failed',
         attempts: 1,
         lastAttemptAt: new Date(),

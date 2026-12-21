@@ -8,7 +8,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { NextRequest } from 'next/server';
 import { WIDGET_CONTACT_NOTICE_VERSION } from '@/lib/web-widget-context';
-import { sealJson } from '@/lib/personal-text-crypto';
+import { sealJson, isSealed, openJson } from '@/lib/personal-text-crypto';
 
 const mockState = vi.hoisted(() => ({
   isDatabaseConfigured: true,
@@ -342,7 +342,7 @@ describe('POST /api/public/channels/web/contact — dominios permitidos', () => 
 
 describe('contacto en una conversación cifrada', () => {
   beforeEach(() => {
-    vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_KEY', 'a1'.repeat(32));
+    vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_KEY', 'a1'.repeat(32)); vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_WRITES', 'on');
     mockState.conversationFindUnique.mockResolvedValue({ ...CONVERSATION, transcript: sealJson(CONVERSATION.transcript) });
   });
   afterEach(() => vi.unstubAllEnvs());
@@ -350,7 +350,9 @@ describe('contacto en una conversación cifrada', () => {
   it('conserva los turnos anteriores', async () => {
     const { POST } = await import('@/app/api/public/channels/web/contact/route');
     expect((await POST(makeRequest(validBody()))).status).toBe(200);
-    const written = mockState.conversationUpdate.mock.calls[0][0].data.transcript;
+    const raw = mockState.conversationUpdate.mock.calls[0][0].data.transcript;
+    expect(isSealed(raw)).toBe(true);
+    const written = openJson(raw) as unknown[];
     expect(written).toHaveLength(3);
     expect(written.slice(0, 2)).toEqual(CONVERSATION.transcript);
   });

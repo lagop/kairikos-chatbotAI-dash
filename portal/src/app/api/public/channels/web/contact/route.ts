@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
+import type { Prisma } from '@prisma/client';
 import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { isWidgetOriginAllowed } from '@/lib/web-widget-origin';
 import { buildChatbotContext } from '@/lib/chatbot-config';
@@ -10,7 +11,7 @@ import { sendWidgetContactEmail } from '@/lib/handoff-alert-email';
 import { omitPersonalDataInEmails } from '@/lib/health-privacy';
 import { logError } from '@/lib/observability';
 import { isKnownWidgetContactNoticeVersion } from '@/lib/web-widget-context';
-import { openJson } from '@/lib/personal-text-crypto';
+import { openJson, sealJson } from '@/lib/personal-text-crypto';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -155,7 +156,7 @@ export async function POST(req: NextRequest) {
   await prisma.chatbotConversation.update({
     where: { id: conversation.id },
     data: {
-      transcript: [...priorTranscript, entry] as never,
+      transcript: sealJson([...priorTranscript, entry] as Prisma.InputJsonValue),
       duration: Math.max(0, Math.round((now.getTime() - conversation.startedAt.getTime()) / 1000)),
       // Sin versión (v1 o pestaña antigua) las columnas no se tocan: quedan a
       // NULL, y si un envío anterior de la misma conversación sí consintió,

@@ -6,7 +6,7 @@ import { sendNewLeadEmail } from './leads-email';
 import { omitPersonalDataInEmails } from './health-privacy';
 import { deliverLeadToCrm } from './lead-webhook';
 import { logError } from './observability';
-import { readText } from './personal-text-crypto';
+import { readText, sealText } from './personal-text-crypto';
 
 // =============================================================================
 // WP-XX — shared status-transition rules for Lead ("Captación con IA").
@@ -72,7 +72,8 @@ export async function applyLeadEnrichment(
     contactEmail: fields.contactEmail ?? existing.contactEmail,
     contactPhone: fields.contactPhone ?? existing.contactPhone,
     contactName: fields.contactName ?? existing.contactName,
-    scoreReason: fields.scoreReason ?? existing.scoreReason,
+    // Lo que no cambia se vuelve a guardar tal cual estaba, cifrado o no.
+    scoreReason: fields.scoreReason != null ? sealText(fields.scoreReason) : existing.scoreReason,
   };
 
   const changed =
@@ -166,9 +167,9 @@ export async function ingestClassifiedLead(
           contactName: input.contactName ?? existing.contactName,
           contactPhone: input.contactPhone ?? existing.contactPhone,
           contactEmail: input.contactEmail ?? existing.contactEmail,
-          summary: input.summary ?? existing.summary,
+          summary: sealText(input.summary) ?? existing.summary,
           score: input.score ?? existing.score,
-          scoreReason: input.scoreReason ?? existing.scoreReason,
+          scoreReason: sealText(input.scoreReason) ?? existing.scoreReason,
           channel: input.channel ?? existing.channel,
         },
       });
@@ -197,9 +198,9 @@ export async function ingestClassifiedLead(
         contactName: input.contactName,
         contactPhone: input.contactPhone,
         contactEmail: input.contactEmail,
-        summary: input.summary,
+        summary: sealText(input.summary),
         score: input.score,
-        scoreReason: input.scoreReason,
+        scoreReason: sealText(input.scoreReason),
         channel: input.channel,
       },
     });

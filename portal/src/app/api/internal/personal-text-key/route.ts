@@ -27,6 +27,7 @@ export async function GET(req: NextRequest) {
       verdict: check.verdict,
       status: check.key.status,
       keyId: check.key.keyId,
+      writes: check.writes ? 'sealed' : 'plain',
       sealedRows: check.sealedRows,
     });
   } catch (err) {

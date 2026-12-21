@@ -27,7 +27,10 @@ import { POST as messenger } from '@/app/api/internal/channels/messenger/message
 import { POST as telegram } from '@/app/api/internal/channels/telegram/message/route';
 import { POST as web } from '@/app/api/internal/channels/web/message/route';
 import { POST as whatsapp } from '@/app/api/internal/channels/whatsapp/message/route';
-import { sealJson } from '@/lib/personal-text-crypto';
+import { sealJson, isSealed, openJson } from '@/lib/personal-text-crypto';
+
+// Estos tests cifran: la configuración de vitest guarda en claro por defecto.
+beforeEach(() => vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_WRITES', 'on'));
 
 const TURNS = [{ role: 'user', content: 'Me duele una muela', at: 'x' }];
 const CASES = [
@@ -56,7 +59,9 @@ afterEach(() => vi.unstubAllEnvs());
 describe.each(CASES)('/message de %s con la conversación cifrada', (_name, post, ids) => {
   it('añade el turno sin perder los anteriores', async () => {
     expect((await post(request(ids))).status).toBe(200);
-    const { transcript } = m.update.mock.calls[0][0].data;
+    const raw = m.update.mock.calls[0][0].data.transcript;
+    expect(isSealed(raw)).toBe(true);
+    const transcript = openJson(raw) as unknown[];
     expect(transcript).toHaveLength(2);
     expect(transcript[0]).toEqual(TURNS[0]);
   });

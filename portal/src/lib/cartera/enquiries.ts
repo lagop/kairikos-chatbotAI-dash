@@ -22,7 +22,7 @@ import {
   type Lang,
 } from './enquiry-rules';
 import { fromWithName, sendCarteraEmail } from './emails';
-import { readJson, UNREADABLE_TEXT } from '../personal-text-crypto';
+import { readJson, sealText, UNREADABLE_TEXT } from '../personal-text-crypto';
 
 // =============================================================================
 // Cartera — los contactos de la web (PR 5): guardarlos, avisar, copiarlos como
@@ -176,7 +176,7 @@ async function copyAsLead(
           contactName: e.name,
           contactPhone: contact.phone,
           contactEmail: contact.email,
-          summary: leadSummary(e.kind, e.summary, e.refs, e.homes),
+          summary: sealText(leadSummary(e.kind, e.summary, e.refs, e.homes)),
         },
         select: { id: true },
       });

@@ -33,7 +33,7 @@ import {
 } from './chatbot-booking-cancel';
 import { offerReschedule, offerSlotsToReplace, resolveReplacement } from './chatbot-booking-reschedule';
 import type { BotConfig } from './chatbot-config';
-import { openJson } from './personal-text-crypto';
+import { assertCanSealPersonalText, openJson, sealJson } from './personal-text-crypto';
 
 // =============================================================================
 // Fase 1.2 — orquestación de un turno de conversación.
@@ -304,6 +304,13 @@ export async function replyToIncomingMessage(
   input: ReplyToIncomingMessageInput,
 ): Promise<ReplyToIncomingMessageResult> {
   const now = input.now ?? new Date();
+  // Sin poder cifrar no se podría guardar nada: se para aquí, antes de leer y
+  // de pagar la IA. El fallo ya queda en el log.
+  try {
+    assertCanSealPersonalText();
+  } catch {
+    return { ok: false, error: 'personal_text_key_unavailable', conversationId: '' };
+  }
   const existing = await findOpenConversation(
     prisma,
     input.clientId,
@@ -681,7 +688,7 @@ async function persist(
         // Fase 1.5 — también al actualizar, para que una conversación
         // abierta antes de que existiera el campo se rellene sola.
         channel: input.channel,
-        transcript: entries as Prisma.InputJsonValue,
+        transcript: sealJson(entries as Prisma.InputJsonValue),
       },
       select: { id: true },
     });
@@ -705,7 +712,7 @@ async function persist(
       outcome,
       handoffRequestedAt,
       ...notice,
-      transcript: entries as Prisma.InputJsonValue,
+      transcript: sealJson(entries as Prisma.InputJsonValue),
     },
     select: { id: true },
   });

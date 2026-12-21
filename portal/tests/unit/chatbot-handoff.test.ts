@@ -43,7 +43,7 @@ import {
   isHandoffChannel,
   sendAgentMessage,
 } from '@/lib/chatbot-handoff';
-import { sealJson } from '@/lib/personal-text-crypto';
+import { sealJson, isSealed, openJson } from '@/lib/personal-text-crypto';
 
 describe('parseRecipient', () => {
   it('saca el número de WhatsApp del id de sesión', () => {
@@ -172,14 +172,16 @@ describe('sendAgentMessage', () => {
 
   describe('con la conversación cifrada', () => {
     beforeEach(() => {
-      vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_KEY', 'a1'.repeat(32));
+      vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_KEY', 'a1'.repeat(32)); vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_WRITES', 'on');
       state.conversationFindFirst.mockResolvedValue({ ...conversation, transcript: sealJson(conversation.transcript) });
     });
     afterEach(() => vi.unstubAllEnvs());
 
     it('añade el turno al historial de verdad', async () => {
       expect(await sendAgentMessage(prisma, input)).toEqual({ ok: true });
-      const entries = state.conversationUpdate.mock.calls[0][0].data.transcript;
+      const raw = state.conversationUpdate.mock.calls[0][0].data.transcript;
+      expect(isSealed(raw)).toBe(true);
+      const entries = openJson(raw) as unknown[];
       expect(entries).toHaveLength(2);
       expect(entries[0]).toEqual(conversation.transcript[0]);
     });

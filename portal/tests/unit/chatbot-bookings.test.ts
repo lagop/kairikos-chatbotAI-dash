@@ -10,7 +10,7 @@
 // las Z coinciden. El 7/12/2026 es lunes.
 // =============================================================================
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { BusinessHours } from '@/lib/recall-hours';
 
 const g = vi.hoisted(() => ({
@@ -79,6 +79,7 @@ import {
   type BookingOffer,
   type CalendarTurnContext,
 } from '@/lib/chatbot-bookings';
+import { isSealed, openText } from '@/lib/personal-text-crypto';
 
 const TZ = 'Atlantic/Canary';
 const NOW = new Date('2026-12-07T08:00:00Z'); // lunes, 08:00
@@ -997,5 +998,34 @@ describe('cambiar de día', () => {
     const list = await listBookingsForClient(prisma, 'c1', NOW);
     expect(list[0]).toMatchObject({ cancelledBy: 'rescheduled', replaces: null });
     expect(list[1]).toMatchObject({ cancelledBy: null, replaces: { startsAt: '2026-12-08T10:00:00.000Z', timezone: TZ } });
+  });
+});
+
+describe('requestCalendarBooking — cifrado al guardar', () => {
+  beforeEach(() => {
+    vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_KEY', 'a1'.repeat(32));
+    vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_WRITES', 'on');
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('guarda servicio y nombre cifrados; el evento del calendario y el correo los llevan en claro', async () => {
+    const offer: BookingOffer = {
+      service: 'Limpieza',
+      durationMinutes: 30,
+      createdAt: NOW.toISOString(),
+      slots: [{ start: '2026-12-07T12:00:00.000Z', end: '2026-12-07T12:30:00.000Z', label: 'hoy a las 12:00' }],
+    };
+    await requestCalendarBooking(prisma, ctx(), {
+      offer, choice: 1, customerName: 'Ana', conversationId: 'conv_1', channel: 'whatsapp', byForm: false, businessName: 'Clínica Orly',
+    });
+    const { data } = db.create.mock.calls[0][0];
+    expect(isSealed(data.serviceName)).toBe(true);
+    expect(isSealed(data.customerName)).toBe(true);
+    expect(openText(data.serviceName)).toBe('Limpieza');
+    expect(openText(data.customerName)).toBe('Ana');
+    expect(g.insertEvent.mock.calls[0][2].summary).toContain('Limpieza');
+    expect(g.insertEvent.mock.calls[0][2].summary).toContain('Ana');
+    await vi.waitFor(() => expect(g.sendBookingRequestEmail).toHaveBeenCalled());
+    expect(g.sendBookingRequestEmail).toHaveBeenCalledWith(expect.objectContaining({ service: 'Limpieza', customerName: 'Ana' }));
   });
 });

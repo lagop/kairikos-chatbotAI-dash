@@ -12,7 +12,7 @@
 //    con un "hola" por toda información solo sirve para frustrar.
 // =============================================================================
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const mockState = vi.hoisted(() => ({
   hasLeadsInbox: vi.fn(),
@@ -30,6 +30,7 @@ vi.mock('@/lib/observability', () => ({ logError: (...a: unknown[]) => mockState
 
 import { handleWebsiteFormSubmission, classifyContact, isFormToken, createFormToken } from '@/lib/website-form';
 import type { PrismaClient } from '@prisma/client';
+import { isSealed, openText } from '@/lib/personal-text-crypto';
 
 const prisma = {
   clientWebsite: { findUnique: (...a: unknown[]) => mockState.findWebsite(...a) },
@@ -167,5 +168,26 @@ describe('handleWebsiteFormSubmission — tope del camino por correo', () => {
     }
     expect(mockState.sendEmail).toHaveBeenCalledTimes(20);
     expect(resultados.slice(20).every((r) => !r.ok && r.error === 'rate_limited')).toBe(true);
+  });
+});
+
+describe('handleWebsiteFormSubmission — cifrado al guardar', () => {
+  beforeEach(() => {
+    vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_KEY', 'a1'.repeat(32));
+    vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_WRITES', 'on');
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('el mensaje entra cifrado en la bandeja', async () => {
+    await handleWebsiteFormSubmission(prisma, 'a'.repeat(48), SUBMISSION);
+    const { summary } = mockState.createLead.mock.calls[0][0].data;
+    expect(isSealed(summary)).toBe(true);
+    expect(openText(summary)).toBe('Necesito presupuesto');
+  });
+
+  it('sin bandeja, el correo lo lleva en claro', async () => {
+    mockState.hasLeadsInbox.mockResolvedValue(false);
+    await handleWebsiteFormSubmission(prisma, 'a'.repeat(48), SUBMISSION);
+    expect(mockState.sendEmail).toHaveBeenCalledWith(expect.objectContaining({ summary: 'Necesito presupuesto' }));
   });
 });

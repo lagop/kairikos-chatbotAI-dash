@@ -33,6 +33,19 @@ import { logError } from './observability';
 
 export const PERSONAL_TEXT_KEY_ENV = 'PERSONAL_TEXT_ENCRYPTION_KEY';
 
+/**
+ * El interruptor de vuelta atrás (PR 4, 21/12/2026). Con `off`, lo nuevo se
+ * guarda en claro y todo lo demás sigue igual: lo ya cifrado se lee con la
+ * clave. Vacía o cualquier otro valor: se cifra. Para dejar de cifrar sin
+ * desplegar código anterior a la lectura de las dos formas, que borraría
+ * conversaciones (docs/datos-de-clientes-rgpd.md).
+ */
+export const PERSONAL_TEXT_WRITES_ENV = 'PERSONAL_TEXT_ENCRYPTION_WRITES';
+
+export function personalTextWritesEnabled(): boolean {
+  return (process.env[PERSONAL_TEXT_WRITES_ENV] || '').trim().toLowerCase() !== 'off';
+}
+
 const PREFIX = 'kte1';
 const SEALED = /^kte1:([A-Za-z0-9_-]{1,64}):([A-Za-z0-9_-]{22}):([A-Za-z0-9_-]{22}):([A-Za-z0-9_-]*)$/;
 
@@ -92,14 +105,40 @@ export function isSealed(value: unknown): value is string {
 // Cifrar
 // ---------------------------------------------------------------------------
 
-/** Lanza sin clave: nunca se guarda en claro por no poder cifrar. */
-export function sealText(plain: string): string {
-  const key = currentKey();
+/** La clave para cifrar. Sin ella, o mal escrita, lanza y lo deja en el log:
+ *  nunca se guarda en claro por no poder cifrar. */
+function sealingKey(): Key {
+  try {
+    return currentKey();
+  } catch (err) {
+    logError('personal_text.seal_failed', err, { route: 'lib/personal-text-crypto.ts' });
+    throw err;
+  }
+}
+
+/** Lanza si hoy no se podría guardar un texto: para fallar antes de gastar
+ *  una llamada a la IA cuya respuesta no se podrá guardar. */
+export function assertCanSealPersonalText(): void {
+  if (personalTextWritesEnabled()) sealingKey();
+}
+
+/**
+ * Lo que se guarda en una columna String con texto de personas. Toda escritura
+ * pasa por aquí (tests/unit/personal-text-writers-guard.test.ts). NULL sigue
+ * siendo NULL. Con el interruptor en `off`, devuelve el texto tal cual.
+ */
+export function sealText(plain: string): string;
+export function sealText(plain: string | null): string | null;
+export function sealText(plain: string | null): string | null {
+  if (plain === null || !personalTextWritesEnabled()) return plain;
+  const key = sealingKey();
   const { iv, tag, ciphertext } = encryptBuffer(plain, key.bytes);
   return [PREFIX, key.id, iv.toString('base64url'), tag.toString('base64url'), ciphertext.toString('base64url')].join(':');
 }
 
-export function sealJson(value: Prisma.InputJsonValue): string {
+/** Como `sealText`, para una columna Json: guarda una cadena JSON cifrada. */
+export function sealJson(value: Prisma.InputJsonValue): Prisma.InputJsonValue {
+  if (!personalTextWritesEnabled()) return value;
   return sealText(JSON.stringify(value));
 }
 
