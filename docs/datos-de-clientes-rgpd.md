@@ -161,7 +161,7 @@ En una clínica, lo que se escribe en el chat puede ser un dato de salud (art. 9
 
 ### Cifrado de los textos que escriben las personas (`lib/personal-text-crypto.ts`, desde el 18/12/2026)
 
-**Estado: se cifra al guardar la fase A** (PR 4, 21/12/2026): conversaciones (`ChatbotConversation.transcript`), resúmenes periódicos (`ConversationDigest.summaryText` y `highlights`), solicitudes (`Lead.summary` y `scoreReason`), copias de lo que se manda al CRM o a n8n (`ChannelWebhookDelivery.payload`) y citas (`ChatbotBooking.serviceName` y `customerName`). Lo guardado antes sigue en claro y se lee igual; nada lo convierte todavía. Falta la fase B: transcripciones de llamadas y notas de voz, mensajes de villas y cartera, y peticiones de ayuda.
+**Estado: se cifra al guardar la fase A** (PR 4, 21/12/2026): conversaciones (`ChatbotConversation.transcript`), resúmenes periódicos (`ConversationDigest.summaryText` y `highlights`), solicitudes (`Lead.summary` y `scoreReason`), copias de lo que se manda al CRM o a n8n (`ChannelWebhookDelivery.payload`) y citas (`ChatbotBooking.serviceName` y `customerName`). Lo guardado antes sigue en claro y se lee igual hasta que se pasa la conversión (abajo). Falta la fase B: transcripciones de llamadas y notas de voz, mensajes de villas y cartera, y peticiones de ayuda.
 
 - **De qué protege:** de quien se lleve la base de datos o una copia. No protege de quien entre en el servidor, porque la clave está en su entorno.
 - **Formato:** `kte1:<id de clave>:<iv>:<tag>:<texto>` en la misma columna (AES-256-GCM), sin migración. El id es la huella de la clave (12 caracteres) y deja sitio para rotarla o pasar a una clave por cliente.
@@ -176,7 +176,25 @@ En una clínica, lo que se escribe en el chat puede ser un dato de salud (art. 9
 - **Quien hace la consulta descifra.** `tests/unit/personal-text-readers-guard.test.ts` falla si un archivo nuevo lee uno de estos campos sin pasar por aquí.
 - **No se vuelve a una versión anterior a esta una vez se empiece a cifrar.** El código viejo toma una conversación cifrada por vacía y la borra con el mensaje siguiente. Para dejar de cifrar está el interruptor de arriba.
 
-Prueba contra un Postgres real: `tests/real/personal-text-key-check.test.ts`.
+#### Convertir lo guardado, volver atrás y cambiar de clave (PR 5)
+
+`POST /api/internal/personal-text-conversion` (con `PORTAL_API_KEY`, `lib/personal-text-conversion.ts`), con `{"mode": …, "dryRun": …}`:
+
+- `seal`: cifra con la clave actual lo que está en claro o con la anterior. `unseal`: lo deja todo en claro. `census`: solo cuenta.
+- **Sin `"dryRun": false` no escribe:** cuenta lo que haría. Contesta recuentos por campo (`plain`, `sealed` por id de clave, `empty`, `unreadable`, `converted`, `conflicts`), nunca un texto.
+- Fila a fila, por lotes. Cada cambio lleva el valor leído en el WHERE: si el chat escribió entre medias, no pisa nada y cuenta un `conflict` (otra pasada lo recoge). SQL directo para no mover `updatedAt`. No toca NULL, `''`, `[]` ni `{}`, ni lo que no puede leer (`unreadable`).
+- Se niega (409) a cifrar con `PERSONAL_TEXT_ENCRYPTION_WRITES=off` y a descifrar con la escritura cifrada encendida: si no, lo nuevo iría en el otro sentido.
+- Si contesta `"done": false` se le ha acabado el tiempo (20 s por defecto): se vuelve a llamar.
+
+Desde la VPS, sin que la clave interna salga del contenedor:
+
+```sh
+docker exec kairikos-portal-app node -e "fetch('http://localhost:3000/api/internal/personal-text-conversion',{method:'POST',headers:{'x-kairikos-internal-key':process.env.PORTAL_API_KEY,'content-type':'application/json'},body:JSON.stringify({mode:'seal',dryRun:true})}).then(r=>r.text()).then(console.log)"
+```
+
+**Cambio de clave:** la nueva en `PERSONAL_TEXT_ENCRYPTION_KEY` y la de antes en el secreto `PERSONAL_TEXT_ENCRYPTION_KEY_PREVIOUS`; se despliega; `seal` recifra; cuando `/api/internal/personal-text-key` solo muestra la nueva en `sealedRows` y `sealedRowsByField`, se vacía la anterior y se despliega. La anterior se guarda 35 días más, mientras haya copias de la base hechas con ella. Ese endpoint dice qué claves hay cargadas (`keyId`, `previousKeyId`).
+
+Pruebas contra un Postgres real: `tests/real/personal-text-key-check.test.ts` y `tests/real/personal-text-conversion.test.ts`, de una en una.
 
 ### Envíos al CRM y mensajes enviados (`lib/processor-retention.ts`, desde el 26/11/2026)
 

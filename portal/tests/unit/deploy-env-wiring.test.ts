@@ -209,6 +209,16 @@ describe('PERSONAL_TEXT_ENCRYPTION_KEY llega al contenedor', () => {
     );
   });
 
+  it('la clave anterior, para los cambios de clave, llega como secreto', () => {
+    expect(portal('.env.example')).toMatch(/^PERSONAL_TEXT_ENCRYPTION_KEY_PREVIOUS=$/m);
+    expect(repo('docker-compose.yml')).toContain(
+      'PERSONAL_TEXT_ENCRYPTION_KEY_PREVIOUS: ${PERSONAL_TEXT_ENCRYPTION_KEY_PREVIOUS:-}',
+    );
+    expect(repo('.github/workflows/deploy.yml')).toContain(
+      'PERSONAL_TEXT_ENCRYPTION_KEY_PREVIOUS=${{ secrets.PERSONAL_TEXT_ENCRYPTION_KEY_PREVIOUS }}',
+    );
+  });
+
   it('el despliegue la comprueba después de aplicarse', () => {
     const deploy = repo('.github/workflows/deploy.yml');
     expect(deploy.indexOf('/api/internal/personal-text-key')).toBeGreaterThan(

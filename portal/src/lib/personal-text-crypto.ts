@@ -19,9 +19,11 @@ import { logError } from './observability';
 // Json se guarda como una cadena JSON.
 //
 // EL ID DE CLAVE va en cada valor, y `resolveKey` es el único sitio que lo
-// traduce a una clave. Hoy solo hay una y su id es su huella. Ese hueco es el
-// que permitirá rotarla, o pasar a una clave por cliente, sin volver a tocar
-// el formato ni lo ya cifrado.
+// traduce a una clave. El id es la huella de la clave. Para cambiarla (PR 5,
+// 21/12/2026): la nueva va en PERSONAL_TEXT_ENCRYPTION_KEY y la de antes en
+// PERSONAL_TEXT_ENCRYPTION_KEY_PREVIOUS. Se lee con cualquiera de las dos,
+// según el id de cada valor; se cifra siempre con la nueva; y la conversión
+// (lib/personal-text-conversion.ts) pasa lo antiguo a la nueva.
 //
 // UN TEXTO ILEGIBLE NUNCA ES UN TEXTO VACÍO. Los guardados del chat leen la
 // conversación, añaden un turno y la reescriben entera: devolver [] cuando
@@ -32,6 +34,8 @@ import { logError } from './observability';
 // =============================================================================
 
 export const PERSONAL_TEXT_KEY_ENV = 'PERSONAL_TEXT_ENCRYPTION_KEY';
+/** La clave anterior durante un cambio de clave: solo para leer. Vacía, no hay. */
+export const PERSONAL_TEXT_PREVIOUS_KEY_ENV = 'PERSONAL_TEXT_ENCRYPTION_KEY_PREVIOUS';
 
 /**
  * El interruptor de vuelta atrás (PR 4, 21/12/2026). Con `off`, lo nuevo se
@@ -72,29 +76,66 @@ export function personalTextKeyId(bytes: Buffer): string {
 
 /** Vacía cuenta como ausente: docker-compose declara la variable aunque no
  *  tenga valor (CLAUDE.md, trampa 4). */
-function currentKey(): Key {
-  const raw = (process.env[PERSONAL_TEXT_KEY_ENV] || '').trim();
+function keyFromEnv(name: string): Key {
+  const raw = (process.env[name] || '').trim();
   if (!raw) throw new UnreadablePersonalTextError('key_missing');
   if (!/^[0-9a-f]{64}$/i.test(raw)) throw new UnreadablePersonalTextError('key_invalid');
   const bytes = Buffer.from(raw, 'hex');
   return { id: personalTextKeyId(bytes), bytes };
 }
 
+function currentKey(): Key {
+  return keyFromEnv(PERSONAL_TEXT_KEY_ENV);
+}
+
+/** La anterior, si está y es válida. Mal escrita no sirve para leer, y
+ *  personalTextKeyStatus lo dice para que el despliegue falle. */
+function previousKey(): Key | null {
+  try {
+    return keyFromEnv(PERSONAL_TEXT_PREVIOUS_KEY_ENV);
+  } catch {
+    return null;
+  }
+}
+
 function resolveKey(id: string): Buffer {
+  const previous = previousKey();
+  if (previous?.id === id) return previous.bytes;
   const key = currentKey();
   if (key.id !== id) throw new UnreadablePersonalTextError('key_unknown');
   return key.bytes;
 }
 
-export type PersonalTextKeyStatus = { status: 'ok'; keyId: string } | { status: 'missing' | 'invalid'; keyId: null };
+export type PersonalTextKeyStatus = (
+  | { status: 'ok'; keyId: string }
+  | { status: 'missing' | 'invalid'; keyId: null }
+) & {
+  /** La clave anterior durante un cambio: 'none' si no hay. */
+  previous: { status: 'ok'; keyId: string } | { status: 'none' | 'invalid'; keyId: null };
+};
 
-export function personalTextKeyStatus(): PersonalTextKeyStatus {
+function statusOf(name: string): { status: 'ok'; keyId: string } | { status: 'missing' | 'invalid'; keyId: null } {
   try {
-    return { status: 'ok', keyId: currentKey().id };
+    return { status: 'ok', keyId: keyFromEnv(name).id };
   } catch (err) {
     const invalid = err instanceof UnreadablePersonalTextError && err.reason === 'key_invalid';
     return { status: invalid ? 'invalid' : 'missing', keyId: null };
   }
+}
+
+export function personalTextKeyStatus(): PersonalTextKeyStatus {
+  const prev = statusOf(PERSONAL_TEXT_PREVIOUS_KEY_ENV);
+  return {
+    ...statusOf(PERSONAL_TEXT_KEY_ENV),
+    previous: prev.status === 'ok' ? prev : { status: prev.status === 'invalid' ? 'invalid' : 'none', keyId: null },
+  };
+}
+
+/** El id de la clave con la que está cifrado un valor, o null si no lo está. */
+export function sealedKeyId(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const match = SEALED.exec(value);
+  return match ? match[1] : null;
 }
 
 export function isSealed(value: unknown): value is string {
@@ -131,9 +172,18 @@ export function sealText(plain: string): string;
 export function sealText(plain: string | null): string | null;
 export function sealText(plain: string | null): string | null {
   if (plain === null || !personalTextWritesEnabled()) return plain;
-  const key = sealingKey();
+  return sealWith(sealingKey(), plain);
+}
+
+function sealWith(key: Key, plain: string): string {
   const { iv, tag, ciphertext } = encryptBuffer(plain, key.bytes);
   return [PREFIX, key.id, iv.toString('base64url'), tag.toString('base64url'), ciphertext.toString('base64url')].join(':');
+}
+
+/** Cifra con la clave actual sin mirar el interruptor: solo para la
+ *  conversión de lo guardado, que decide ella misma si puede correr. */
+export function sealTextWithCurrentKey(plain: string): string {
+  return sealWith(sealingKey(), plain);
 }
 
 /** Como `sealText`, para una columna Json: guarda una cadena JSON cifrada. */

@@ -40,6 +40,8 @@ describe.skipIf(!isLocal)('clave de textos contra Postgres', () => {
 
   it('con todo en claro, la clave puede faltar', async () => {
     vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_KEY', '');
+    // Solo si lo nuevo se guarda en claro: con la escritura cifrada (PR 4), falta.
+    vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_WRITES', 'off');
     expect(await checkPersonalTextKey(db)).toMatchObject({ verdict: 'not_configured', sealedRows: {} });
   });
 

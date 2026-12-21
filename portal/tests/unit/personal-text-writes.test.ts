@@ -95,7 +95,7 @@ describe('sin clave no se guarda nada en claro', () => {
   });
 
   it('el despliegue falla si se cifra lo nuevo y falta la clave', () => {
-    const missing = { status: 'missing', keyId: null } as const;
+    const missing = { status: 'missing', keyId: null, previous: { status: 'none', keyId: null } } as const;
     expect(keyVerdict(missing, {}, true)).toBe('broken');
     expect(keyVerdict(missing, {}, false)).toBe('not_configured');
   });

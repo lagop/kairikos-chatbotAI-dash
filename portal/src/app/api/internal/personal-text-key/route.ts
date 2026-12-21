@@ -27,8 +27,11 @@ export async function GET(req: NextRequest) {
       verdict: check.verdict,
       status: check.key.status,
       keyId: check.key.keyId,
+      previousKeyStatus: check.key.previous.status,
+      previousKeyId: check.key.previous.keyId,
       writes: check.writes ? 'sealed' : 'plain',
       sealedRows: check.sealedRows,
+      sealedRowsByField: check.sealedRowsByField,
     });
   } catch (err) {
     logError('personal_text_key.check_failed', err, { route: 'GET /api/internal/personal-text-key' });

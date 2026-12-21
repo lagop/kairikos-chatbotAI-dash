@@ -27,9 +27,10 @@ afterEach(() => {
 });
 
 describe('keyVerdict', () => {
-  const ok = { status: 'ok', keyId: 'aaaaaaaaaaaa' } as const;
-  const missing = { status: 'missing', keyId: null } as const;
-  const invalid = { status: 'invalid', keyId: null } as const;
+  const none = { status: 'none', keyId: null } as const;
+  const ok = { status: 'ok', keyId: 'aaaaaaaaaaaa', previous: none } as const;
+  const missing = { status: 'missing', keyId: null, previous: none } as const;
+  const invalid = { status: 'invalid', keyId: null, previous: none } as const;
 
   it('desplegar sin el secreto y sin nada cifrado no es un fallo', () => {
     expect(keyVerdict(missing, {})).toBe('not_configured');
@@ -45,6 +46,14 @@ describe('keyVerdict', () => {
     expect(keyVerdict(ok, { aaaaaaaaaaaa: 9 })).toBe('ok');
     expect(keyVerdict(ok, { aaaaaaaaaaaa: 9, bbbbbbbbbbbb: 1 })).toBe('broken');
   });
+  it('durante un cambio de clave valen la actual y la anterior, y nada más', () => {
+    const rotating = { ...ok, previous: { status: 'ok', keyId: 'bbbbbbbbbbbb' } } as const;
+    expect(keyVerdict(rotating, { aaaaaaaaaaaa: 9, bbbbbbbbbbbb: 1 })).toBe('ok');
+    expect(keyVerdict(rotating, { cccccccccccc: 1 })).toBe('broken');
+  });
+  it('una clave anterior mal escrita hace fallar el despliegue', () => {
+    expect(keyVerdict({ ...ok, previous: { status: 'invalid', keyId: null } }, {})).toBe('broken');
+  });
 });
 
 describe('GET /api/internal/personal-text-key', () => {
@@ -53,8 +62,21 @@ describe('GET /api/internal/personal-text-key', () => {
     mock.queryRaw.mockResolvedValue([{ key_id: keyId, n: 2 }]);
     const res = await GET(req);
     const text = await res.text();
-    expect(JSON.parse(text)).toEqual({ verdict: 'ok', status: 'ok', keyId, writes: 'plain', sealedRows: { [keyId as string]: 6 } });
+    const body = JSON.parse(text);
+    expect(body).toMatchObject({
+      verdict: 'ok', status: 'ok', keyId, previousKeyStatus: 'none', previousKeyId: null, writes: 'plain',
+      sealedRows: { [keyId as string]: 6 },
+    });
+    expect(Object.keys(body.sealedRowsByField)).toHaveLength(8);
+    expect(body.sealedRowsByField['Lead.summary']).toEqual({ [keyId as string]: 2 });
     expect(text).not.toContain(KEY);
+  });
+
+  it('dice qué clave anterior hay cargada, por su huella', async () => {
+    vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_KEY_PREVIOUS', 'b2'.repeat(32));
+    const body = await (await GET(req)).json();
+    expect(body).toMatchObject({ previousKeyStatus: 'ok', previousKeyId: expect.stringMatching(/^[0-9a-f]{12}$/) });
+    expect(JSON.stringify(body)).not.toContain('b2b2');
   });
 
   it('sin la clave interna no contesta ni mira la base', async () => {
