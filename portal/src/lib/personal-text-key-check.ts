@@ -1,5 +1,6 @@
 import 'server-only';
 import { Prisma, type PrismaClient } from '@prisma/client';
+import { PHASE_A_FIELDS } from './personal-text-conversion';
 import { personalTextKeyStatus, personalTextWritesEnabled, type PersonalTextKeyStatus } from './personal-text-crypto';
 
 // =============================================================================
@@ -17,6 +18,8 @@ import { personalTextKeyStatus, personalTextWritesEnabled, type PersonalTextKeyS
 //     'broken'. El despliegue falla.
 //   - sin clave con la escritura cifrada encendida (PR 4) → 'broken': el chat
 //     no podría guardar nada.
+//   - durante un cambio de clave (PR 5) valen las filas de la actual y de la
+//     anterior; una anterior mal escrita → 'broken'.
 //
 // Solo mira columnas Json. Ahí el texto en claro es siempre una lista o un
 // objeto, así que una cadena solo puede ser nuestro cifrado. En una columna
@@ -37,6 +40,10 @@ export interface PersonalTextKeyCheck {
   writes: boolean;
   /** Filas cifradas por id de clave. Solo recuentos. */
   sealedRows: Record<string, number>;
+  /** Informativo, no decide el veredicto: filas cifradas de cada campo de la
+   *  fase A por id de clave, también las columnas de texto. Sirve para ver
+   *  cuándo una conversión o un cambio de clave ha terminado. */
+  sealedRowsByField: Record<string, Record<string, number>>;
 }
 
 export function keyVerdict(
@@ -44,10 +51,10 @@ export function keyVerdict(
   sealedRows: Record<string, number>,
   writes = false,
 ): PersonalTextKeyCheck['verdict'] {
-  if (key.status === 'invalid') return 'broken';
+  if (key.status === 'invalid' || key.previous.status === 'invalid') return 'broken';
   const ids = Object.keys(sealedRows);
   if (key.status === 'missing') return ids.length === 0 && !writes ? 'not_configured' : 'broken';
-  return ids.every((id) => id === key.keyId) ? 'ok' : 'broken';
+  return ids.every((id) => id === key.keyId || id === key.previous.keyId) ? 'ok' : 'broken';
 }
 
 export async function checkPersonalTextKey(prisma: PrismaClient): Promise<PersonalTextKeyCheck> {
@@ -61,7 +68,20 @@ export async function checkPersonalTextKey(prisma: PrismaClient): Promise<Person
       GROUP BY 1`);
     for (const row of rows) sealedRows[row.key_id] = (sealedRows[row.key_id] ?? 0) + row.n;
   }
+  const sealedRowsByField: Record<string, Record<string, number>> = {};
+  for (const field of PHASE_A_FIELDS) {
+    const col = Prisma.raw(`"${field.column}"`);
+    const value = field.kind === 'json' ? Prisma.sql`${col} #>> '{}'` : col;
+    const where =
+      field.kind === 'json' ? Prisma.sql`jsonb_typeof(${col}) = 'string'` : Prisma.sql`${col} LIKE 'kte1:%'`;
+    const rows = await prisma.$queryRaw<Array<{ key_id: string; n: number }>>(Prisma.sql`
+      SELECT split_part(${value}, ':', 2) AS key_id, count(*)::int AS n
+      FROM ${Prisma.raw(`"${field.table}"`)}
+      WHERE ${where}
+      GROUP BY 1`);
+    sealedRowsByField[field.name] = Object.fromEntries(rows.map((r) => [r.key_id, r.n]));
+  }
   const key = personalTextKeyStatus();
   const writes = personalTextWritesEnabled();
-  return { verdict: keyVerdict(key, sealedRows, writes), key, writes, sealedRows };
+  return { verdict: keyVerdict(key, sealedRows, writes), key, writes, sealedRows, sealedRowsByField };
 }

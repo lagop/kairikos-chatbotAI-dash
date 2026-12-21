@@ -242,6 +242,9 @@ jobs:
           #       las llamadas. Si ya hay algo cifrado tiene que ser la MISMA
           #       clave. GitHub no deja volver a leerla: antes de ponerla aquí,
           #       dos copias fuera del servidor. Sin ellas no hay vuelta atrás.
+          #     PERSONAL_TEXT_ENCRYPTION_KEY_PREVIOUS  solo durante un cambio de
+          #       clave: la de antes, para leer lo que aún no se ha recifrado.
+          #       Vacía el resto del tiempo. Ver docs/datos-de-clientes-rgpd.md.
           #   Variable (vars), no secreto:
           #     PERSONAL_TEXT_ENCRYPTION_WRITES    vacía = lo nuevo se guarda
           #       cifrado. `off` = en claro, para volver atrás sin desplegar
@@ -450,6 +453,7 @@ jobs:
             LEAD_WEBHOOK_ENCRYPTION_KEY=${{ secrets.LEAD_WEBHOOK_ENCRYPTION_KEY }}
             PERSONAL_TEXT_ENCRYPTION_KEY=${{ secrets.PERSONAL_TEXT_ENCRYPTION_KEY }}
             PERSONAL_TEXT_ENCRYPTION_WRITES=${{ vars.PERSONAL_TEXT_ENCRYPTION_WRITES }}
+            PERSONAL_TEXT_ENCRYPTION_KEY_PREVIOUS=${{ secrets.PERSONAL_TEXT_ENCRYPTION_KEY_PREVIOUS }}
             STRIPE_CREDENTIAL_ENCRYPTION_KEY=${{ secrets.STRIPE_CREDENTIAL_ENCRYPTION_KEY }}
             VILLAS_STRIPE_CREDENTIAL_ENCRYPTION_KEY=${{ secrets.VILLAS_STRIPE_CREDENTIAL_ENCRYPTION_KEY }}
             VILLAS_STRIPE_LIVE_ENABLED=${{ vars.VILLAS_STRIPE_LIVE_ENABLED }}

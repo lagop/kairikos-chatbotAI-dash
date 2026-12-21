@@ -130,16 +130,16 @@ describe('las lecturas para enseñar no tumban la página', () => {
 
 describe('personalTextKeyStatus', () => {
   it('distingue ausente, mal escrita y buena', () => {
-    expect(personalTextKeyStatus()).toEqual({ status: 'ok', keyId: expect.stringMatching(/^[0-9a-f]{12}$/) });
+    expect(personalTextKeyStatus()).toEqual({ status: 'ok', keyId: expect.stringMatching(/^[0-9a-f]{12}$/), previous: { status: 'none', keyId: null } });
     setKey('');
-    expect(personalTextKeyStatus()).toEqual({ status: 'missing', keyId: null });
+    expect(personalTextKeyStatus()).toEqual({ status: 'missing', keyId: null, previous: { status: 'none', keyId: null } });
     setKey('no-es-hexadecimal');
-    expect(personalTextKeyStatus()).toEqual({ status: 'invalid', keyId: null });
+    expect(personalTextKeyStatus()).toEqual({ status: 'invalid', keyId: null, previous: { status: 'none', keyId: null } });
   });
 
   it('un salto de línea al pegar el secreto no la invalida ni la cambia', () => {
     const { keyId } = personalTextKeyStatus();
     setKey(`${KEY_A}\n`);
-    expect(personalTextKeyStatus()).toEqual({ status: 'ok', keyId });
+    expect(personalTextKeyStatus()).toEqual({ status: 'ok', keyId, previous: { status: 'none', keyId: null } });
   });
 });
