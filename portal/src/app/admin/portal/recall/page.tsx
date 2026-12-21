@@ -9,6 +9,7 @@ import { listRecallQueue, isStuck, stuckThresholdDays, type RecallQueueRow } fro
 import { templateApprovalByConnection, type TemplateApprovalSummary } from '@/lib/recall-templates';
 import { listNumbersOfCancelledClients, type CancelledClientNumber } from '@/lib/recall-numbers';
 import { RecallReleaseNumberButton } from '@/components/admin/RecallReleaseNumberButton';
+import { RecallBuyNumberButton } from '@/components/admin/RecallBuyNumberButton';
 
 const TEMPLATE_STATUS_LABEL: Record<string, string> = {
   REJECTED: 'rechazada',
@@ -194,6 +195,59 @@ function CancelledNumbers({ rows }: { rows: CancelledClientNumber[] }) {
   );
 }
 
+interface PoolNumber {
+  id: string;
+  e164: string;
+  status: string;
+  lastError: string | null;
+  clientName: string | null;
+}
+
+const POOL_STATUS_LABEL: Record<string, string> = {
+  available: 'libre',
+  assigned: 'asignado',
+};
+
+/** 21/12/2026 — el pool de números: comprar uno nuevo y ver los que siguen
+ *  activos en Twilio, con su botón para liberarlos. Antes solo se podía
+ *  comprar con un fetch a mano y solo se veían los de clientes de baja. */
+function NumberPool({ rows }: { rows: PoolNumber[] }) {
+  return (
+    <section className="space-y-3" aria-labelledby="recall-pool-title" data-testid="recall-pool">
+      <div>
+        <h2 id="recall-pool-title" className="text-lg font-semibold">
+          Números de Llamadas
+        </h2>
+        <p className="mt-1 text-sm text-kairikos-muted">
+          Se compran con la credencial y el paquete regulatorio de Ajustes → Telefonía, y quedan ya conectados al
+          contestador. Cada número se cobra cada mes hasta que se libere.
+        </p>
+      </div>
+      <div className="card">
+        <RecallBuyNumberButton />
+      </div>
+      {rows.length > 0 ? (
+        <ul className="space-y-3">
+          {rows.map((n) => (
+            <li key={n.id} className="card space-y-2" data-testid="recall-pool-number">
+              <p className="text-sm">
+                <span className="font-mono">{n.e164}</span>
+                <span className="text-kairikos-muted">
+                  {' · '}
+                  {POOL_STATUS_LABEL[n.status] ?? n.status}
+                  {n.clientName ? ` · ${n.clientName}` : ''}
+                </span>
+              </p>
+              {n.lastError ? <p className="text-xs text-kairikos-danger">Último fallo de Twilio: {n.lastError}</p> : null}
+              <RecallReleaseNumberButton numberId={n.id} e164={n.e164} />
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </section>
+  );
+}
+
 export default async function AdminRecallQueuePage() {
   const session = await getSession();
   if (!session.isOperator) {
@@ -203,7 +257,27 @@ export default async function AdminRecallQueuePage() {
   let rows: RecallQueueRow[] = [];
   let templates = new Map<string, TemplateApprovalSummary>();
   let cancelledNumbers: CancelledClientNumber[] = [];
+  let pool: PoolNumber[] = [];
   if (isDatabaseConfigured) {
+    pool = (
+      await prisma.virtualNumber.findMany({
+        where: { status: { not: 'released' } },
+        orderBy: { provisionedAt: 'asc' },
+        select: {
+          id: true,
+          e164: true,
+          status: true,
+          lastError: true,
+          subscription: { select: { client: { select: { companyName: true, name: true } } } },
+        },
+      })
+    ).map((n) => ({
+      id: n.id,
+      e164: n.e164,
+      status: n.status,
+      lastError: n.lastError,
+      clientName: n.subscription?.client.companyName ?? n.subscription?.client.name ?? null,
+    }));
     rows = await listRecallQueue(prisma);
     cancelledNumbers = await listNumbersOfCancelledClients(prisma);
     templates = await templateApprovalByConnection(
@@ -268,6 +342,8 @@ export default async function AdminRecallQueuePage() {
       )}
 
       {cancelledNumbers.length > 0 ? <CancelledNumbers rows={cancelledNumbers} /> : null}
+
+      {isDatabaseConfigured ? <NumberPool rows={pool} /> : null}
     </div>
   );
 }
