@@ -129,13 +129,39 @@ interface TwilioIncomingNumberResponse {
   iso_country?: string;
 }
 
+// 21/12/2026 — Twilio solo admite el filtro AreaCode en EE. UU. y Canadá.
+// Para España (928, 922…) hay que buscar con Contains, que encuentra el
+// patrón en cualquier parte del número, y quedarse después con los que
+// EMPIEZAN por el prefijo. Sin esto, pedir un 928 compraba cualquier número.
+const AREA_CODE_COUNTRIES = new Set(['US', 'CA']);
+const CALLING_CODE: Record<string, string> = { ES: '34' };
+
+export function availableNumbersQuery(opts: SearchNumbersOptions): URLSearchParams {
+  const params = new URLSearchParams();
+  if (opts.limit) params.set('PageSize', String(opts.limit));
+  if (opts.areaCode) {
+    if (AREA_CODE_COUNTRIES.has(opts.countryCode)) params.set('AreaCode', opts.areaCode);
+    else {
+      params.set('Contains', `${opts.areaCode}*`);
+      // Contains puede casar en mitad del número: se pide más y se filtra.
+      params.set('PageSize', String(Math.max(opts.limit ?? 0, 50)));
+    }
+  }
+  return params;
+}
+
+export function matchesAreaCode(e164: string, opts: SearchNumbersOptions): boolean {
+  if (!opts.areaCode || AREA_CODE_COUNTRIES.has(opts.countryCode)) return true;
+  const callingCode = CALLING_CODE[opts.countryCode];
+  if (!callingCode) return true;
+  return e164.startsWith(`+${callingCode}${opts.areaCode}`);
+}
+
 export const twilioProvider: TelephonyProvider = {
   name: 'twilio',
 
   async searchAvailableNumbers(opts: SearchNumbersOptions): Promise<TelephonyResult<AvailableNumber[]>> {
-    const params = new URLSearchParams();
-    if (opts.limit) params.set('PageSize', String(opts.limit));
-    if (opts.areaCode) params.set('AreaCode', opts.areaCode);
+    const params = availableNumbersQuery(opts);
     const query = params.toString() ? `?${params.toString()}` : '';
 
     const result = await twilioRequest<TwilioAvailableNumbersResponse>(
@@ -148,6 +174,7 @@ export const twilioProvider: TelephonyProvider = {
       .filter((n): n is { phone_number: string; iso_country?: string; locality?: string | null } =>
         typeof n.phone_number === 'string',
       )
+      .filter((n) => matchesAreaCode(n.phone_number, opts))
       .map((n) => ({
         e164: n.phone_number,
         countryCode: n.iso_country ?? opts.countryCode,
