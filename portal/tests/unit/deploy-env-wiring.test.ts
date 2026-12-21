@@ -188,3 +188,23 @@ describe('la publicación de la cartera llega a producción', () => {
     expect(repo('scripts/scheduler.sh')).toMatch(/ENDPOINTS="[^"]*\/api\/cron\/cartera-tick[ "]/);
   });
 });
+
+// 18/12/2026 — la clave que cifra los textos de las personas
+// (personal-text-crypto.ts). Si se cae de deploy.yml cuando ya haya textos
+// cifrados, dejan de leerse en el despliegue siguiente.
+describe('PERSONAL_TEXT_ENCRYPTION_KEY llega al contenedor', () => {
+  it('está en .env.example, docker-compose.yml y deploy.yml, como secreto', () => {
+    expect(portal('.env.example')).toMatch(/^PERSONAL_TEXT_ENCRYPTION_KEY=$/m);
+    expect(repo('docker-compose.yml')).toContain('PERSONAL_TEXT_ENCRYPTION_KEY: ${PERSONAL_TEXT_ENCRYPTION_KEY:-}');
+    expect(repo('.github/workflows/deploy.yml')).toContain(
+      'PERSONAL_TEXT_ENCRYPTION_KEY=${{ secrets.PERSONAL_TEXT_ENCRYPTION_KEY }}',
+    );
+  });
+
+  it('el despliegue la comprueba después de aplicarse', () => {
+    const deploy = repo('.github/workflows/deploy.yml');
+    expect(deploy.indexOf('/api/internal/personal-text-key')).toBeGreaterThan(
+      deploy.indexOf('Verificar que la versión desplegada es esta'),
+    );
+  });
+});

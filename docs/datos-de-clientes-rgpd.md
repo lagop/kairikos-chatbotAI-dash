@@ -159,6 +159,20 @@ En una clínica, lo que se escribe en el chat puede ser un dato de salud (art. 9
 - **Excepción:** el formulario de una web sin bandeja contratada (`lib/website-form.ts`) sigue mandando el mensaje completo por correo, porque no se guarda en ningún otro sitio.
 - **Fuera de esto:** el evento del Google Calendar del negocio, los avisos de Llamadas por WhatsApp y los envíos a su CRM.
 
+### Cifrado de los textos que escriben las personas (`lib/personal-text-crypto.ts`, desde el 18/12/2026)
+
+**Estado: preparado, todavía no se cifra nada.** Está la función, la clave y la comprobación del despliegue; los guardados siguen en claro. Cubrirá conversaciones, resúmenes, solicitudes, transcripciones de llamadas y lo que se manda al CRM.
+
+- **De qué protege:** de quien se lleve la base de datos o una copia. No protege de quien entre en el servidor, porque la clave está en su entorno.
+- **Formato:** `kte1:<id de clave>:<iv>:<tag>:<texto>` en la misma columna (AES-256-GCM), sin migración. El id es la huella de la clave (12 caracteres) y deja sitio para rotarla o pasar a una clave por cliente.
+- **La clave:** `PERSONAL_TEXT_ENCRYPTION_KEY`, 64 caracteres hexadecimales. La genera y la guarda el propietario: dos copias fuera del servidor, nunca junto a las copias de la base de datos, y el secreto de GitHub, que no se puede volver a leer.
+- **Si se pierde, los textos cifrados no se recuperan**, tampoco desde una copia de seguridad.
+- **Orden:** primero el secreto en GitHub, después el despliegue. Sin clave y sin nada cifrado, el portal funciona igual y el despliegue solo avisa.
+- **Cada despliegue lo comprueba** (`/api/internal/personal-text-key`): falla si la clave está mal escrita o no es la de las filas cifradas. El arreglo es restaurar el secreto y volver a desplegar, nunca generar otra clave.
+- **Un texto ilegible no es un texto vacío:** lo que lee para volver a guardar usa `openText`/`openJson`, que lanzan; las pantallas usan `readText`/`readJson`, que avisan sin tumbar la página.
+
+Prueba contra un Postgres real: `tests/real/personal-text-key-check.test.ts`.
+
 ### Envíos al CRM y mensajes enviados (`lib/processor-retention.ts`, desde el 26/11/2026)
 
 Corre con el cron `retention-purge`, después del chat; su recuento sale bajo `processor`.

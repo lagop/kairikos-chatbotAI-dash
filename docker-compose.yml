@@ -131,6 +131,10 @@ services:
       # Cifra la URL y el secreto del webhook de leads (lead-webhook-crypto.ts).
       # Sin ella, el webhook no se puede configurar. openssl rand -hex 32
       LEAD_WEBHOOK_ENCRYPTION_KEY: ${LEAD_WEBHOOK_ENCRYPTION_KEY:-}
+      # Cifra los textos que escriben las personas (personal-text-crypto.ts).
+      # Con `:-`: vacía no impide arrancar, y deploy.yml comprueba después si
+      # hace falta (solo cuando ya hay algo cifrado).
+      PERSONAL_TEXT_ENCRYPTION_KEY: ${PERSONAL_TEXT_ENCRYPTION_KEY:-}
       GOOGLE_GA4_OAUTH_CLIENT_ID: ${GOOGLE_GA4_OAUTH_CLIENT_ID:-}
       GOOGLE_GA4_OAUTH_CLIENT_SECRET: ${GOOGLE_GA4_OAUTH_CLIENT_SECRET:-}
       GOOGLE_GA4_OAUTH_REDIRECT_URI: ${GOOGLE_GA4_OAUTH_REDIRECT_URI:-}
