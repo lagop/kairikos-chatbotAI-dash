@@ -8,6 +8,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { NextRequest } from 'next/server';
 import { WIDGET_CONTACT_NOTICE_VERSION } from '@/lib/web-widget-context';
+import { sealJson } from '@/lib/personal-text-crypto';
 
 const mockState = vi.hoisted(() => ({
   isDatabaseConfigured: true,
@@ -336,5 +337,28 @@ describe('POST /api/public/channels/web/contact — dominios permitidos', () => 
       await POST(makeRequest(validBody()));
       expect(mockState.conversationUpdate.mock.calls[0][0].data.duration).toBe(200);
     });
+  });
+});
+
+describe('contacto en una conversación cifrada', () => {
+  beforeEach(() => {
+    vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_KEY', 'a1'.repeat(32));
+    mockState.conversationFindUnique.mockResolvedValue({ ...CONVERSATION, transcript: sealJson(CONVERSATION.transcript) });
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('conserva los turnos anteriores', async () => {
+    const { POST } = await import('@/app/api/public/channels/web/contact/route');
+    expect((await POST(makeRequest(validBody()))).status).toBe(200);
+    const written = mockState.conversationUpdate.mock.calls[0][0].data.transcript;
+    expect(written).toHaveLength(3);
+    expect(written.slice(0, 2)).toEqual(CONVERSATION.transcript);
+  });
+
+  it('si no se puede leer, no escribe encima', async () => {
+    vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_KEY', '');
+    const { POST } = await import('@/app/api/public/channels/web/contact/route');
+    await expect(POST(makeRequest(validBody()))).rejects.toThrow('unreadable_personal_text');
+    expect(mockState.conversationUpdate).not.toHaveBeenCalled();
   });
 });

@@ -4,6 +4,7 @@ import { isShareToken } from '@/lib/prospecting-share';
 import { buildReportModel, type CompetitorInput, type MissedCallAssumptions } from '@/lib/prospecting-report';
 import { renderProspectingReportHtml } from '@/lib/prospecting-report-html';
 import { logError } from '@/lib/observability';
+import { readText } from '@/lib/personal-text-crypto';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -89,7 +90,7 @@ export async function GET(req: NextRequest, props: { params: Promise<{ token: st
         name: snapshot.lead.contactName ?? 'Este negocio',
         rating: snapshot.subjectRating,
         reviewCount: snapshot.subjectReviewCount,
-        address: snapshot.lead.summary?.replace(/^Negocio encontrado en\s*/i, '').replace(/\.$/, '') ?? null,
+        address: readText(snapshot.lead.summary, 'Lead.summary', null)?.replace(/^Negocio encontrado en\s*/i, '').replace(/\.$/, '') ?? null,
         phone: snapshot.lead.contactPhone,
         website: snapshot.lead.website,
         category: snapshot.lead.searchCategory,

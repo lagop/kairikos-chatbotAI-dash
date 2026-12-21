@@ -54,6 +54,7 @@ vi.mock('@/lib/supabase', () => ({
 vi.stubGlobal('fetch', fetchMock);
 
 import { getBilling, getConversation, listConversations, MOCK_BILLING_EXPORT, MOCK_CONVERSATIONS } from '@/lib/portal-data';
+import { sealJson, UNREADABLE_TEXT } from '@/lib/personal-text-crypto';
 
 function resetAll() {
   conversationFindMany.mockReset();
@@ -422,5 +423,34 @@ describe('getBilling (WP-25 follow-up, prisma read when DB configured + real ses
 
     const result = await getBilling('any-token');
     expect(result.tier).toBe('starter');
+  });
+});
+
+describe('getConversation — conversación cifrada', () => {
+  beforeEach(() => {
+    resetAll();
+    vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_KEY', 'a1'.repeat(32));
+    resolveClientFromSession.mockResolvedValueOnce({ clientId: 'client-real-1', email: 'a@b.example', source: 'database' });
+    conversationFindFirst.mockResolvedValueOnce({
+      id: 'cnv-1',
+      startedAt: new Date('2026-08-10T09:00:00.000Z'),
+      duration: 30,
+      outcome: null,
+      externalSessionId: 'whatsapp-34600111222-1755000000000',
+      transcript: sealJson([{ role: 'user', content: 'Hola', at: '2026-08-10T09:00:01.000Z' }]),
+    });
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('se lee', async () => {
+    expect((await getConversation('t', 'cnv-1'))?.messages.map((m) => m.content)).toEqual(['Hola']);
+  });
+
+  it('si no se puede leer lo dice, y nunca enseña la conversación de muestra', async () => {
+    vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_KEY', '');
+    const result = await getConversation('t', 'cnv-1');
+    expect(result?.id).toBe('cnv-1');
+    expect(result?.messages.map((m) => m.content)).toEqual([UNREADABLE_TEXT]);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

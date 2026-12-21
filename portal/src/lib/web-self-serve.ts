@@ -8,6 +8,7 @@ import { copyDraftImagesToWebsite } from './web-draft-images';
 import { DEFAULT_WEB_DRAFT_OFFER, type WebDraftOffer, type WebDraftPurchaseCta } from './web-draft-html';
 import { logError } from './observability';
 import { WEB_SALES_SETTINGS_SINGLETON_ID } from './web-transfer';
+import { readText } from './personal-text-crypto';
 
 // =============================================================================
 // 25/10/2026 — comprar la web sin llamada, desde la página del borrador.
@@ -194,7 +195,7 @@ export async function resolveWebDraft(prisma: PrismaClient, token: string): Prom
     token,
     businessName: draft.lead.contactName,
     phone: draft.lead.contactPhone,
-    address: draft.lead.summary?.replace(/^Negocio encontrado en\s*/i, '').replace(/\.$/, '') ?? null,
+    address: readText(draft.lead.summary, 'Lead.summary', null)?.replace(/^Negocio encontrado en\s*/i, '').replace(/\.$/, '') ?? null,
     city: draft.lead.searchLocation,
     primaryType: draft.lead.primaryType,
     themeKey: draft.themeKey,

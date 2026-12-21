@@ -7,6 +7,7 @@ import { buildReportModel, type MissedCallAssumptions } from '@/lib/prospecting-
 import { renderProspectingReportHtml } from '@/lib/prospecting-report-html';
 import { reportShareUrl } from '@/lib/prospecting-share';
 import { publicOrigin } from '@/lib/public-origin';
+import { readText } from '@/lib/personal-text-crypto';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -108,7 +109,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ leadId: str
       // El barrido guarda la dirección dentro de `summary` como frase
       // ("Negocio encontrado en …"); se recorta aquí en vez de cambiar lo
       // que escribe prospecting.ts, que es lo que ve el cliente en su lista.
-      address: lead.summary?.replace(/^Negocio encontrado en\s*/i, '').replace(/\.$/, '') ?? null,
+      address: readText(lead.summary, 'Lead.summary', null)?.replace(/^Negocio encontrado en\s*/i, '').replace(/\.$/, '') ?? null,
       phone: lead.contactPhone,
       website: lead.website,
       category: lead.searchCategory,

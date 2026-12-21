@@ -33,6 +33,7 @@ import { LeadExportCard, type LeadWebhookState } from '@/components/portal/LeadE
 import { LeadsQualificationCard } from '@/components/portal/LeadsQualificationCard';
 import { suggestLeadQualificationFields } from '@/lib/cross-product-prefill';
 import { decryptLeadWebhook } from '@/lib/lead-webhook-crypto';
+import { readText } from '@/lib/personal-text-crypto';
 
 export const dynamic = 'force-dynamic';
 
@@ -212,7 +213,7 @@ export default async function PortalLeadsPage(
   const statusFilter = parseLeadStatusFilter(searchParams?.estado);
   const sort = parseLeadSort(searchParams?.orden);
 
-  const [leads, hasProspecting, hasLeads, client] = await Promise.all([
+  const [leadRows, hasProspecting, hasLeads, client] = await Promise.all([
     prisma.lead.findMany({
       where: { clientId: resolved.clientId, ...(statusFilter ? { status: statusFilter } : {}) },
       orderBy:
@@ -227,6 +228,11 @@ export default async function PortalLeadsPage(
     // que escribe él mismo a un prospecto (ver lead-contact-links.ts).
     prisma.chatbotClient.findUnique({ where: { id: resolved.clientId }, select: { name: true, companyName: true } }),
   ]);
+  const leads = leadRows.map((lead) => ({
+    ...lead,
+    summary: readText(lead.summary, 'Lead.summary'),
+    scoreReason: readText(lead.scoreReason, 'Lead.scoreReason'),
+  }));
   const businessName = client?.companyName?.trim() || client?.name?.trim() || 'nuestro negocio';
 
   // Fase A — the profile card only makes sense for a client who actually

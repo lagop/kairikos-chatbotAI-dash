@@ -22,6 +22,7 @@ import {
   type Lang,
 } from './enquiry-rules';
 import { fromWithName, sendCarteraEmail } from './emails';
+import { readJson, UNREADABLE_TEXT } from '../personal-text-crypto';
 
 // =============================================================================
 // Cartera — los contactos de la web (PR 5): guardarlos, avisar, copiarlos como
@@ -301,23 +302,26 @@ export async function listEnquiriesForPanel(db: Db, siteId: string) {
     }),
   ]);
   const byRef = new Map(homes.map((h) => [h.ref, h]));
-  return rows.map((r) => ({
-    id: r.id,
-    kind: r.kind,
-    refs: r.refs.map((ref) => ({
-      ref,
-      homeId: byRef.get(ref)?.id ?? null,
-      title: byRef.get(ref)?.title ?? null,
-    })),
-    name: r.name,
-    contact: r.contact,
-    lang: r.lang,
-    summary: describeEnquiry(r.kind, (r.payload ?? {}) as Record<string, unknown>, r.refs),
-    status: r.status,
-    createdAt: r.createdAt.toISOString(),
-    consentAt: r.consentAt.toISOString(),
-    copiedToLeads: r.leadId !== null,
-  }));
+  return rows.map((r) => {
+    const payload = readJson(r.payload, 'CarteraEnquiry.payload', UNREADABLE_TEXT);
+    return {
+      id: r.id,
+      kind: r.kind,
+      refs: r.refs.map((ref) => ({
+        ref,
+        homeId: byRef.get(ref)?.id ?? null,
+        title: byRef.get(ref)?.title ?? null,
+      })),
+      name: r.name,
+      contact: r.contact,
+      lang: r.lang,
+      summary: payload === UNREADABLE_TEXT ? UNREADABLE_TEXT : describeEnquiry(r.kind, (payload ?? {}) as Record<string, unknown>, r.refs),
+      status: r.status,
+      createdAt: r.createdAt.toISOString(),
+      consentAt: r.consentAt.toISOString(),
+      copiedToLeads: r.leadId !== null,
+    };
+  });
 }
 
 export type EnquiryForPanel = Awaited<ReturnType<typeof listEnquiriesForPanel>>[number];

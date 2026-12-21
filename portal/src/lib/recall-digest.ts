@@ -1,5 +1,6 @@
 import 'server-only';
 import type { PrismaClient } from '@prisma/client';
+import { readText } from './personal-text-crypto';
 
 // =============================================================================
 // WP-XX (Fase 10) — the 19:00 digest and the owner's reply to it.
@@ -259,7 +260,7 @@ export async function listDigestCalls(
   since: Date,
   until: Date,
 ): Promise<DigestCall[]> {
-  return prisma.callEvent.findMany({
+  const calls = await prisma.callEvent.findMany({
     where: {
       subscriptionId,
       startedAt: { gte: since, lt: until },
@@ -270,4 +271,5 @@ export async function listDigestCalls(
     orderBy: { startedAt: 'asc' },
     select: { id: true, fromNumber: true, withheld: true, transcript: true, outcome: true },
   });
+  return calls.map((call) => ({ ...call, transcript: readText(call.transcript, 'CallEvent.transcript') }));
 }

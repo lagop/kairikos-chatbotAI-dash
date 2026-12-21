@@ -4,6 +4,7 @@ import type { PrismaClient, Prisma } from '@prisma/client';
 import { logError } from './observability';
 import { safeFetch, BlockedUrlError } from './safe-fetch';
 import { decryptLeadWebhook } from './lead-webhook-crypto';
+import { openJson } from './personal-text-crypto';
 
 // =============================================================================
 // Fase 4 — entrega de leads al CRM del cliente.
@@ -223,7 +224,14 @@ export async function retryLeadCrmDelivery(
     return { ok: false, error: 'webhook_removed' };
   }
 
-  const body = JSON.stringify(delivery.payload);
+  let body: string;
+  try {
+    body = JSON.stringify(openJson(delivery.payload));
+  } catch (err) {
+    // Ni se envía ni gasta un intento: la fila queda como estaba.
+    logError('lead_webhook.payload_unreadable', err, { deliveryId: delivery.id });
+    return { ok: false, error: 'payload_unreadable' };
+  }
   const plain = decryptLeadWebhook(hook);
   const result = plain ? await attempt(plain.url, plain.secret, body) : { ok: false as const, error: 'webhook_undecryptable' };
 

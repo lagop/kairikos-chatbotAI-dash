@@ -10,6 +10,7 @@ import { sendWidgetContactEmail } from '@/lib/handoff-alert-email';
 import { omitPersonalDataInEmails } from '@/lib/health-privacy';
 import { logError } from '@/lib/observability';
 import { isKnownWidgetContactNoticeVersion } from '@/lib/web-widget-context';
+import { openJson } from '@/lib/personal-text-crypto';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -140,7 +141,9 @@ export async function POST(req: NextRequest) {
   }
 
   const now = new Date();
-  const priorTranscript = Array.isArray(conversation.transcript) ? [...(conversation.transcript as unknown[])] : [];
+  // Lanza si no se puede leer: guardar encima borraría el historial.
+  const storedTranscript = openJson(conversation.transcript);
+  const priorTranscript = Array.isArray(storedTranscript) ? [...(storedTranscript as unknown[])] : [];
   const entry = {
     role: 'user',
     content: visitorName

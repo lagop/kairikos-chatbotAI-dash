@@ -5,6 +5,7 @@ import { generateConversationDigest } from './conversation-summary-ai';
 import { sendConversationDigestEmail } from './conversation-digest-email';
 import { omitPersonalDataInEmails } from './health-privacy';
 import { logError } from './observability';
+import { openJson } from './personal-text-crypto';
 
 // =============================================================================
 // Canales Fase 7 — resúmenes periódicos de conversaciones. Mismo patrón
@@ -151,7 +152,8 @@ export async function generateDigestForSchedule(
       startedAt: c.startedAt,
       outcome: c.outcome,
       duration: c.duration,
-      transcript: c.transcript,
+      // Lanza si no se puede leer: el barrido lo registra y lo reintenta.
+      transcript: openJson(c.transcript),
     })),
   });
   if (aiResult.ok && !('skipped' in aiResult)) {
