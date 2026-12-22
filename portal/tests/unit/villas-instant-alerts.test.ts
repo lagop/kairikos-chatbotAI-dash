@@ -1,7 +1,7 @@
 // Reserva propia para villas — reserva inmediata (createVillaRequest acepta sola
 // si las fechas siguen libres) y el aviso al dueño de calendarios que fallan
 // (alertFailingFeeds), contra un Prisma simulado.
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi, afterEach } from 'vitest';
 
 const sendVillaEmail = vi.fn();
 vi.mock('@/lib/villas/emails', async (importOriginal) => {
@@ -12,6 +12,7 @@ vi.mock('@/lib/observability', () => ({ logError: vi.fn() }));
 
 import { createVillaRequest } from '@/lib/villas/requests';
 import { alertFailingFeeds } from '@/lib/villas/feed-alerts';
+import { isSealed, openText } from '@/lib/personal-text-crypto';
 
 const NOW = new Date('2026-11-15T12:00:00Z');
 const REQUEST_ID = '11111111-1111-4111-8111-111111111111';
@@ -246,5 +247,25 @@ describe('aviso de calendarios que fallan', () => {
     const db = alertsDb([{ ...row, villa: { ...row.villa, instantBooking: true } }]);
     await alertFailingFeeds(db as never, NOW);
     expect((sendVillaEmail.mock.calls[0][1] as { text: string }).text).toContain('La reserva inmediata de esa villa queda en pausa');
+  });
+});
+
+describe('solicitud de villa — cifrado al guardar (PR 6)', () => {
+  beforeEach(() => {
+    vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_KEY', 'a1'.repeat(32));
+    vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_WRITES', 'on');
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('el mensaje del huésped se guarda cifrado y el aviso al dueño lo lleva en claro', async () => {
+    const rental = { ...rentalBase, villas: [villa(false)] };
+    const db = fakeDb(rental);
+    await createVillaRequest(db as never, rental as never, { ...input, message: 'Llegamos tarde con un bebé' }, NOW);
+    const stored = db.villaBookingRequest.create.mock.calls[0][0].data.message as string;
+    expect(isSealed(stored)).toBe(true);
+    expect(openText(stored)).toBe('Llegamos tarde con un bebé');
+    const emails = JSON.stringify(sendVillaEmail.mock.calls);
+    expect(emails).toContain('Llegamos tarde con un bebé');
+    expect(emails).not.toContain('kte1:');
   });
 });

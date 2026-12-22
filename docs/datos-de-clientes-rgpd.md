@@ -161,7 +161,13 @@ En una clínica, lo que se escribe en el chat puede ser un dato de salud (art. 9
 
 ### Cifrado de los textos que escriben las personas (`lib/personal-text-crypto.ts`, desde el 18/12/2026)
 
-**Estado: se cifra al guardar la fase A** (PR 4, 21/12/2026): conversaciones (`ChatbotConversation.transcript`), resúmenes periódicos (`ConversationDigest.summaryText` y `highlights`), solicitudes (`Lead.summary` y `scoreReason`), copias de lo que se manda al CRM o a n8n (`ChannelWebhookDelivery.payload`) y citas (`ChatbotBooking.serviceName` y `customerName`). Lo guardado antes sigue en claro y se lee igual hasta que se pasa la conversión (abajo). Falta la fase B: transcripciones de llamadas y notas de voz, mensajes de villas y cartera, y peticiones de ayuda.
+**Estado: se cifra al guardar la fase A** (PR 4, 21/12/2026): conversaciones (`ChatbotConversation.transcript`), resúmenes periódicos (`ConversationDigest.summaryText` y `highlights`), solicitudes (`Lead.summary` y `scoreReason`), copias de lo que se manda al CRM o a n8n (`ChannelWebhookDelivery.payload`) y citas (`ChatbotBooking.serviceName` y `customerName`). Lo guardado antes sigue en claro y se lee igual hasta que se pasa la conversión (abajo; la de la fase A se pasó en producción el 21/12/2026).
+
+**Fase B, desde la PR 6 (22/12/2026):** recados de llamadas (`CallEvent.transcript`), notas de voz (`JobCaptureDraft.transcript` y `extracted`, `Job.rawCapture`, `ServiceQuote.description` y `rawCapture`), respuestas del dueño al resumen diario (`RecallDigest.rawResponse`), mensajes de huéspedes de villas (`VillaBookingRequest.message`), consultas de la cartera (`CarteraEnquiry.payload`) y peticiones de ayuda (`SupportRequest.subject` y `message`). El aviso de «Necesito ayuda» ya no guarda una segunda copia en `OperatorNotification`: solo el nombre del negocio y el id de la petición.
+
+**Lo que sigue sin cifrar:** nombre, teléfono y correo (de solicitudes, contactos, llamadas, villas, cartera y peticiones de reseña), el identificador de la conversación (en WhatsApp lleva el teléfono), fechas, estados y recuentos, y estos textos libres que escribe el negocio, no la persona: `VillaBookingRequest.declineReason`, `VillaBlock.note` y `RecallBlockedNumber.reason`. Las reseñas de Google ya son públicas.
+
+**Volver a una versión anterior:** solo hasta la #486 (bf1d9bd5), que lee las dos formas de todos estos campos; antes, no. Si hay un cambio de clave a medias, solo hasta la #489 (b3fa0d03), que lee con la clave anterior.
 
 - **De qué protege:** de quien se lleve la base de datos o una copia. No protege de quien entre en el servidor, porque la clave está en su entorno.
 - **Formato:** `kte1:<id de clave>:<iv>:<tag>:<texto>` en la misma columna (AES-256-GCM), sin migración. El id es la huella de la clave (12 caracteres) y deja sitio para rotarla o pasar a una clave por cliente.
@@ -176,7 +182,7 @@ En una clínica, lo que se escribe en el chat puede ser un dato de salud (art. 9
 - **Quien hace la consulta descifra.** `tests/unit/personal-text-readers-guard.test.ts` falla si un archivo nuevo lee uno de estos campos sin pasar por aquí.
 - **No se vuelve a una versión anterior a esta una vez se empiece a cifrar.** El código viejo toma una conversación cifrada por vacía y la borra con el mensaje siguiente. Para dejar de cifrar está el interruptor de arriba.
 
-#### Convertir lo guardado, volver atrás y cambiar de clave (PR 5)
+#### Convertir lo guardado, volver atrás y cambiar de clave (PR 5; fase B desde la PR 6)
 
 `POST /api/internal/personal-text-conversion` (con `PORTAL_API_KEY`, `lib/personal-text-conversion.ts`), con `{"mode": …, "dryRun": …}`:
 

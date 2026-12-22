@@ -90,7 +90,7 @@ export async function transcribeCallEvent(
   const leadId = await prisma.$transaction(async (tx) => {
     await tx.callEvent.update({
       where: { id: call.id },
-      data: { transcript: result.text, transcribedAt: new Date(), transcriptionError: null },
+      data: { transcript: sealText(result.text), transcribedAt: new Date(), transcriptionError: null },
     });
 
     // No lead for a call nobody can ring back, and none for a call that

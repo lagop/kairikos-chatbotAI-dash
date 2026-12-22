@@ -24,7 +24,7 @@ import {
 import { logError } from './observability';
 import { RECALL_WITH_EXTRAS_WHERE } from './recall';
 import { isNumberBlocked } from './recall-blocklist';
-import { readText } from './personal-text-crypto';
+import { readText, sealText } from './personal-text-crypto';
 
 // =============================================================================
 // WP-XX (Fase 10) — the review half, over WhatsApp.
@@ -290,7 +290,7 @@ export async function applyDigestReply(
     if (digest.clarifiedAt) {
       // Asked once already. Record the attempt and stop.
       await prisma.recallDigest
-        .update({ where: { id: digest.id }, data: { rawResponse: input.text.slice(0, 1000) } })
+        .update({ where: { id: digest.id }, data: { rawResponse: sealText(input.text.slice(0, 1000)) } })
         .catch(() => null);
       return { status: 'ignored', reason: 'unclear_again' };
     }
@@ -303,7 +303,7 @@ export async function applyDigestReply(
   await prisma.recallDigest.update({
     where: { id: digest.id },
     data: {
-      rawResponse: input.text.slice(0, 1000),
+      rawResponse: sealText(input.text.slice(0, 1000)),
       selectedCallEventIds: selectedIds,
       respondedAt: now,
     },
@@ -348,7 +348,7 @@ async function sendClarification(
   await prisma.recallDigest
     .update({
       where: { id: digestId },
-      data: { clarifiedAt: now, rawResponse: rawText.slice(0, 1000) },
+      data: { clarifiedAt: now, rawResponse: sealText(rawText.slice(0, 1000)) },
     })
     .catch(() => null);
 }

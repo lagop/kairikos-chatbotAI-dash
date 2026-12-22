@@ -57,7 +57,7 @@ describe('keyVerdict', () => {
 });
 
 describe('GET /api/internal/personal-text-key', () => {
-  it('suma las filas de las tres tablas y no devuelve la clave', async () => {
+  it('suma las filas de las cinco columnas Json y no devuelve la clave', async () => {
     const { keyId } = personalTextKeyStatus();
     mock.queryRaw.mockResolvedValue([{ key_id: keyId, n: 2 }]);
     const res = await GET(req);
@@ -65,9 +65,10 @@ describe('GET /api/internal/personal-text-key', () => {
     const body = JSON.parse(text);
     expect(body).toMatchObject({
       verdict: 'ok', status: 'ok', keyId, previousKeyStatus: 'none', previousKeyId: null, writes: 'plain',
-      sealedRows: { [keyId as string]: 6 },
+      sealedRows: { [keyId as string]: 10 },
     });
-    expect(Object.keys(body.sealedRowsByField)).toHaveLength(8);
+    expect(Object.keys(body.sealedRowsByField)).toHaveLength(19);
+    expect(body.sealedRowsByField['SupportRequest.message']).toEqual({ [keyId as string]: 2 });
     expect(body.sealedRowsByField['Lead.summary']).toEqual({ [keyId as string]: 2 });
     expect(text).not.toContain(KEY);
   });

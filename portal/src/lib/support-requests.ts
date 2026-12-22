@@ -10,7 +10,7 @@
 // =============================================================================
 
 import type { Prisma, PrismaClient } from '@prisma/client';
-import { readText } from './personal-text-crypto';
+import { readText, sealText } from './personal-text-crypto';
 
 export type SupportRequestStatus = 'open' | 'resolved';
 
@@ -35,8 +35,8 @@ export async function createSupportRequest(
     data: {
       clientId: input.clientId,
       tenantId: input.tenantId ?? null,
-      subject: input.subject,
-      message: input.message,
+      subject: sealText(input.subject),
+      message: sealText(input.message),
     },
     select: { id: true, createdAt: true },
   });

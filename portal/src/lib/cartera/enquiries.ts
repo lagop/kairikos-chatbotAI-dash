@@ -1,5 +1,5 @@
 import 'server-only';
-import type { PrismaClient } from '@prisma/client';
+import type { Prisma, PrismaClient } from '@prisma/client';
 import { logError } from '@/lib/observability';
 import { hasLeadsInboxAccess } from '@/lib/leads';
 import { classifyContact } from '@/lib/website-form';
@@ -22,7 +22,7 @@ import {
   type Lang,
 } from './enquiry-rules';
 import { fromWithName, sendCarteraEmail } from './emails';
-import { readJson, sealText, UNREADABLE_TEXT } from '../personal-text-crypto';
+import { UNREADABLE_TEXT, readJson, sealJson, sealText } from '../personal-text-crypto';
 
 // =============================================================================
 // Cartera — los contactos de la web (PR 5): guardarlos, avisar, copiarlos como
@@ -108,7 +108,7 @@ export async function receiveEnquiry(prisma: PrismaClient, site: EnquirySite, in
         contact: input.contact,
         lang: input.lang,
         consentAt: now,
-        payload: payload as object,
+        payload: sealJson(payload as Prisma.InputJsonValue),
         status: 'nuevo',
         createdAt: now,
       },

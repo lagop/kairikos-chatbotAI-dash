@@ -35,7 +35,7 @@ import {
   stripeForRental,
   type DepositStripe,
 } from './stripe-deposit';
-import { readText } from '../personal-text-crypto';
+import { readText, sealText } from '../personal-text-crypto';
 
 // =============================================================================
 // Reserva propia para villas — las solicitudes, de principio a fin.
@@ -221,7 +221,7 @@ export async function createVillaRequest(
           guestName: input.guestName.trim(),
           guestEmail: email,
           guestPhone: input.guestPhone?.trim() || null,
-          message: input.message?.trim() || null,
+          message: sealText(input.message?.trim() || null),
           lang: input.lang,
           consentAt: now,
           quote: quote as unknown as Prisma.InputJsonValue,

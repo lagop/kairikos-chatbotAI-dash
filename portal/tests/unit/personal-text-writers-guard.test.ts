@@ -19,13 +19,22 @@ import { describe, expect, it } from 'vitest';
 
 const SRC = path.resolve(__dirname, '../../src');
 
-/** Modelo de Prisma → los campos de la fase A del plan. */
+/** Modelo de Prisma → los campos de las fases A y B del plan. */
 const FIELDS: Record<string, string[]> = {
   chatbotConversation: ['transcript'],
   conversationDigest: ['summaryText', 'highlights'],
   lead: ['summary', 'scoreReason'],
   channelWebhookDelivery: ['payload'],
   chatbotBooking: ['serviceName', 'customerName'],
+  // Fase B (PR 6, 22/12/2026).
+  callEvent: ['transcript'],
+  jobCaptureDraft: ['transcript', 'extracted'],
+  job: ['rawCapture'],
+  serviceQuote: ['description', 'rawCapture'],
+  recallDigest: ['rawResponse'],
+  villaBookingRequest: ['message'],
+  carteraEnquiry: ['payload'],
+  supportRequest: ['subject', 'message'],
 };
 
 /** Valores que no guardan texto en claro. */
@@ -43,6 +52,7 @@ const SAFE_VALUE = [
 /** Archivo → líneas (recortadas) que se aceptan, con el motivo. */
 const ALLOWED: Record<string, Record<string, string>> = {
   'lib/cartera/enquiries.ts': {
+    'const summary = describeEnquiry(input.kind, payload, refs);': 'argumento de una función, no un campo que se guarde',
     'summary,': 'objetos para copyAsLead (que cifra al guardar) y para el correo a la agencia',
     'summary: e.summary,': 'correo a la agencia: lleva el texto',
     'summary: payload === UNREADABLE_TEXT ? UNREADABLE_TEXT : describeEnquiry(r.kind, (payload ?? {}) as Record<string, unknown>, r.refs),':

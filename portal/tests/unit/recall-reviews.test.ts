@@ -7,7 +7,7 @@
 // and review invitations only to the people he actually named.
 // =============================================================================
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 
 const mockState = vi.hoisted(() => ({
@@ -41,6 +41,7 @@ import {
   REVIEW_REMINDER_DAYS,
 } from '@/lib/recall-reviews';
 import { MAX_DIGEST_ATTEMPTS, DIGEST_REPLY_WINDOW_HOURS } from '@/lib/recall-digest';
+import { isSealed, openText } from '@/lib/personal-text-crypto';
 
 const state = {
   subFindMany: vi.fn(),
@@ -406,5 +407,28 @@ describe('sweepReviewReminders', () => {
 
     await expect(sweepReviewReminders(prisma, { now: NOW })).resolves.toMatchObject({ reminded: 0, failed: 0 });
     expect(mockState.dispatchReviewRequest).not.toHaveBeenCalled();
+  });
+});
+
+describe('applyDigestReply — cifrado al guardar (PR 6)', () => {
+  beforeEach(() => {
+    vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_KEY', 'a1'.repeat(32));
+    vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_WRITES', 'on');
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('guarda la respuesta del dueño cifrada', async () => {
+    state.subFindUnique.mockResolvedValue({
+      id: 'sub_1', clientId: 'client_1', googleConnectionId: 'gbc_1',
+      googleConnection: { id: 'gbc_1', clientId: 'client_1', tenantId: 'ten_1' },
+      metaConnection: CONNECTION, client: { name: 'Juan', companyName: 'Fontanería Aurora' },
+      ownerWhatsapp: '+34600111222', digestHour: 19, timezone: 'Europe/Madrid',
+    });
+    state.callFindMany.mockResolvedValue([{ fromNumber: '+34651000001' }]);
+    state.digestFindFirst.mockResolvedValue({ id: 'dig_1', callEventIds: ['c1', 'c2'], respondedAt: null, clarifiedAt: null });
+    await applyDigestReply(prisma, { subscriptionId: 'sub_1', text: 'el 1, gracias' }, { now: NOW });
+    const raw = state.digestUpdate.mock.calls[0][0].data.rawResponse;
+    expect(isSealed(raw)).toBe(true);
+    expect(openText(raw)).toBe('el 1, gracias');
   });
 });
