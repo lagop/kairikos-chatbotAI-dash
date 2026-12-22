@@ -48,11 +48,13 @@ describe.skipIf(!isLocal)('conversión de textos contra Postgres', () => {
       data: { clientId: CLIENT, source: 'inbound', channel: 'web', status: 'nuevo', summary: 'Quiere implantes', scoreReason: null },
     });
     leadId = lead.id;
+    await db.supportRequest.create({ data: { id: `${CLIENT}_ayuda`, clientId: CLIENT, subject: 'Horario', message: 'Mi paciente Marta no puede los lunes' } });
     leadUpdatedAt = lead.updatedAt;
   });
   afterEach(() => vi.unstubAllEnvs());
   afterAll(async () => {
     await db.lead.deleteMany({ where: { clientId: CLIENT } });
+    await db.supportRequest.deleteMany({ where: { clientId: CLIENT } });
     await db.chatbotClient.deleteMany({ where: { id: CLIENT } });
     await db.$disconnect();
   });
@@ -82,6 +84,13 @@ describe.skipIf(!isLocal)('conversión de textos contra Postgres', () => {
     expect(openText(lead.summary)).toBe('Quiere implantes');
     expect(lead.scoreReason).toBeNull();
     expect(lead.updatedAt.getTime()).toBe(leadUpdatedAt.getTime());
+
+    // Fase B: las once columnas existen con esos nombres (el recuento las
+    // recorre todas) y una de ellas se cifra de verdad.
+    expect(Object.keys(r.fields)).toHaveLength(19);
+    const help = await db.supportRequest.findUniqueOrThrow({ where: { id: `${CLIENT}_ayuda` } });
+    expect(isSealed(help.message)).toBe(true);
+    expect(openText(help.subject)).toBe('Horario');
 
     const check = await checkPersonalTextKey(db);
     expect(check.verdict).toBe('ok');
@@ -125,6 +134,7 @@ describe.skipIf(!isLocal)('conversión de textos contra Postgres', () => {
     expect((await db.chatbotConversation.findUniqueOrThrow({ where: { id: `${CLIENT}_claro` } })).transcript).toEqual(TURNS);
     const lead = await db.lead.findUniqueOrThrow({ where: { id: leadId } });
     expect(lead.summary).toBe('Quiere implantes');
+    expect((await db.supportRequest.findUniqueOrThrow({ where: { id: `${CLIENT}_ayuda` } })).message).toBe('Mi paciente Marta no puede los lunes');
     expect(lead.updatedAt.getTime()).toBe(leadUpdatedAt.getTime());
     expect((await checkPersonalTextKey(db)).sealedRows).toEqual({});
   });

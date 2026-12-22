@@ -1,6 +1,6 @@
 import 'server-only';
 import { Prisma, type PrismaClient } from '@prisma/client';
-import { PHASE_A_FIELDS } from './personal-text-conversion';
+import { PERSONAL_TEXT_FIELDS } from './personal-text-conversion';
 import { personalTextKeyStatus, personalTextWritesEnabled, type PersonalTextKeyStatus } from './personal-text-crypto';
 
 // =============================================================================
@@ -31,6 +31,9 @@ const JSON_COLUMNS = [
   { table: 'ChatbotConversation', column: 'transcript' },
   { table: 'ConversationDigest', column: 'highlights' },
   { table: 'ChannelWebhookDelivery', column: 'payload' },
+  // Fase B (PR 6): también objetos siempre, nunca una cadena escrita a mano.
+  { table: 'JobCaptureDraft', column: 'extracted' },
+  { table: 'cartera_enquiry', column: 'payload' },
 ] as const;
 
 export interface PersonalTextKeyCheck {
@@ -41,7 +44,7 @@ export interface PersonalTextKeyCheck {
   /** Filas cifradas por id de clave. Solo recuentos. */
   sealedRows: Record<string, number>;
   /** Informativo, no decide el veredicto: filas cifradas de cada campo de la
-   *  fase A por id de clave, también las columnas de texto. Sirve para ver
+   *  fases A y B por id de clave, también las columnas de texto. Sirve para ver
    *  cuándo una conversión o un cambio de clave ha terminado. */
   sealedRowsByField: Record<string, Record<string, number>>;
 }
@@ -69,7 +72,7 @@ export async function checkPersonalTextKey(prisma: PrismaClient): Promise<Person
     for (const row of rows) sealedRows[row.key_id] = (sealedRows[row.key_id] ?? 0) + row.n;
   }
   const sealedRowsByField: Record<string, Record<string, number>> = {};
-  for (const field of PHASE_A_FIELDS) {
+  for (const field of PERSONAL_TEXT_FIELDS) {
     const col = Prisma.raw(`"${field.column}"`);
     const value = field.kind === 'json' ? Prisma.sql`${col} #>> '{}'` : col;
     const where =

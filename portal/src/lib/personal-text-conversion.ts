@@ -12,7 +12,8 @@ import {
 } from './personal-text-crypto';
 
 // =============================================================================
-// Pasar lo guardado de una forma a otra (PR 5, 21/12/2026). Solo la fase A.
+// Pasar lo guardado de una forma a otra (PR 5, 21/12/2026). Fases A y B
+// (la B, desde la PR 6 del 22/12/2026).
 //
 //   - 'seal':   lo que está en claro, o cifrado con la clave ANTERIOR, queda
 //               cifrado con la actual. Es la conversión y también el último
@@ -59,6 +60,24 @@ export const PHASE_A_FIELDS: readonly Field[] = [
   { name: 'ChatbotBooking.serviceName', table: 'chatbot_booking', column: 'service_name', kind: 'text' },
   { name: 'ChatbotBooking.customerName', table: 'chatbot_booking', column: 'customer_name', kind: 'text' },
 ];
+
+/** Fase B: llamadas, notas de voz, villas, cartera y peticiones de ayuda. */
+export const PHASE_B_FIELDS: readonly Field[] = [
+  { name: 'CallEvent.transcript', table: 'CallEvent', column: 'transcript', kind: 'text' },
+  { name: 'JobCaptureDraft.transcript', table: 'JobCaptureDraft', column: 'transcript', kind: 'text' },
+  { name: 'JobCaptureDraft.extracted', table: 'JobCaptureDraft', column: 'extracted', kind: 'json' },
+  { name: 'Job.rawCapture', table: 'Job', column: 'raw_capture', kind: 'text' },
+  { name: 'ServiceQuote.description', table: 'ServiceQuote', column: 'description', kind: 'text' },
+  { name: 'ServiceQuote.rawCapture', table: 'ServiceQuote', column: 'raw_capture', kind: 'text' },
+  { name: 'RecallDigest.rawResponse', table: 'RecallDigest', column: 'raw_response', kind: 'text' },
+  { name: 'VillaBookingRequest.message', table: 'villa_booking_request', column: 'message', kind: 'text' },
+  { name: 'CarteraEnquiry.payload', table: 'cartera_enquiry', column: 'payload', kind: 'json' },
+  { name: 'SupportRequest.subject', table: 'SupportRequest', column: 'subject', kind: 'text' },
+  { name: 'SupportRequest.message', table: 'SupportRequest', column: 'message', kind: 'text' },
+];
+
+/** Todo lo que se cifra. La conversión y el recuento recorren esta lista. */
+export const PERSONAL_TEXT_FIELDS: readonly Field[] = [...PHASE_A_FIELDS, ...PHASE_B_FIELDS];
 
 export interface FieldCount {
   /** Recuento al acabar (en dryRun, el de ahora). */
@@ -167,7 +186,7 @@ export async function convertPersonalTexts(prisma: PrismaClient, options: Conver
   const fields: Record<string, FieldCount> = {};
   let done = true;
 
-  outer: for (const field of PHASE_A_FIELDS) {
+  outer: for (const field of PERSONAL_TEXT_FIELDS) {
     const count: FieldCount = { plain: 0, sealed: {}, empty: 0, unreadable: 0, converted: 0, conflicts: 0 };
     fields[field.name] = count;
     const table = Prisma.raw(`"${field.table}"`);

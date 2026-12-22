@@ -14,7 +14,7 @@ import {
   classify,
   ConversionRefusedError,
   convertPersonalTexts,
-  PHASE_A_FIELDS,
+  PERSONAL_TEXT_FIELDS,
 } from '@/lib/personal-text-conversion';
 import { openJson, openText, personalTextKeyStatus, sealedKeyId, sealJson, sealText } from '@/lib/personal-text-crypto';
 
@@ -72,6 +72,14 @@ function seed(): Store {
     },
     ChannelWebhookDelivery: { w1: { payload: JSON.stringify({ summary: 'hola' }) }, w2: { payload: '{}' } },
     chatbot_booking: { b1: { service_name: 'Limpieza', customer_name: 'Ana' } },
+    CallEvent: { e1: { transcript: 'Llamo por la caldera' }, e2: { transcript: null } },
+    JobCaptureDraft: { j1: { transcript: 'Termo cambiado', extracted: JSON.stringify({ amount: 340 }) } },
+    Job: { k1: { raw_capture: 'Termo cambiado' } },
+    ServiceQuote: { q1: { description: 'Cambiar el termo', raw_capture: null } },
+    RecallDigest: { r1: { raw_response: 'el 1 y el 3' } },
+    villa_booking_request: { v1: { message: 'Llegamos tarde' }, v2: { message: null } },
+    cartera_enquiry: { p1: { payload: JSON.stringify({ mode: 'presencial' }) }, p2: { payload: '{}' } },
+    SupportRequest: { s1: { subject: 'Horario', message: 'Mi paciente Marta…' } },
   };
 }
 
@@ -99,8 +107,8 @@ describe('classify', () => {
     expect(classify('json', JSON.stringify(sealJson(TURNS)))).toMatchObject({ kind: 'sealed' });
   });
 
-  it('cubre los ocho campos de la fase A', () => {
-    expect(PHASE_A_FIELDS.map((f) => f.name)).toEqual([
+  it('cubre los ocho campos de la fase A y los once de la fase B', () => {
+    expect(PERSONAL_TEXT_FIELDS.map((f) => f.name)).toEqual([
       'ChatbotConversation.transcript',
       'ConversationDigest.summaryText',
       'ConversationDigest.highlights',
@@ -109,6 +117,17 @@ describe('classify', () => {
       'ChannelWebhookDelivery.payload',
       'ChatbotBooking.serviceName',
       'ChatbotBooking.customerName',
+      'CallEvent.transcript',
+      'JobCaptureDraft.transcript',
+      'JobCaptureDraft.extracted',
+      'Job.rawCapture',
+      'ServiceQuote.description',
+      'ServiceQuote.rawCapture',
+      'RecallDigest.rawResponse',
+      'VillaBookingRequest.message',
+      'CarteraEnquiry.payload',
+      'SupportRequest.subject',
+      'SupportRequest.message',
     ]);
   });
 });
@@ -143,6 +162,14 @@ describe('cifrar lo guardado', () => {
     expect(openText(store.chatbot_booking.b1.customer_name as string)).toBe('Ana');
     expect(openJson(JSON.parse(store.ConversationDigest.d1.highlights as string))).toEqual(['Ana']);
     for (const f of Object.values(r.fields)) expect(f.plain).toBe(0);
+    // Fase B
+    expect(openText(store.CallEvent.e1.transcript as string)).toBe('Llamo por la caldera');
+    expect(store.CallEvent.e2.transcript).toBeNull();
+    expect(openJson(JSON.parse(store.JobCaptureDraft.j1.extracted as string))).toEqual({ amount: 340 });
+    expect(openJson(JSON.parse(store.cartera_enquiry.p1.payload as string))).toEqual({ mode: 'presencial' });
+    expect(store.cartera_enquiry.p2.payload).toBe('{}');
+    expect(openText(store.SupportRequest.s1.message as string)).toBe('Mi paciente Marta…');
+    expect(r.fields['VillaBookingRequest.message']).toMatchObject({ converted: 1, empty: 1 });
   });
 
   it('una segunda pasada no cambia nada', async () => {

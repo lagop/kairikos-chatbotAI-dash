@@ -19,7 +19,7 @@ import { listCancellableBookings } from '@/lib/chatbot-booking-cancel';
 import { conversationPages } from '@/lib/chatbot-export';
 import { loadLeadsForExport } from '@/lib/lead-export';
 import { applyLeadEnrichment } from '@/lib/leads';
-import { sealJson, sealText, UNREADABLE_TEXT } from '@/lib/personal-text-crypto';
+import { sealJson, sealText, UNREADABLE_TEXT, isSealed, openText } from '@/lib/personal-text-crypto';
 import { listDigestCalls } from '@/lib/recall-digest';
 import { callPages } from '@/lib/recall-export';
 import { resolveDraftWithReply } from '@/lib/recall-voice-capture';
@@ -165,7 +165,11 @@ describe('lo que lee para volver a guardar', () => {
     const prisma = db({ jobCaptureDraft: { findFirst: async () => draft, update }, job: { create } });
     const confirm = () => resolveDraftWithReply(prisma, { subscriptionId: 's', text: 'sí', now: NOW });
     expect(await confirm()).toMatchObject({ status: 'created' });
-    expect(create.mock.calls[0][0].data).toMatchObject({ serviceType: 'Caldera', rawCapture: 'He revisado la caldera' });
+    const { data } = create.mock.calls[0][0];
+    expect(data).toMatchObject({ serviceType: 'Caldera' });
+    // Desde la PR 6 también se guarda cifrado.
+    expect(isSealed(data.rawCapture)).toBe(true);
+    expect(openText(data.rawCapture as string)).toBe('He revisado la caldera');
     create.mockClear();
     update.mockClear();
     loseKey();

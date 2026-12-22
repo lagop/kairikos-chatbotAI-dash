@@ -45,6 +45,7 @@ import { createHome, saveHome } from '@/lib/cartera/homes';
 import { purgeOldEnquiries } from '@/lib/cartera/enquiries';
 import { sweepCartera } from '@/lib/cartera/publish';
 import { ENQUIRIES_PER_HOUR, KIND_LABELS, SAVED_EMAILS_PER_DAY, enquirySchema, retentionCutoff } from '@/lib/cartera/enquiry-rules';
+import { isSealed, openJson } from '@/lib/personal-text-crypto';
 
 const ACTOR = 'client:client-1';
 const DAY = 24 * 60 * 60 * 1000;
@@ -479,5 +480,23 @@ describe('prueba de cierre: los siete formularios de la web llegan a la pestaña
     expect(state.sent.filter((m) => m.to[0] === 'agencia@example.com')).toHaveLength(7);
     expect(state.sent.filter((m) => m.to[0] === 'comprador@example.com')).toHaveLength(1);
     expect(f.leads).toHaveLength(7);
+  });
+});
+
+describe('consultas de la cartera — cifrado al guardar (PR 6)', () => {
+  beforeEach(() => {
+    vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_KEY', 'a1'.repeat(32));
+    vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_WRITES', 'on');
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('la consulta se guarda cifrada; el correo a la agencia y la pantalla la llevan en claro', async () => {
+    const { token } = await siteWithHomes();
+    expect((await post(token, WEB_BODIES.visit)).status).toBe(201);
+    const stored = f.enquiries[0].payload;
+    expect(isSealed(stored)).toBe(true);
+    expect(openJson(stored as never)).toMatchObject({ mode: 'presencial', situation: 'contado' });
+    expect(JSON.stringify(state.sent)).not.toContain('kte1:');
+    expect(state.sent.length).toBeGreaterThan(0);
   });
 });

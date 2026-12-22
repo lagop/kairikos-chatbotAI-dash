@@ -206,6 +206,11 @@ async function handleHelpRequest(req: NextRequest): Promise<NextResponse> {
     );
   }
 
+  // Esta fila solo sirve para no mandar dos correos el mismo día. Desde el
+  // 22/12/2026 (PR 6 del cifrado) no guarda una segunda copia de lo que
+  // escribió el cliente: eso está, cifrado, en SupportRequest.
+  const storedSubject = `[Kairikos] Ayuda solicitada: ${clientDisplayName}`;
+  const storedContext = JSON.stringify({ supportRequestId: supportRequest.id });
   const row = await prisma.operatorNotification.upsert({
     where: {
       clientId_kind_day: {
@@ -218,14 +223,14 @@ async function handleHelpRequest(req: NextRequest): Promise<NextResponse> {
       clientId: client.id,
       kind: HELP_REQUEST_KIND,
       day,
-      subject: fullSubject,
-      context: JSON.stringify({ subject, message }),
+      subject: storedSubject,
+      context: storedContext,
       resendMessageId: sent.messageId,
       sentAt: new Date(),
     },
     update: {
-      subject: fullSubject,
-      context: JSON.stringify({ subject, message }),
+      subject: storedSubject,
+      context: storedContext,
       sentAt: new Date(),
     },
     select: { id: true, sentAt: true, resendMessageId: true },
