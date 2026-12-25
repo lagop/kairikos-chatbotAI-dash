@@ -5,6 +5,8 @@ import { SITE_TEMPLATE_PARTS, renderSiteFiles, type SiteTemplatePart, type SiteT
 import { validateSiteTemplate } from '@/lib/site-template-validate';
 import { SAMPLE_RENDER_CONTEXT, SITE_CONTENT_SAMPLES, sectorSamples } from '@/lib/site-content-samples';
 import { templateIconIds } from '@/lib/web-draft-design';
+import { templateAudience } from '@/lib/site-template-structure';
+import { incluirArchivos } from '../../scripts/plantilla-archivos';
 
 // Las plantillas escritas a mano (portal/plantillas/, scripts/plantilla-a-mano.ts)
 // tienen que pasar el mismo validador que las de la IA, también después de
@@ -23,7 +25,7 @@ function load(name: string): SiteTemplateSource {
   // La declaración de estilo (site-style.ts) va en plantilla.json y la
   // valida validateSiteTemplate con lo demás.
   const meta = JSON.parse(readFileSync(join(DIR, name, 'plantilla.json'), 'utf8')) as { estilo?: SiteTemplateSource['estilo'] };
-  return { marco: read('marco'), secciones, estilo: meta.estilo ?? null };
+  return { marco: incluirArchivos(read('marco'), join(DIR, name)), secciones, estilo: meta.estilo ?? null };
 }
 
 const names = readdirSync(DIR).filter((n) => existsSync(join(DIR, n, 'plantilla.json')));
@@ -69,7 +71,7 @@ describe('plantillas escritas a mano', () => {
       // 30/10/2026 — el laboratorio la enseña con el texto de su sector: los
       // iconos de ese texto (un diente en salud) tienen que existir en ella.
       it('pinta los contenidos de muestra de su sector con iconos que tiene', () => {
-        const { samples, context } = sectorSamples(String(meta.sector));
+        const { samples, context } = sectorSamples(templateAudience(meta.estructura) ?? String(meta.sector));
         const icons = templateIconIds(template.marco);
         for (const sample of Object.values(samples)) {
           const home = renderSiteFiles(template, sample, context).find((f) => f.path === 'index.html')?.content.toString('utf8') ?? '';

@@ -1,3 +1,4 @@
+import { contenidoPanaderia } from './site-bakery';
 import { defaultHomePage, emptySiteTitles, SITE_TITLED_SECTIONS, type SiteContent } from './site-content';
 import type { SiteRenderContext } from './site-template';
 import { renderCitasHtml, renderResenasHtml, SAMPLE_DRAFT_MARKUP } from './site-draft-markup';
@@ -1081,15 +1082,151 @@ const PROFESSIONAL_RENDER_CONTEXT: SiteRenderContext = {
   ]),
 };
 
+// 24/12/2026 — panadería: la muestra de la plantilla Hogaza, que está reservada a
+// ellas (site-template-structure.ts, soloPara). El contenido es el de su landing.
+const panaderiaBase = contenidoPanaderia('Las Eras');
+const panaderiaNormal: SiteContent = {
+  ...panaderiaBase,
+  // Sin marcas, como la verá publicada: las de ejemplo ya las mide la
+  // exagerada, y así se compara con la landing original.
+  ejemplos: [],
+  datos: {
+    ...panaderiaBase.datos,
+    obrador: { calle: '', amasa: 'Lucía', hornea: 'Andrés', desde: '2016' },
+    whatsapp: '600 000 000',
+    horario: [
+      { dias: 'Martes a sábado', horas: '07:30 a 20:00' },
+      { dias: 'Domingo', horas: '08:00 a 14:00' },
+      { dias: 'Lunes', horas: 'descansamos' },
+    ],
+  },
+  legal: { titular: 'Panadería Ejemplo S.L.', nif: 'B00000000', domicilio: 'Calle del Horno, 12, Las Eras', email: 'hola@panaderia-ejemplo.invalid', registro: '' },
+  blog: {
+    titulo: 'Blog',
+    intro: 'Lo que pasa en el obrador: harinas, hornadas y recetas con pan de ayer.',
+    entradas: [
+      {
+        ...normal.blog.entradas[0],
+        slug: 'como-guardar-el-pan',
+        titulo: '¿Cómo se guarda una hogaza para que dure?',
+        extracto: 'Ni en la nevera ni en plástico: lo que hacemos nosotros en casa.',
+        texto: 'Una hogaza de masa madre aguanta varios días.\n\n## Lo que funciona\n\n- En una bolsa de tela\n- Con el corte hacia abajo\n- En rebanadas, al congelador\n\nSi tienes dudas, [escríbenos](mailto:hola@panaderia-ejemplo.invalid).',
+      },
+      {
+        ...normal.blog.entradas[1],
+        slug: 'que-es-la-masa-madre',
+        titulo: '¿Qué es la masa madre?',
+        texto: 'Harina, agua y tiempo.\n\nSe alimenta cada día, y cada obrador tiene la suya.',
+      },
+    ],
+  },
+};
+
+const panaderiaExagerado: SiteContent = {
+  ...foodExagerado,
+  datos: {
+    ...foodExagerado.datos,
+    titular: 'Pan de masa madre de fermentación lenta, bollería artesana y encargos para toda la isla',
+    subtitulo: repeat('Harina ecológica de molino de piedra, fermentación de dos días y horneado sobre solera,', 3).slice(0, 220),
+    llamada_accion: 'Encarga ahora tu pan de mañana y recógelo recién hecho sin esperar la cola del sábado',
+    antetitulo: 'Panadería, bollería y obrador artesano de masa madre · Telde'.slice(0, 60),
+    lema: repeat('Pan y bollería de obrador propio, hechos cada madrugada', 3).slice(0, 120),
+    capitulos: Array.from({ length: 3 }, (_, i) => ({
+      rotulo: 'La fermentación lenta de cuarenta y ocho',
+      titulo: 'Una corteza gruesa y crujiente que protege la miga y la mantiene tierna varios días',
+      texto: i === 1 ? 'Corto.' : repeat('Cada pieza reposa en frío dos noches antes de entrar al horno de solera.', 5).slice(0, 300),
+    })),
+    encargo: {
+      nota: repeat('Pagas al recoger, en efectivo o con tarjeta, sin adelantar nada', 3).slice(0, 160),
+      condiciones: repeat('Puedes cancelar o cambiar tu encargo hasta las ocho de la tarde del día anterior', 3).slice(0, 200),
+      recogidas: Array.from({ length: 8 }, () => ({ texto: 'Mañana por la tarde, de cinco a ocho, en la tienda de Telde' })),
+    },
+    sellos: Array.from({ length: 6 }, (_, i) => ({ texto: i % 2 ? 'Hecho a mano' : 'Harina ecológica de molino de piedra de productores cercanos' })),
+    servicios: foodExagerado.datos.servicios.map((s, i) => ({
+      ...s,
+      nombre: i % 3 === 0 ? 'Hogaza grande de trigo, centeno y espelta con semillas tostadas en casa' : `Pan número ${i + 1}`,
+      icono: ['hogaza', '', 'croissant', 'reloj'][i % 4],
+    })),
+  },
+  bloques: [
+    ...foodExagerado.bloques.filter((b) => b.id !== 'video-vimeo'),
+    {
+      ...panaderiaBase.bloques[0],
+      titulo: 'Ocho hornadas al día, desde la madrugada hasta la tarde, todos los días del año',
+      texto: repeat('Ven a la hora de tu hornada y llévatelo todavía tibio.', 5),
+      hornadas: {
+        filas: Array.from({ length: 8 }, (_, i) => ({ hora: i % 2 ? '06:30' : 'De 06:30 a 07:15', productos: i % 2 ? 'Barras' : 'Hogazas de masa madre, barras rústicas, panes de semillas y bollería de mantequilla recién hecha' })),
+        nota: repeat('Los fines de semana se agota pronto: reserva el tuyo', 4).slice(0, 160),
+      },
+    },
+  ],
+};
+// Las hornadas ocupan el sitio del segundo vídeo: el tope son doce bloques por
+// web y con uno ya se mide.
+panaderiaExagerado.paginas = foodExagerado.paginas.map((p) => ({
+  ...p,
+  secciones: p.secciones.map((s) => (s.tipo === 'bloque' && s.id === 'video-vimeo' ? { tipo: 'bloque' as const, id: 'hornadas' } : s)),
+}));
+panaderiaExagerado.ejemplos = foodExagerado.ejemplos.filter((e) => !e.startsWith('bloques.video-vimeo.')).concat('bloques.hornadas.titulo', 'capitulos.0.texto', 'encargo.nota');
+
+const panaderiaMinimo: SiteContent = {
+  ...minimoDe(panaderiaNormal),
+  ejemplos: ['cifras.0.valor', 'servicios.0.precio'],
+  bloques: [],
+};
+panaderiaMinimo.paginas = panaderiaNormal.paginas.map((p) => ({ ...p, secciones: p.secciones.filter((s) => s.tipo !== 'bloque') }));
+panaderiaMinimo.datos = { ...panaderiaMinimo.datos, antetitulo: '', lema: '', sellos: [], capitulos: panaderiaNormal.datos.capitulos?.slice(0, 1), encargo: undefined, whatsapp: '' };
+
+const PANADERIA_RENDER_CONTEXT: SiteRenderContext = {
+  ...SAMPLE_RENDER_CONTEXT,
+  negocio: { ...SAMPLE_RENDER_CONTEXT.negocio, nombre: 'Masa Lenta', telefono: '600 000 000', direccion: 'Calle del Horno, 12 · Las Eras' },
+  citasHtml: null,
+  resenasHtml: renderResenasHtml([
+    { ref: 'a', rating: 5, text: 'La hogaza aguanta toda la semana y el viernes sigue estando buena. No he vuelto a comprar pan de molde.', translated: false, author: 'Cliente A.', authorUri: null, relativeTime: 'Hace un mes' },
+    { ref: 'b', rating: 5, text: 'Encargo por la noche y a las ocho menos cuarto paso a por la bolsa de camino al trabajo. Dos minutos.', translated: false, author: 'Cliente B.', authorUri: null, relativeTime: 'Hace 2 meses' },
+    { ref: 'c', rating: 5, text: 'El croissant cruje de verdad. Mis hijos ya distinguen los de aquí de los del súper.', translated: false, author: 'Clienta C.', authorUri: null, relativeTime: 'Hace 3 meses' },
+  ]),
+};
+
+// La vista «normal» enseña la landing tal como la pasó Orlando, con sus tres
+// reseñas de ejemplo y su etiqueta: es la plantilla sin negocio. Con uno
+// asignado salen las suyas de Google o no sale la sección (web-draft-design.ts,
+// website-build.ts): estas no llegan ahí. Las otras dos muestras llevan el
+// marcado real de Google, para que el laboratorio lo siga midiendo.
+const resenaEjemplo = (texto: string, autor: string, donde: string) =>
+  `<figure class="resena"><span class="resena-ejemplo">Reseña de ejemplo</span><blockquote><p>${texto}</p></blockquote><figcaption><strong>${autor}</strong> · ${donde}</figcaption></figure>`;
+
+const PANADERIA_ORIGINAL_CONTEXT: SiteRenderContext = {
+  ...PANADERIA_RENDER_CONTEXT,
+  negocio: { ...PANADERIA_RENDER_CONTEXT.negocio, valoracion: null, numResenas: null },
+  atribucionGoogleHtml: null,
+  resenasHtml: [
+    resenaEjemplo('La hogaza aguanta toda la semana y el viernes sigue estando buena. No he vuelto a comprar pan de molde.', 'Marta R.', 'Google'),
+    resenaEjemplo('Encargo por la noche y a las ocho menos cuarto paso a por la bolsa de camino al trabajo. Dos minutos.', 'Javier P.', 'Google'),
+    resenaEjemplo('El croissant cruje de verdad. Mis hijos ya distinguen los de aquí de los del súper.', 'Elena G.', 'Instagram'),
+  ].join('\n'),
+};
+
+/** La foto de muestra de un oficio con plantilla reservada: con la del sector,
+ *  «El obrador» enseñaba un restaurante. */
+export const AUDIENCE_SAMPLE_PHOTO: Readonly<Record<string, string>> = Object.freeze({ panaderia: '/web-draft/restauracion/obrador-5.jpg' });
+
 const BY_SECTOR: Readonly<Record<string, { samples: Record<SiteContentSampleName, SiteContent>; context: SiteRenderContext }>> = {
   health: { samples: { normal: healthNormal, exagerado: healthExagerado, minimo: healthMinimo }, context: HEALTH_RENDER_CONTEXT },
   beauty: { samples: { normal: beautyNormal, exagerado: beautyExagerado, minimo: minimoDe(beautyNormal) }, context: BEAUTY_RENDER_CONTEXT },
   food: { samples: { normal: foodNormal, exagerado: foodExagerado, minimo: minimoDe(foodNormal) }, context: FOOD_RENDER_CONTEXT },
+  panaderia: { samples: { normal: panaderiaNormal, exagerado: panaderiaExagerado, minimo: panaderiaMinimo }, context: PANADERIA_RENDER_CONTEXT },
   professional: { samples: { normal: professionalNormal, exagerado: professionalExagerado, minimo: minimoDe(professionalNormal) }, context: PROFESSIONAL_RENDER_CONTEXT },
 };
 
 /** Los contenidos de muestra y el contexto con los que se ve una plantilla de
- *  ese sector. Un sector sin muestra propia usa la de oficios. */
+ *  ese sector, o de ese oficio si está reservada a uno ('panaderia'). Un sector sin muestra propia usa la de oficios. */
 export function sectorSamples(sector: string | null | undefined): { samples: Record<SiteContentSampleName, SiteContent>; context: SiteRenderContext } {
   return (sector && BY_SECTOR[sector]) || { samples: SITE_CONTENT_SAMPLES, context: SAMPLE_RENDER_CONTEXT };
+}
+
+/** El contexto con el que se ve cada muestra. Solo cambia en la «normal» de un
+ *  oficio cuya landing original traía reseñas de ejemplo. */
+export function sampleContext(sector: string | null | undefined, sample: SiteContentSampleName): SiteRenderContext {
+  return sector === 'panaderia' && sample === 'normal' ? PANADERIA_ORIGINAL_CONTEXT : sectorSamples(sector).context;
 }

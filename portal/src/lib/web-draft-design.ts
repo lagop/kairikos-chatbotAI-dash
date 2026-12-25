@@ -8,6 +8,7 @@ import { renderSitePage, sectionHasContent, type SiteRenderContext, type SiteTem
 import { alternarVariantes } from './site-section-variants';
 import { pickSiteTemplateForSector } from './site-template-jobs';
 import { withSectorExamples } from './site-sector-blocks';
+import { audienceMatches, contenidoPanaderia } from './site-bakery';
 import { editorStyleOptions, parseTemplateStyle } from './site-style';
 import { conEstructura, parseTemplateStructure, type SiteTemplateStructure } from './site-template-structure';
 import type { WebDraftCopy } from './web-draft-ai';
@@ -99,7 +100,7 @@ async function loadTemplate(prisma: PrismaClient, id: string): Promise<(SiteTemp
  *
  * `templateId` fija la plantilla en vez de dejar que la elija el sector
  * (convertir un borrador antiguo a una concreta): tiene que estar aprobada y
- * ser de su sector, o devuelve null.
+ * ser de su sector (y de su oficio, si está reservada), o devuelve null.
  */
 export async function designForDraft(
   prisma: PrismaClient,
@@ -107,12 +108,20 @@ export async function designForDraft(
 ): Promise<{ content: SiteContent; templateId: string; expanded: boolean } | null> {
   try {
     const sector = input.themeKey.split('-')[0];
+    const negocio = { businessName: input.businessName, primaryType: input.primaryType };
     const picked = input.templateId
       ? await prisma.siteTemplate.findFirst({ where: { id: input.templateId, sector, estado: 'aprobada' }, select: { id: true } })
-      : await pickSiteTemplateForSector(prisma, sector, { exceptDraftLeadId: input.leadId });
+      : await pickSiteTemplateForSector(prisma, sector, { exceptDraftLeadId: input.leadId, negocio });
     if (!picked) return null;
     const template = await loadTemplate(prisma, picked.id);
     if (!template) return null;
+    // 24/12/2026 — reservada a un oficio (hoy, Hogaza a las panaderías): solo si
+    // lo es, y con el contenido de su landing, sin IA (site-bakery.ts).
+    const audience = template.estructura?.soloPara ?? null;
+    if (!audienceMatches(audience, negocio)) return null;
+    if (audience === 'panaderia') {
+      return { content: conEstructura(contenidoPanaderia(input.city), template.estructura!), templateId: picked.id, expanded: true };
+    }
     const iconIds = templateIconIds(template.marco);
     const estilo = editorStyleOptions(template.estilo ?? null);
     const expanded = await expandDraftToSiteContent({

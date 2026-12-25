@@ -1,3 +1,4 @@
+import { textoObrador } from './site-bakery';
 import {
   SITE_BLOCK_TYPES,
   SITE_SECTION_TYPES,
@@ -506,6 +507,14 @@ const MENU_LABELS: Partial<Record<SiteSectionType, string>> = {
 };
 export const MENU_MAX_LINKS = 5;
 
+/** 24/12/2026 — una plantilla puede decidir su menú de una página: las
+ *  secciones que llevan data-k-menu="Nuestros panes" en su marcado son las que
+ *  salen, con ese texto y en el orden de la página. Es lo que hacía falta para
+ *  que una landing convertida conserve el suyo («Nuestros panes · Cómo
+ *  encargar · Horario y tienda») y no uno genérico. Sin ninguna marcada, el de
+ *  siempre. Con varias páginas manda siempre la lista de páginas. */
+const MENU_ATTR_RE = /\sdata-k-menu="([^"]+)"/;
+
 type View = Record<string, unknown>;
 
 function phoneHref(phone: string | null): string | null {
@@ -563,7 +572,7 @@ function buildView(content: SiteContent, ctx: SiteRenderContext, base: string): 
     // 03/11/2026 — para que una plantilla pinte el plano con tiempos solo si
     // el negocio los ha escrito (Circuito).
     zona: { ...d.zona, con_tiempos: d.zona.lugares.some((l) => l.tiempo) },
-    sobre_html: renderSiteMarkdown(d.sobre),
+    sobre_html: renderSiteMarkdown(textoObrador(d, ctx.negocio.direccion)),
     faq: d.faq.map((f) => ({ ...f, respuesta_html: renderSiteMarkdown(f.respuesta) })),
     nombre: ctx.negocio.nombre,
     telefono: ctx.negocio.telefono ?? '',
@@ -756,7 +765,7 @@ type MenuLink = { titulo: string; href: string; actual: boolean };
 export function buildMenu(
   content: SiteContent,
   page: Pick<SitePage, 'ruta'>,
-  homeRendered: Pick<RenderedSection, 'kind' | 'tipo' | 'anchor'>[],
+  homeRendered: (Pick<RenderedSection, 'kind' | 'tipo' | 'anchor'> & { html?: string })[],
 ): MenuLink[] {
   const { base } = pageFile(page.ruta);
   const blog: MenuLink[] = publishedEntries(content).length
@@ -773,6 +782,11 @@ export function buildMenu(
     const contactLast = Boolean(last?.secciones.some((s) => s.tipo === 'contacto' && !s.oculta));
     return blog.length && contactLast ? [...pages.slice(0, -1), ...blog, pages[pages.length - 1]] : [...pages, ...blog];
   }
+  const propias = homeRendered.flatMap((r) => {
+    const titulo = r.html?.match(MENU_ATTR_RE)?.[1];
+    return titulo ? [{ titulo, href: `${base}#${r.anchor}`, actual: false }] : [];
+  });
+  if (propias.length) return [...propias.slice(0, MENU_MAX_LINKS - blog.length), ...blog];
   const present = new Set(homeRendered.filter((r) => r.kind === 'section').map((r) => r.tipo));
   const links = (Object.keys(MENU_LABELS) as SiteSectionType[])
     .filter((tipo) => present.has(tipo))
@@ -878,7 +892,10 @@ function renderBlogPart(template: SiteTemplateSource, part: (typeof SITE_BLOG_PA
  *  Circuito, como la landing). El buzón sigue aceptando solo nombre, contacto
  *  y mensaje, así que los demás viajan delante del mensaje, una línea cada
  *  uno con su data-k-etiqueta (o su name): «Zona: Chamberí». Los vacíos no
- *  se mandan. */
+ *  se mandan.
+ *
+ *  24/12/2026 — la nota puede traer su propio aviso de recibido en
+ *  data-k-enviado, para las plantillas que tutean. */
 function formScript(action: string, phone: string | null, href: string | null): string {
   const fallback =
     phone && href
@@ -913,7 +930,7 @@ function formScript(action: string, phone: string | null, href: string | null): 
         .then(function (res) {
           if (!res.ok) throw new Error("bad_status");
           form.reset();
-          note.textContent = "Recibido. Le respondemos enseguida.";
+          note.textContent = note.getAttribute("data-k-enviado") || "Recibido. Le respondemos enseguida.";
         })
         .catch(function () { note.innerHTML = ${JSON.stringify(fallback)}; });
     });
@@ -1036,9 +1053,32 @@ export function renderSitePage(
     html = replaceGoogleFontFamilies(html, estilo.familias);
   }
   if (ctx.edicion) html = html.replace(/<head>/i, `<head>\n${EDIT_MODE_HEAD}`);
+  if (!ctx.borrador) html = templateAssetsToSite(html, base);
   // Tipografías desde la propia web, nunca desde Google (site-fonts.ts). El
   // borrador lo sirve siempre el portal; la web publicada lleva su copia.
   return localizeGoogleFonts(html, ctx.borrador ? '/' : base);
+}
+
+/** 24/12/2026 — los archivos PROPIOS de una plantilla: los que son parte del
+ *  diseño y no del negocio (los 48 fotogramas de la hogaza de
+ *  plantillas/restauracion-hogaza y la letra de sus titulares). Viven en public/web-draft/plantillas/<carpeta>/ y
+ *  la plantilla las cita por esa ruta, que es la que sirve el portal en los
+ *  borradores y en el laboratorio. En la web publicada viajan con ella
+ *  (website-build.ts): no le pide nada al portal. */
+const TEMPLATE_ASSET_RE = /\/web-draft\/plantillas\/([a-z0-9-]+)\/([a-z0-9-]+\.(?:webp|jpg|png|svg|woff2))/g;
+
+function templateAssetsToSite(html: string, base: string): string {
+  return html.replace(TEMPLATE_ASSET_RE, (_m, dir: string, file: string) => `${base}assets/plantilla/${dir}/${file}`);
+}
+
+/** Las que cita una plantilla: de dónde se leen (dentro de public/) y dónde
+ *  quedan en la web. */
+export function templateAssets(template: SiteTemplateSource): { source: string; path: string }[] {
+  const found = new Map<string, string>();
+  for (const part of [template.marco, ...Object.values(template.secciones)]) {
+    for (const m of (part ?? '').matchAll(TEMPLATE_ASSET_RE)) found.set(m[0], `assets/plantilla/${m[1]}/${m[2]}`);
+  }
+  return Array.from(found, ([source, path]) => ({ source, path }));
 }
 
 export interface SiteFile {

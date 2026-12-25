@@ -1,0 +1,29 @@
+<section class="encargo" id="{{ancla}}" data-k-menu="Horario y tienda"><div class="ancho">
+<div class="encargo-datos">
+<h2 class="rv" data-k-titulo-seccion>Mañana desayunas pan recién hecho.</h2>
+<p class="encargo-lead">Déjanos tu nombre y un teléfono. Te confirmamos el encargo{{#whatsapp_href}} por <a data-k-whatsapp class="navlink" href="{{whatsapp_href}}" target="_blank" rel="noopener">WhatsApp</a>{{/whatsapp_href}} y lo apartamos para ti.</p>
+<div class="cesta" id="cesta" hidden>
+<div class="cesta-cabeza"><span>Tu encargo · <b id="cestaCuenta"></b> <span id="cestaPiezas"></span></span><a class="navlink" href="#servicios">Añadir más</a></div>
+<p class="cesta-vacia" id="cestaVacia">Todavía no has añadido nada. Elige tus panes y aquí verás el total.</p>
+<div class="cesta-lineas" id="cestaLineas" aria-live="polite"></div>
+<div class="cesta-total" id="cestaTotal" hidden><span>Total al recoger</span><b id="cestaSuma"></b></div>
+</div>
+<div class="visita">
+{{#horario.length}}<div><h3>Horario</h3>{{#horario}}<p>{{dias}}: {{horas}}</p>{{/horario}}</div>{{/horario.length}}
+<div><h3>{{#direccion}}Dónde estamos{{/direccion}}{{^direccion}}Contacto{{/direccion}}</h3>
+{{#direccion}}<p>{{direccion}}</p>{{/direccion}}
+{{#telefono_href}}<p><a style="text-decoration:none" href="tel:{{telefono_href}}">{{telefono}}</a></p>{{/telefono_href}}
+{{#maps_url}}<p><a class="navlink" href="{{maps_url}}">Cómo llegar</a></p>{{/maps_url}}</div>
+</div>
+</div>
+<form id="kairikos-form" class="rv pedido" method="post" novalidate{{#formulario.muestra}} data-muestra{{/formulario.muestra}}>
+<div class="campo"><label for="kf-name">Nombre</label><input id="kf-name" name="name" type="text" maxlength="200" autocomplete="name" placeholder="Como quieres que lo marquemos"></div>
+<div class="campo"><label for="kf-contact">Teléfono</label><input id="kf-contact" name="contact" type="tel" maxlength="200" autocomplete="tel" required placeholder="Para confirmarte{{#whatsapp_href}} por WhatsApp{{/whatsapp_href}}{{^whatsapp_href}} el encargo{{/whatsapp_href}}"></div>
+{{#encargo.recogidas.length}}<div class="campo"><label for="kf-recogida">Hora de recogida</label><select id="kf-recogida" name="recogida" data-k-etiqueta="Recogida">{{#encargo.recogidas}}<option>{{texto}}</option>{{/encargo.recogidas}}</select></div>{{/encargo.recogidas.length}}
+<div class="campo" id="campoMensaje"><label for="kf-message">Qué te apartamos</label><textarea id="kf-message" name="message" rows="4" maxlength="2000"></textarea></div>
+<button class="btn" type="submit"{{#formulario.muestra}} disabled{{/formulario.muestra}}>Apartar mi pan para mañana</button>
+<p class="aviso-mal" id="pedidoError" role="alert" hidden></p>
+<p class="aviso-bien" id="kairikos-form-note" role="status" data-k-enviado="Recibido. Te confirmamos el encargo enseguida." hidden></p>
+{{#encargo.condiciones}}<p class="pedido-letra">{{encargo.condiciones}}</p>{{/encargo.condiciones}}
+</form>
+</div></section>

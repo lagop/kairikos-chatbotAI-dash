@@ -1,0 +1,15 @@
+<section class="panes" id="{{ancla}}" data-k-menu="Nuestros panes">
+<div class="panes-cabeza">
+<div><h2 class="rv t2" data-k-titulo-seccion>Lo que más vuela del mostrador</h2>
+<p class="rv">Añade lo que quieras a tu encargo. Lo apartamos con tu nombre y te espera recién hecho.</p></div>
+<a class="navlink" href="#contacto">Ver la carta completa en tienda</a>
+</div>
+<div class="stag panes-lista">{{#servicios}}<article class="card rv pan" data-pan>
+<div class="pan-dibujo t-{{icono}}"><svg aria-hidden="true" width="190" height="130"><use href="#i-{{#icono}}{{icono}}{{/icono}}{{^icono}}hogaza{{/icono}}"></use></svg></div>
+<div class="pan-cuerpo">
+<div class="pan-linea"><h3>{{nombre}}</h3>{{#precio}}<span class="pan-precio">{{precio}}</span>{{/precio}}</div>
+<p class="pan-texto">{{descripcion}}</p>
+<div class="pan-pie">{{#precio_nota}}<span class="pan-nota">{{precio_nota}}</span>{{/precio_nota}}<button class="btn" type="button" data-anadir hidden>Añadir</button></div>
+</div>
+</article>{{/servicios}}</div>
+</section>

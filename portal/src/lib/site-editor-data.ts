@@ -35,7 +35,7 @@ export async function loadSiteEditorData(
  *  los usa, y así nadie rellena unas acreditaciones que su web no saca. La
  *  palabra resaltada del titular y la nota del precio no están: las pinta el
  *  motor (o todas las plantillas) y salen siempre. */
-export type SiteEditorExtraField = 'sellos' | 'guardia' | 'proceso.icono' | 'zona.tiempo';
+export type SiteEditorExtraField = 'sellos' | 'guardia' | 'proceso.icono' | 'zona.tiempo' | 'antetitulo' | 'lema' | 'capitulos' | 'encargo';
 
 /** ¿Nombra la plantilla ese campo en una etiqueta ({{x}}, {{#x}}, {{^x}}, {{{x}}})? */
 const usa = (src: string, campo: string) => new RegExp(`\\{\\{[#^{]?\\s*${campo}\\b`).test(src);
@@ -51,5 +51,7 @@ export function templateExtraFields(tpl: SiteTemplateSource): SiteEditorExtraFie
   if (usa(todo, 'guardia')) campos.push('guardia');
   if (usa(proceso, 'icono')) campos.push('proceso.icono');
   if (usa(todo, 'zona\\.con_tiempos') || usa(todo, 'tiempo')) campos.push('zona.tiempo');
+  // 24/12/2026 — los de la landing de panadería (Hogaza).
+  for (const campo of ['antetitulo', 'lema', 'capitulos', 'encargo'] as const) if (usa(todo, campo)) campos.push(campo);
   return campos;
 }

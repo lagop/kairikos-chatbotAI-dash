@@ -96,6 +96,9 @@ export const SITE_LIMITS = {
   bloquePlazos: 8,
   bloqueSituaciones: 4,
   sellos: 6,
+  capitulos: 3,
+  recogidas: 8,
+  bloqueHornadas: 8,
   paginas: 20,
   seccionesPorPagina: 30,
   entradas: 200,
@@ -259,6 +262,14 @@ const blockSchema = z.object({
         .optional(),
     })
     .default({ filas: [], nota: '' }),
+  /** 24/12/2026 — Hornadas: a qué hora sale cada cosa del horno, de la landing
+   *  de panadería. Opcional en el tipo: los bloques guardados antes no lo traen. */
+  hornadas: z
+    .object({
+      filas: z.array(z.object({ hora: text(20).min(1), productos: text(160).min(1) })).max(SITE_LIMITS.bloqueHornadas).default([]),
+      nota: optionalText(160),
+    })
+    .optional(),
   /** Tanda 3 (28/10/2026) — el enlace a un vídeo de YouTube o Vimeo. La
    *  portada propia, si la hay, va en `foto`. */
   video: optionalText(300).refine((u) => u === '' || parseVideoUrl(u) !== null, 'invalid_video_url'),
@@ -365,6 +376,32 @@ const datosSchema = z.object({
    *  «Seguro de responsabilidad civil»). Los escribe el cliente; la IA no
    *  los propone, porque solo él puede afirmarlos. */
   sellos: z.array(z.object({ texto: text(60).min(1) })).max(SITE_LIMITS.sellos).optional(),
+  /** 24/12/2026 — los de la landing de panadería (plantillas/restauracion-hogaza),
+   *  opcionales como los anteriores. `antetitulo` va encima del titular
+   *  («Panadería de masa madre · Las Eras») y `lema`, en el pie. */
+  antetitulo: extraText(60),
+  lema: extraText(120),
+  /** La historia que se cuenta al bajar por la portada, mientras la hogaza
+   *  gira y se abre: «La corteza», «El greñado», «La miga». */
+  capitulos: z
+    .array(z.object({ rotulo: optionalText(40), titulo: text(90).min(1), texto: optionalText(300) }))
+    .max(SITE_LIMITS.capitulos)
+    .optional(),
+  /** Las condiciones de los encargos: la nota bajo los botones de la portada,
+   *  la letra pequeña del formulario y las horas de recogida que se ofrecen.
+   *  Son promesas del negocio: las escribe él. */
+  encargo: z
+    .object({
+      nota: optionalText(160),
+      condiciones: optionalText(200),
+      recogidas: z.array(z.object({ texto: text(60).min(1) })).max(SITE_LIMITS.recogidas).default([]),
+    })
+    .optional(),
+  /** Los datos que rellenan los huecos {calle}, {amasa}, {hornea} y {desde}
+   *  de `sobre` (site-bakery.ts, textoObrador). Vacíos, sale algo neutro. */
+  obrador: z
+    .object({ calle: optionalText(80), amasa: optionalText(40), hornea: optionalText(40), desde: optionalText(20) })
+    .optional(),
   servicios: z
     .array(
       z.object({

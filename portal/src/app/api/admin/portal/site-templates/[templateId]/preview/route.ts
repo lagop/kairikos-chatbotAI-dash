@@ -1,13 +1,13 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { authenticateAdminRequest } from '@/lib/operator-session';
-import { sectorSamples, SITE_CONTENT_SAMPLES, type SiteContentSampleName } from '@/lib/site-content-samples';
+import { AUDIENCE_SAMPLE_PHOTO, sampleContext, sectorSamples, SITE_CONTENT_SAMPLES, type SiteContentSampleName } from '@/lib/site-content-samples';
 import { renderSiteFiles, type SiteTemplatePart, type SiteTemplateSource } from '@/lib/site-template';
 import type { SiteContent } from '@/lib/site-content';
 import { SITE_TEMPLATE_BASE } from '@/lib/site-template-base';
 import { parseTemplateStyle } from '@/lib/site-style';
 import { SITE_VARIANT_SETS, withVariantSet } from '@/lib/site-section-variants';
-import { conEstructura, parseTemplateStructure, type SiteTemplateStructure } from '@/lib/site-template-structure';
+import { conEstructura, parseTemplateStructure, templateAudience, type SiteTemplateStructure } from '@/lib/site-template-structure';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -54,7 +54,10 @@ export async function GET(req: NextRequest, props: { params: Promise<{ templateI
     if (row.sector && ['beauty', 'trades', 'health', 'food', 'professional'].includes(row.sector)) foto = `/web-draft/${row.sector}.jpg`;
     // 30/10/2026 — y con el texto de su sector (sectorSamples): una de salud
     // con «Fontanería Ejemplo» no se podía juzgar.
-    sector = row.sector;
+    // 24/12/2026 — o de su oficio, si está reservada: Hogaza con el menú de un
+    // restaurante no se puede juzgar.
+    sector = templateAudience(row.estructura) ?? row.sector;
+    foto = AUDIENCE_SAMPLE_PHOTO[sector ?? ''] ?? foto;
     template = { marco: row.marco, secciones: row.secciones as Partial<Record<SiteTemplatePart, string>>, estilo: parseTemplateStyle(row.estilo) };
     estructura = parseTemplateStructure(row.estructura);
   }
@@ -84,7 +87,7 @@ export async function GET(req: NextRequest, props: { params: Promise<{ templateI
   let html: string;
   try {
     const files = renderSiteFiles(template, content, {
-      ...muestra.context,
+      ...sampleContext(sector, sample),
       fotos: { portada: foto, equipo: null, trabajo: null },
     });
     const file = files.find((f) => f.path === (pagina ? `${pagina}/index.html` : 'index.html'));

@@ -29,7 +29,8 @@ import { renderSiteMarkdown } from './site-markdown';
 // Tanda 2 (28/10/2026): pestañas, comparativa, trayectoria y marcas.
 // Tanda 3 (28/10/2026): vídeo que no carga nada de fuera hasta que se pulsa.
 // 02/11/2026: plazos (los tiempos de respuesta de la landing de electricidad).
-export const SITE_RICH_BLOCK_TYPES = ['galeria', 'antes_despues', 'catalogo', 'pestanas', 'comparativa', 'trayectoria', 'marcas', 'video', 'plazos'] as const;
+// 24/12/2026: hornadas (la tarjeta «Hornadas de hoy» de la landing de panadería).
+export const SITE_RICH_BLOCK_TYPES = ['galeria', 'antes_despues', 'catalogo', 'pestanas', 'comparativa', 'trayectoria', 'marcas', 'video', 'plazos', 'hornadas'] as const;
 export type SiteRichBlockType = (typeof SITE_RICH_BLOCK_TYPES)[number];
 
 /**
@@ -64,6 +65,7 @@ export interface RichBlockInput {
   comparativa: { columnas: string[]; destacada: number; filas: { concepto: string; valores: string[] }[] };
   hitos: { fecha: string; titulo: string; texto: string }[];
   plazos: { filas: { concepto: string; plazo: string }[]; nota: string; situaciones?: { titulo: string; texto: string; icono: string }[] };
+  hornadas?: { filas: { hora: string; productos: string }[]; nota: string };
   /** El enlace al vídeo (YouTube o Vimeo); `foto`, la portada propia. */
   video: string;
   foto: string;
@@ -132,6 +134,7 @@ export function richBlockHasContent(b: RichBlockInput): boolean {
   if (b.tipo === 'comparativa') return b.comparativa.columnas.length > 0 && b.comparativa.filas.length > 0;
   if (b.tipo === 'trayectoria') return b.hitos.length > 0;
   if (b.tipo === 'plazos') return b.plazos.filas.length > 0;
+  if (b.tipo === 'hornadas') return (b.hornadas?.filas.length ?? 0) > 0;
   if (b.tipo === 'video') return parseVideoUrl(b.video) !== null;
   return b.fotos.some((f) => f.foto);
 }
@@ -259,6 +262,18 @@ function renderPlazos(b: RichBlockInput): string {
   return `<div class="k-plazos-panel"><ul class="k-plazos-lista">${filas}</ul>${b.plazos.nota ? `<p class="k-plazos-nota">${esc(b.plazos.nota)}</p>` : ''}</div>`;
 }
 
+/** Hornadas: la tarjeta con la hora de cada hornada y lo que sale. */
+function renderHornadas(b: RichBlockInput): string {
+  const filas = (b.hornadas?.filas ?? [])
+    .map((f) => `<li class="k-hornada"><span class="k-hornada-hora">${esc(f.hora)}</span><span class="k-hornada-que">${esc(f.productos)}</span></li>`)
+    .join('');
+  return (
+    '<div class="k-hornadas-tarjeta"><div class="k-hornadas-cabeza"><h3>Hornadas de hoy</h3>' +
+    '<svg aria-hidden="true" width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg></div>' +
+    `<ul class="k-hornadas-lista">${filas}</ul>${b.hornadas?.nota ? `<p class="k-hornadas-nota">${esc(b.hornadas.nota)}</p>` : ''}</div>`
+  );
+}
+
 /** Marcas y certificados. Con más de cuatro, pasan en cinta (la segunda copia
  *  es solo para que el bucle no tenga salto, y se oculta a los lectores). */
 function renderMarcas(b: RichBlockInput, src: (p: string) => string, foto: FotoAttr): string {
@@ -304,7 +319,7 @@ export function renderRichBlock(b: RichBlockInput, base: string, ejemplo = false
   // Plazos: el título y el texto a un lado y la tarjeta al otro, como en la
   // landing de la que sale.
   const cuerpo =
-    b.tipo === 'plazos'
+    b.tipo === 'plazos' || b.tipo === 'hornadas'
       ? `<div class="k-plazos-rejilla"><div class="k-plazos-cabeza">${head(b)}${renderPlazosSituaciones(b)}</div>${richBlockBody(b, base, edicion, variante)}</div>`
       : `${head(b)}${richBlockBody(b, base, edicion, variante)}`;
   return (
@@ -409,6 +424,7 @@ function richBlockBody(b: RichBlockInput, base: string, edicion: boolean, varian
   if (b.tipo === 'marcas') return renderMarcas(b, src, foto);
   if (b.tipo === 'video') return renderVideo(b, src, foto);
   if (b.tipo === 'plazos') return renderPlazos(b);
+  if (b.tipo === 'hornadas') return renderHornadas(b);
 
   // Catálogo
   const cats = [...new Map(b.productos.filter((p) => p.categoria).map((p) => [slug(p.categoria), p.categoria])).entries()];
@@ -593,6 +609,17 @@ export const BLOQUES_CSS = `<style id="bloques-kairikos">
 .k-plazo-barra>span{display:block;height:100%;width:var(--k-plazo,100%);border-radius:inherit;background:var(--k-acento,#222);transform-origin:left;transition:transform 1.1s cubic-bezier(.3,.7,.2,1)}
 .k-js-plazos .k-plazos-panel:not(.k-visto) .k-plazo-barra>span{transform:scaleX(0)}
 .k-plazos-nota{margin:1.5rem 0 0;padding-top:1rem;border-top:1px solid var(--k-borde,rgba(127,127,127,.25));font-size:.85rem;color:var(--k-suave,inherit);overflow-wrap:anywhere}
+/* 24/12/2026 — hornadas. */
+.k-hornadas-tarjeta{min-width:0;padding:clamp(1.25rem,3vw,2rem);border-radius:var(--k-radio,8px);background:var(--k-superficie,#fff);border:1px solid var(--k-borde,rgba(127,127,127,.25))}
+.k-hornadas-cabeza{display:flex;align-items:center;justify-content:space-between;gap:.75rem}
+.k-hornadas-cabeza h3{margin:0;min-width:0}
+.k-hornadas-cabeza svg{flex:none;color:var(--k-acento-texto,var(--k-acento,inherit))}
+.k-hornadas-lista{list-style:none;margin:1.25rem 0 0;padding:0}
+.k-hornada{display:flex;justify-content:space-between;gap:1rem;margin:0;padding:.85rem 0;border-top:1px solid var(--k-borde,rgba(127,127,127,.25))}
+.k-hornada:last-child{border-bottom:1px solid var(--k-borde,rgba(127,127,127,.25))}
+.k-hornada-hora{flex:none;max-width:40%;font-weight:700;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.k-hornada-que{min-width:0;text-align:right;overflow-wrap:anywhere}
+.k-hornadas-nota{margin:1.25rem 0 0;font-size:.9rem;overflow-wrap:anywhere}
 .k-marcas:where(div){overflow:hidden}
 .k-marcas-pista{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:1.5rem 3rem}
 .k-marcas-pista li{display:flex;flex-direction:column;align-items:center;gap:.4rem;min-width:0}
