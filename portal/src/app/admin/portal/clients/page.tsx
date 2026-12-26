@@ -93,7 +93,21 @@ export default async function AdminClientsPage(
                 {clients.map((c) => (
                   <tr key={c.id} className="border-t border-kairikos-border/60" data-testid="client-row">
                     <td className="px-4 py-3 align-middle">
-                      <div className="font-semibold">{c.companyName}</div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold">{c.companyName}</span>
+                        {/* 26/12/2026 — sale del interruptor «Cuenta interna» de la
+                            ficha, que cubre las demos Y nuestras cuentas propias. Por
+                            eso no dice «Demo» a secas: la nuestra no lo es. */}
+                        {c.isInternal ? (
+                          <span
+                            className="pill-warning"
+                            title="Cuenta nuestra (demo, pruebas o interna), no un cliente que paga. Se cambia en su ficha, en «Cuenta interna»."
+                            data-testid="client-internal-badge"
+                          >
+                            Demo / interna
+                          </span>
+                        ) : null}
+                      </div>
                       <div className="text-xs text-kairikos-muted">/{c.slug}</div>
                     </td>
                     <td className="px-4 py-3 align-middle" data-testid="client-email">
