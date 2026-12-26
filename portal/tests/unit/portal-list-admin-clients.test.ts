@@ -109,6 +109,16 @@ describe('listAdminClients (KAIA-13702, prisma read when DB configured)', () => 
     });
   });
 
+  it('pide y devuelve isInternal, que marca las demos en la lista', async () => {
+    findMany.mockResolvedValueOnce([
+      { ...STAGING_CLINICA_DENTAL_ORLY, isInternal: true },
+      { ...STAGING_BRISA_BEACH, isInternal: false },
+    ]);
+    const result = await listAdminClients();
+    expect(result.map((c) => c.isInternal)).toEqual([true, false]);
+    expect(findMany.mock.calls[0][0].select.isInternal).toBe(true);
+  });
+
   it('queries Prisma with orderBy createdAt desc to mirror the operator landing page', async () => {
     await listAdminClients();
     expect(findMany).toHaveBeenCalledTimes(1);
