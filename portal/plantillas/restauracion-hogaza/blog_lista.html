@@ -1,0 +1,4 @@
+<section id="{{ancla}}">
+<div class="cabecera"><div class="ancho"><p class="sobretitulo">{{nombre}}</p><h1>{{blog.titulo}}</h1>{{#blog.intro}}<p>{{blog.intro}}</p>{{/blog.intro}}</div></div>
+<div class="ancho"><div class="stag entradas">{{#entradas}}<article class="card rv entrada">{{#foto}}<img src="{{foto}}" alt="{{foto_alt}}" loading="lazy">{{/foto}}{{^foto}}<div class="entrada-dibujo"><svg aria-hidden="true" width="190" height="130"><use href="#i-hogaza"></use></svg></div>{{/foto}}<div class="entrada-cuerpo"><time datetime="{{fecha_iso}}">{{fecha}}</time><h2><a href="{{href}}">{{titulo}}</a></h2>{{#extracto}}<p>{{extracto}}</p>{{/extracto}}</div></article>{{/entradas}}</div></div>
+</section>

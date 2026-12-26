@@ -145,7 +145,7 @@ export interface SiteContentEditorProps {
   iconSymbols?: IconSymbol[];
   /** 03/11/2026 — los campos que solo pinta su plantilla (lib/site-editor-data.ts,
    *  templateExtraFields): sin ellos en la lista, no salen en el formulario. */
-  campos?: ('sellos' | 'guardia' | 'proceso.icono' | 'zona.tiempo')[];
+  campos?: ('sellos' | 'guardia' | 'proceso.icono' | 'zona.tiempo' | 'antetitulo' | 'lema' | 'capitulos' | 'encargo' | 'sobre.cifras')[];
   /** Entrega 6: la versión cargada, para que un «Guardar» no pise lo que
    *  el SEO haya publicado mientras tanto (el servidor responde 409). */
   updatedAt?: string;
@@ -188,14 +188,15 @@ const BLOCK_LABEL: Record<SiteBlock['tipo'], string> = {
   marcas: 'Marcas y certificados',
   video: 'Vídeo',
   plazos: 'Plazos de respuesta',
+  hornadas: 'Hornadas del día',
 };
 
 /** Qué rutas de datos de ejemplo pertenecen a cada sección. */
 const SECTION_PATHS: Record<SiteSectionType, string[]> = {
-  portada: ['titular', 'subtitulo', 'whatsapp', 'sellos'],
+  portada: ['titular', 'subtitulo', 'whatsapp', 'sellos', 'antetitulo', 'capitulos', 'encargo.nota'],
   cifras: ['cifras'],
   servicios: ['servicios', 'guardia'],
-  sobre: ['sobre'],
+  sobre: ['sobre', 'obrador'],
   proceso: ['proceso'],
   garantias: ['garantias'],
   precios: ['precios'],
@@ -203,7 +204,7 @@ const SECTION_PATHS: Record<SiteSectionType, string[]> = {
   faq: ['faq'],
   zona: ['zona'],
   llamada: ['llamada_accion'],
-  contacto: ['horario', 'guardia'],
+  contacto: ['horario', 'guardia', 'encargo.condiciones', 'encargo.recogidas', 'lema'],
 };
 
 const ERRORS: Record<string, string> = {
@@ -235,12 +236,15 @@ function refKey(ref: SiteSectionRef): string {
   return ref.tipo === 'bloque' ? `bloques.${ref.id}` : ref.tipo;
 }
 
-function pathsFor(ref: SiteSectionRef): string[] {
-  return ref.tipo === 'bloque' ? [`bloques.${ref.id}`] : SECTION_PATHS[ref.tipo];
+/** `cifrasEnSobre`: la web no tiene sección de cifras y su plantilla las pinta
+ *  en «Quiénes somos», así que se revisan ahí. */
+function pathsFor(ref: SiteSectionRef, cifrasEnSobre: boolean): string[] {
+  if (ref.tipo === 'bloque') return [`bloques.${ref.id}`];
+  return ref.tipo === 'sobre' && cifrasEnSobre ? [...SECTION_PATHS.sobre, ...SECTION_PATHS.cifras] : SECTION_PATHS[ref.tipo];
 }
 
-function pendingIn(content: SiteContent, ref: SiteSectionRef): number {
-  const prefixes = pathsFor(ref);
+function pendingIn(content: SiteContent, ref: SiteSectionRef, cifrasEnSobre: boolean): number {
+  const prefixes = pathsFor(ref, cifrasEnSobre);
   return content.ejemplos.filter((e) => prefixes.some((p) => e === p || e.startsWith(`${p}.`))).length;
 }
 
@@ -268,6 +272,16 @@ const FIELD_MAX: [RegExp, number][] = [
   [/^titular_resalte$/, 40],
   [/^guardia$/, 40],
   [/^sellos\.\d+\.texto$/, 60],
+  [/^antetitulo$/, 60],
+  [/^lema$/, 120],
+  [/^capitulos\.\d+\.rotulo$/, 40],
+  [/^capitulos\.\d+\.titulo$/, 90],
+  [/^capitulos\.\d+\.texto$/, 300],
+  [/^obrador\.calle$/, 80],
+  [/^obrador\.(amasa|hornea)$/, 40],
+  [/^obrador\.desde$/, 20],
+  [/^encargo\.nota$/, 160],
+  [/^encargo\.condiciones$/, 200],
   [/\.precio_nota$/, 40],
   [/^zona\.lugares\.\d+\.tiempo$/, 30],
   [/\.icono$/, 40],
@@ -327,6 +341,7 @@ function variantOptions(ref: SiteSectionRef, blockTipo: string | undefined): rea
 export function SiteContentEditor(props: SiteContentEditorProps) {
   const router = useRouter();
   const [content, setContent] = useState<SiteContent>(props.initialContent);
+  const cifrasEnSobre = (props.campos?.includes('sobre.cifras') ?? false) && !content.paginas.some((p) => p.secciones.some((s) => s.tipo === 'cifras'));
   const [phone, setPhone] = useState(props.phone ?? '');
   const [address, setAddress] = useState(props.address ?? '');
   const [dirty, setDirty] = useState(false);
@@ -522,10 +537,10 @@ export function SiteContentEditor(props: SiteContentEditorProps) {
 
   const pendingSections = useMemo(() => {
     const labels = content.paginas.flatMap((p) =>
-      p.secciones.filter((r) => !r.oculta && pendingIn(content, r) > 0).map((r) => (r.tipo === 'bloque' ? 'un bloque' : SECTION_LABEL[r.tipo])),
+      p.secciones.filter((r) => !r.oculta && pendingIn(content, r, cifrasEnSobre) > 0).map((r) => (r.tipo === 'bloque' ? 'un bloque' : SECTION_LABEL[r.tipo])),
     );
     return [...new Set(labels)];
-  }, [content]);
+  }, [content, cifrasEnSobre]);
 
   function addPage() {
     const titulo = newPageTitle.trim().slice(0, 30);
@@ -671,7 +686,7 @@ export function SiteContentEditor(props: SiteContentEditorProps) {
   }
 
   function confirmSection(ref: SiteSectionRef) {
-    const prefixes = pathsFor(ref);
+    const prefixes = pathsFor(ref, cifrasEnSobre);
     update((d) => {
       d.ejemplos = d.ejemplos.filter((e) => !prefixes.some((p) => e === p || e.startsWith(`${p}.`)));
       if (!d.seccionesConfirmadas.includes(refKey(ref))) d.seccionesConfirmadas.push(refKey(ref));
@@ -692,7 +707,7 @@ export function SiteContentEditor(props: SiteContentEditorProps) {
       let n = d.bloques.length + 1;
       while (d.bloques.some((b) => b.id === `bloque-${n}`)) n++;
       const id = `bloque-${n}`;
-      d.bloques.push({ id, tipo: newBlock, titulo: '', texto: '', foto: '', fotoAlt: '', items: newBlock === 'lista' ? [{ texto: '', icono: '' }] : [], fotos: newBlock === 'antes_despues' ? [{ foto: '', alt: '', texto: 'Antes' }, { foto: '', alt: '', texto: 'Después' }] : [], productos: [], pestanas: [], comparativa: { columnas: [], destacada: -1, filas: [] }, hitos: [], plazos: { filas: [], nota: '' }, video: '' });
+      d.bloques.push({ id, tipo: newBlock, titulo: '', texto: '', foto: '', fotoAlt: '', items: newBlock === 'lista' ? [{ texto: '', icono: '' }] : [], fotos: newBlock === 'antes_despues' ? [{ foto: '', alt: '', texto: 'Antes' }, { foto: '', alt: '', texto: 'Después' }] : [], productos: [], pestanas: [], comparativa: { columnas: [], destacada: -1, filas: [] }, hitos: [], plazos: { filas: [], nota: '' }, ...(newBlock === 'hornadas' ? { hornadas: { filas: [], nota: '' } } : {}), video: '' });
       const list = d.paginas[pageIndex].secciones;
       const contacto = list.findIndex((s) => s.tipo === 'contacto');
       list.splice(contacto >= 0 ? contacto : list.length, 0, { tipo: 'bloque', id });
@@ -792,7 +807,7 @@ export function SiteContentEditor(props: SiteContentEditorProps) {
         </div>
       ))}
       {items.length < max ? (
-        <button type="button" className="btn-ghost text-sm" onClick={() => update((d) => void (listAt(d, path) ? listAt(d, path).push({ ...empty }) : ((d.datos as unknown as Record<string, unknown>)[path] = [{ ...empty }])))}>
+        <button type="button" className="btn-ghost text-sm" onClick={() => update((d) => pushIn(d, path, { ...empty }))}>
           + Añadir
         </button>
       ) : null}
@@ -867,6 +882,9 @@ export function SiteContentEditor(props: SiteContentEditorProps) {
           {b.tipo === 'plazos' ? (
             <DeadlinesEditor value={b.plazos} iconIds={props.iconIds} icons={props.iconSymbols} onChange={(plazos) => update((d) => void ((d.bloques.find((x) => x.id === b.id) as SiteBlock).plazos = plazos))} />
           ) : null}
+          {b.tipo === 'hornadas' ? (
+            <BatchesEditor value={b.hornadas ?? { filas: [], nota: '' }} onChange={(hornadas) => update((d) => void ((d.bloques.find((x) => x.id === b.id) as SiteBlock).hornadas = hornadas))} />
+          ) : null}
           {b.tipo === 'galeria' || b.tipo === 'antes_despues' || b.tipo === 'marcas' ? (
             <RichPhotosEditor
               apiBase={props.apiBase}
@@ -889,11 +907,13 @@ export function SiteContentEditor(props: SiteContentEditorProps) {
       );
     }
     const tipo = ref.tipo;
+    const cifrasEditor = listEditor('cifras', d.cifras, [{ key: 'valor', label: 'Cifra', max: 30 }, { key: 'etiqueta', label: 'Qué es', max: 90 }], { valor: '', etiqueta: '' }, 4);
     const fields = (() => {
       switch (ref.tipo) {
         case 'portada':
           return (
             <div className="space-y-3">
+              {props.campos?.includes('antetitulo') ? text('Línea de encima del titular (qué sois y dónde)', 'antetitulo', d.antetitulo ?? '', 60) : null}
               {text('Titular', 'titular', d.titular, 90)}
               {/* 03/11/2026 — como «se lo arreglamos hoy» en la landing de Circuito. */}
               {text('Palabras del titular que destacan en otro color (opcional; escríbelas tal cual salen en el titular)', 'titular_resalte', d.titular_resalte ?? '', 40)}
@@ -901,6 +921,14 @@ export function SiteContentEditor(props: SiteContentEditorProps) {
               {text('Texto del botón de llamar', 'llamada_accion', d.llamada_accion, 90)}
               {/* 02/11/2026 — el número lo escribe el cliente: el de Google no dice si tiene WhatsApp. */}
               {text('WhatsApp, si atendéis por ahí (sale un botón para escribiros; vacío, sin botón)', 'whatsapp', d.whatsapp ?? '', 30)}
+              {props.campos?.includes('encargo') ? text('Nota bajo los botones (cómo se paga, por ejemplo)', 'encargo.nota', d.encargo?.nota ?? '', 160) : null}
+              {/* 24/12/2026 — la historia de la portada de Hogaza. */}
+              {props.campos?.includes('capitulos') ? (
+                <div className="space-y-2">
+                  <p className="text-xs font-medium">La historia de la portada: lo que se va leyendo al bajar, mientras la hogaza gira y se abre (hasta tres partes)</p>
+                  {listEditor('capitulos', d.capitulos ?? [], [{ key: 'rotulo', label: 'De qué va', max: 40, placeholder: 'La corteza' }, { key: 'titulo', label: 'Título', max: 90 }, { key: 'texto', label: 'Texto', kind: 'textarea', max: 300 }], { rotulo: '', titulo: '', texto: '' }, 3)}
+                </div>
+              ) : null}
               {props.campos?.includes('sellos') ? (
                 <div className="space-y-2">
                   <p className="text-xs font-medium">Acreditaciones y sellos (salen en la cinta bajo la portada; vacío, tus servicios)</p>
@@ -912,11 +940,34 @@ export function SiteContentEditor(props: SiteContentEditorProps) {
         case 'llamada':
           return text('Frase de la llamada final', 'llamada_accion', d.llamada_accion, 90);
         case 'sobre':
-          return text('Quiénes sois (puedes usar **negrita**, listas con «- » y enlaces)', 'sobre', d.sobre, 1200, 'textarea');
+          return (
+            <>
+              {text('Quiénes sois (puedes usar **negrita**, listas con «- » y enlaces)', 'sobre', d.sobre, 1200, 'textarea')}
+              {/* 24/12/2026 — los huecos del obrador (site-bakery.ts), mientras
+                  el texto los tenga: si lo escribe entero a su manera, sobran. */}
+              {/\{(calle|amasa|hornea|desde)\}/.test(d.sobre) ? (
+                <div className="space-y-3">
+                  <p className="text-xs text-kairikos-muted">
+                    Donde el texto pone {'{amasa}'}, {'{hornea}'}, {'{calle}'} o {'{desde}'}, tu web enseña lo que escribas aquí. Si dejas uno vacío, sale algo neutro («Uno amasa, otro hornea»).
+                  </p>
+                  {/\{amasa\}/.test(d.sobre) ? text('Quién amasa', 'obrador.amasa', d.obrador?.amasa ?? '', 40) : null}
+                  {/\{hornea\}/.test(d.sobre) ? text('Quién hornea', 'obrador.hornea', d.obrador?.hornea ?? '', 40) : null}
+                  {/\{calle\}/.test(d.sobre) ? text('Dónde está el obrador, como en «la calle del Horno» (vacío, sale la calle de tu dirección)', 'obrador.calle', d.obrador?.calle ?? '', 80) : null}
+                  {/\{desde\}/.test(d.sobre) ? text('Año en que empezasteis la masa madre', 'obrador.desde', d.obrador?.desde ?? '', 20) : null}
+                </div>
+              ) : null}
+              {cifrasEnSobre ? (
+                <div className="space-y-2">
+                  <p className="text-xs font-medium">Cifras que salen junto al texto (hasta cuatro)</p>
+                  {cifrasEditor}
+                </div>
+              ) : null}
+            </>
+          );
         case 'servicios':
           return listEditor('servicios', d.servicios, [{ key: 'nombre', label: 'Servicio', max: 80 }, { key: 'descripcion', label: 'Descripción', kind: 'textarea', max: 300 }, { key: 'icono', label: 'Icono', kind: 'icon', max: 40 }, { key: 'precio', label: 'Precio (opcional)', max: 40, placeholder: 'Desde 45 €' }, { key: 'precio_nota', label: 'Qué cubre ese precio (opcional)', max: 40, placeholder: 'vivienda de 2 hab.' }], { nombre: '', descripcion: '', icono: '', precio: '', precio_nota: '' }, 12);
         case 'cifras':
-          return listEditor('cifras', d.cifras, [{ key: 'valor', label: 'Cifra', max: 30 }, { key: 'etiqueta', label: 'Qué es', max: 90 }], { valor: '', etiqueta: '' }, 4);
+          return cifrasEditor;
         case 'proceso':
           return listEditor(
             'proceso',
@@ -948,6 +999,16 @@ export function SiteContentEditor(props: SiteContentEditorProps) {
             <div className="space-y-3">
               {listEditor('horario', d.horario, [{ key: 'dias', label: 'Días', max: 40 }, { key: 'horas', label: 'Horas', max: 60 }], { dias: '', horas: '' }, 7)}
               {props.campos?.includes('guardia') ? text('Horario de urgencias, si es otro (sale en la tarjeta de urgencias; p. ej. «24 h / 7 días»)', 'guardia', d.guardia ?? '', 40) : null}
+              {props.campos?.includes('encargo') ? (
+                <>
+                  <div className="space-y-2">
+                    <p className="text-xs font-medium">Horas de recogida que se pueden elegir en el encargo (vacío, no se pregunta)</p>
+                    {listEditor('encargo.recogidas', d.encargo?.recogidas ?? [], [{ key: 'texto', label: 'Hora de recogida', max: 60, placeholder: 'Mañana, de 09:00 a 12:00' }], { texto: '' }, 8)}
+                  </div>
+                  {text('Condiciones del encargo (letra pequeña del formulario)', 'encargo.condiciones', d.encargo?.condiciones ?? '', 200)}
+                </>
+              ) : null}
+              {props.campos?.includes('lema') ? text('Frase del pie de la web', 'lema', d.lema ?? '', 120) : null}
             </div>
           );
         case 'opiniones':
@@ -1247,7 +1308,7 @@ export function SiteContentEditor(props: SiteContentEditorProps) {
           {page.secciones.length === 0 ? <p className="card text-sm text-kairikos-muted">Esta página está vacía: añádele secciones o bloques aquí debajo.</p> : null}
           <ol className="space-y-2">
             {page.secciones.map((ref, i) => {
-              const examples = pendingIn(content, ref);
+              const examples = pendingIn(content, ref, cifrasEnSobre);
               const block = ref.tipo === 'bloque' ? content.bloques.find((b) => b.id === ref.id) : null;
               const label = ref.tipo === 'bloque' ? `${block ? BLOCK_LABEL[block.tipo] : 'Bloque'}${block?.titulo ? `: ${block.titulo}` : ''}` : SECTION_LABEL[ref.tipo];
               return (
@@ -2036,6 +2097,41 @@ function DeadlinesEditor({
   );
 }
 
+/** 24/12/2026 — las hornadas del día (hasta 8): a qué hora y qué sale. */
+function BatchesEditor({ value, onChange }: { value: NonNullable<SiteBlock['hornadas']>; onChange: (h: NonNullable<SiteBlock['hornadas']>) => void }) {
+  const { filas } = value;
+  const set = (i: number, patch: Partial<(typeof filas)[number]>) => onChange({ ...value, filas: filas.map((f, j) => (j === i ? { ...f, ...patch } : f)) });
+  return (
+    <div className="space-y-3">
+      <p className="text-xs text-kairikos-muted">A qué hora sale cada hornada y qué lleva. Tu web lo enseña en una tarjeta, en este orden.</p>
+      {filas.map((f, i) => (
+        <div key={i} className="grid gap-2 rounded-lg border border-kairikos-border p-3 sm:grid-cols-[8rem_1fr]">
+          <label className="block text-xs font-medium">
+            Hora
+            <input className="input mt-1 w-full" maxLength={20} placeholder="06:30" value={f.hora} onChange={(e) => set(i, { hora: e.target.value })} />
+          </label>
+          <label className="block text-xs font-medium">
+            Qué sale
+            <input className="input mt-1 w-full" maxLength={160} placeholder="Hogaza de masa madre, barra rústica" value={f.productos} onChange={(e) => set(i, { productos: e.target.value })} />
+          </label>
+          <button type="button" className="btn-ghost justify-self-start text-xs text-kairikos-danger" onClick={() => onChange({ ...value, filas: filas.filter((_, j) => j !== i) })}>
+            Quitar
+          </button>
+        </div>
+      ))}
+      {filas.length < 8 ? (
+        <button type="button" className="btn-ghost text-sm" onClick={() => onChange({ ...value, filas: [...filas, { hora: '', productos: '' }] })}>
+          + Añadir hornada
+        </button>
+      ) : null}
+      <label className="block text-xs font-medium">
+        Nota al pie (opcional)
+        <input className="input mt-1 w-full" maxLength={160} placeholder="Los fines de semana se agota pronto." value={value.nota} onChange={(e) => onChange({ ...value, nota: e.target.value })} />
+      </label>
+    </div>
+  );
+}
+
 /** Los modelos de un catálogo (hasta 24). Con dos categorías o más, la web
  *  enseña filtros. */
 function CatalogEditor({ apiBase, productos, onChange }: { apiBase: string; productos: SiteBlock['productos']; onChange: (p: SiteBlock['productos']) => void }) {
@@ -2316,6 +2412,20 @@ function removeIn(d: SiteContent, path: string, index: number) {
       const m = e.startsWith(`${path}.`) ? e.slice(path.length + 1).match(/^(\d+)(.*)$/) : null;
       return m && Number(m[1]) > index ? `${path}.${Number(m[1]) - 1}${m[2]}` : e;
     });
+}
+
+/** Añade un elemento, creando la lista (y lo que la contenga: encargo.recogidas)
+ *  si el contenido se guardó antes de que existiera. */
+function pushIn(d: SiteContent, path: string, item: Record<string, string>) {
+  const list = listAt(d, path);
+  if (list) {
+    list.push(item);
+    return;
+  }
+  const parts = path.split('.');
+  let target = d.datos as unknown as Record<string, unknown>;
+  for (const p of parts.slice(0, -1)) target = (target[p] ??= {}) as Record<string, unknown>;
+  target[parts[parts.length - 1]] = [item];
 }
 
 function swapIn(d: SiteContent, path: string, a: number, b: number) {

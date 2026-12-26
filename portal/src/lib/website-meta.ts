@@ -1,3 +1,4 @@
+import { textoObrador } from './site-bakery';
 import type { SiteContent, SiteSectionType } from './site-content';
 
 // =============================================================================
@@ -16,7 +17,7 @@ function sectionText(tipo: SiteSectionType, d: SiteContent['datos']): string {
     case 'servicios':
       return `Servicios: ${d.servicios.map((s) => (s.descripcion ? `${s.nombre} (${s.descripcion})` : s.nombre)).join('; ')}`;
     case 'sobre':
-      return `Quiénes somos: ${plain(d.sobre).slice(0, 400)}`;
+      return `Quiénes somos: ${plain(textoObrador(d, null)).slice(0, 400)}`;
     case 'proceso':
       return `Cómo trabajan: ${d.proceso.map((p) => p.titulo).join('; ')}`;
     case 'garantias':

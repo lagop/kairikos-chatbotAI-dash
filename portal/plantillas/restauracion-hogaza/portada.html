@@ -1,0 +1,80 @@
+<section class="portada" id="{{ancla}}">
+<div id="top"><div id="stage">
+<canvas id="heroFx" aria-hidden="true"></canvas>
+<canvas id="loafSeq" aria-hidden="true"></canvas>
+<canvas id="loaf" aria-hidden="true"></canvas>
+<div id="seq" aria-hidden="true">
+<img alt="" loading="eager" decoding="async" src="/web-draft/plantillas/hogaza/f00.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f01.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f02.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f03.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f04.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f05.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f06.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f07.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f08.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f09.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f10.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f11.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f12.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f13.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f14.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f15.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f16.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f17.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f18.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f19.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f20.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f21.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f22.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f23.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f24.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f25.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f26.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f27.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f28.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f29.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f30.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f31.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f32.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f33.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f34.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f35.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f36.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f37.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f38.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f39.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f40.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f41.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f42.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f43.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f44.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f45.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f46.webp">
+<img alt="" loading="lazy" decoding="async" src="/web-draft/plantillas/hogaza/f47.webp">
+</div>
+<div id="inicio"><div class="hcol">
+<div class="htext">
+{{#antetitulo}}<p class="hfade sobretitulo">{{antetitulo}}</p>{{/antetitulo}}
+<h1 id="titular">{{titular}}</h1>
+{{#subtitulo}}<p class="hfade hsub">{{subtitulo}}</p>{{/subtitulo}}
+<div class="hfade hbot">
+<a class="btn" href="#servicios">{{#llamada_accion}}{{llamada_accion}}{{/llamada_accion}}{{^llamada_accion}}Encargar para mañana{{/llamada_accion}}</a>
+<a class="btn btn-linea mhide" href="#contacto">Ver horario de la tienda</a>
+</div>
+{{#encargo.nota}}<p class="hfade mhide hnota">{{encargo.nota}}</p>{{/encargo.nota}}
+</div>
+{{#capitulos.length}}<div class="caps">{{#capitulos}}<div class="cap">
+<p class="sobretitulo" data-total="0{{capitulos.length}}">{{#rotulo}}<b>{{rotulo}}</b>{{/rotulo}}</p>
+<h2>{{titulo}}</h2>
+{{#texto}}<p class="cap-texto">{{texto}}</p>{{/texto}}
+<div class="cap-boton"><a class="btn" href="#servicios">{{#llamada_accion}}{{llamada_accion}}{{/llamada_accion}}{{^llamada_accion}}Encargar para mañana{{/llamada_accion}}</a></div>
+</div>{{/capitulos}}</div>{{/capitulos.length}}
+</div></div>
+<div id="hint" aria-hidden="true"><span>Baja y ábrela</span><span id="hintLine"></span></div>
+</div></div>
+<div class="cinta"><div class="marquee">
+<div class="cinta-grupo">{{#sellos}}<span>{{texto}}</span>{{/sellos}}{{^sellos}}{{#servicios}}<span>{{nombre}}</span>{{/servicios}}{{/sellos}}</div>
+<div class="cinta-grupo" aria-hidden="true">{{#sellos}}<span>{{texto}}</span>{{/sellos}}{{^sellos}}{{#servicios}}<span>{{nombre}}</span>{{/servicios}}{{/sellos}}</div>
+</div></div>
+</section>

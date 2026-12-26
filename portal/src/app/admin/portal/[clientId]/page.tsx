@@ -43,6 +43,7 @@ import {
   type WebWidgetOriginsChange,
 } from '@/components/admin/WebWidgetOriginsCard';
 import { LeadsSummaryPanel, type LeadSummaryRow } from '@/components/admin/LeadsSummaryPanel';
+import { templateAudience } from '@/lib/site-template-structure';
 import { ClientWebsitePanel, type ClientWebsiteView } from '@/components/admin/ClientWebsitePanel';
 import { RecallOperatorPanel, type RecallPanelData } from '@/components/admin/RecallOperatorPanel';
 import { RecallContractSignButton } from '@/components/admin/RecallContractSignButton';
@@ -440,10 +441,17 @@ export default async function AdminClientDetailPage(props: PageProps) {
             })
           ).map((l) => ({ id: l.id, name: l.contactName ?? 'Sin nombre' }));
           // Webs con IA (27/10/2026): las plantillas que se le pueden poner.
-          approvedSiteTemplates = await prisma.siteTemplate.findMany({
-            where: { estado: 'aprobada' },
-            orderBy: { createdAt: 'desc' },
-            select: { id: true, nombre: true, sector: true },
+          // Las reservadas a un oficio, dichas en el nombre: aquí elige el
+          // operador y puede ponérsela a quien quiera, pero sabiéndolo.
+          approvedSiteTemplates = (
+            await prisma.siteTemplate.findMany({
+              where: { estado: 'aprobada' },
+              orderBy: { createdAt: 'desc' },
+              select: { id: true, nombre: true, sector: true, estructura: true },
+            })
+          ).map(({ estructura, ...t }) => {
+            const solo = templateAudience(estructura);
+            return solo ? { ...t, nombre: `${t.nombre} (solo ${solo})` } : t;
           });
           webProjects = await Promise.all(
             webCps.map(async (webCp, index) => {

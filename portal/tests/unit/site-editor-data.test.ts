@@ -20,6 +20,9 @@ describe('templateExtraFields', () => {
     };
     expect(templateExtraFields(t)).toEqual(['sellos', 'guardia', 'zona.tiempo']);
     expect(templateExtraFields({ ...t, secciones: { ...t.secciones, 'proceso@lineal': '{{#proceso}}{{{icono}}}{{/proceso}}' } })).toContain('proceso.icono');
+    // 26/12/2026 — las cifras cuentan solo si las pinta «Quiénes somos».
+    expect(templateExtraFields({ marco: '', secciones: { 'sobre@media': '{{#cifras}}{{valor}}{{/cifras}}' } })).toEqual(['sobre.cifras']);
+    expect(templateExtraFields({ marco: '', secciones: { cifras: '{{#cifras}}{{valor}}{{/cifras}}' } })).toEqual([]);
     // «tiempos» o «guardias» no cuentan: el campo entero.
     expect(templateExtraFields({ marco: '{{guardias}} {{tiempos}}', secciones: {} })).toEqual([]);
   });

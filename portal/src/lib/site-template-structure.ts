@@ -33,7 +33,19 @@ const itemSchema = z.union([
   z.object({ tipo: z.literal('bloque'), id: z.string().regex(SLUG_RE).max(40) }).strict(),
 ]);
 
-const structureSchema = z.object({ portada: z.array(itemSchema).min(1).max(30) }).strict();
+/**
+ * 24/12/2026 — `soloPara`: una plantilla de un oficio concreto dentro de su
+ * sector. «food» es también un restaurante o una cafetería, y una portada con
+ * una hogaza que se abre no les vale. Con ello, solo la reciben los borradores
+ * de ese oficio (site-bakery.ts, esPanaderia), y salen con el contenido de
+ * muestra de la landing en vez del que escribe la IA. Va aquí y no en una columna
+ * porque dice lo mismo que la estructura —cómo y para quién salen sus
+ * borradores— y así viaja ya con las correcciones y el historial.
+ */
+export const TEMPLATE_AUDIENCES = ['panaderia'] as const;
+export type SiteTemplateAudience = (typeof TEMPLATE_AUDIENCES)[number];
+
+const structureSchema = z.object({ portada: z.array(itemSchema).min(1).max(30), soloPara: z.enum(TEMPLATE_AUDIENCES).optional() }).strict();
 
 export type SiteTemplateStructure = z.infer<typeof structureSchema>;
 
@@ -60,6 +72,14 @@ export function templateStructureProblems(value: unknown): string[] {
 export function parseTemplateStructure(value: unknown): SiteTemplateStructure | null {
   if (value == null || templateStructureProblems(value).length) return null;
   return structureSchema.parse(value);
+}
+
+/** Para qué oficio está reservada, leído de la fila sin validar lo demás: una
+ *  estructura que no valiera por otra cosa dejaría la plantilla abierta a todo
+ *  su sector, que es justo lo que no puede pasar. */
+export function templateAudience(value: unknown): string | null {
+  const solo = value && typeof value === 'object' ? (value as { soloPara?: unknown }).soloPara : null;
+  return typeof solo === 'string' && solo ? solo : null;
 }
 
 /** La portada del contenido con la estructura de la plantilla. Función pura. */

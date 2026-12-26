@@ -1,4 +1,6 @@
 import 'server-only';
+import { audienceMatches } from './site-bakery';
+import { templateAudience } from './site-template-structure';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { logError } from './observability';
 import type { SiteTemplatePart, SiteTemplateSource } from './site-template';
@@ -463,17 +465,22 @@ export async function recoverStaleJobs(prisma: PrismaClient, now: Date = new Dat
  *  Antes solo las webs: sin ninguna todavía, todas empataban a cero y todos
  *  los borradores habrían ido a la misma plantilla (la primera que devolviera
  *  Postgres) por muchas que se aprobaran. `exceptDraftLeadId`: el borrador
- *  que se está regenerando no cuenta, para que salga como la primera vez. */
+ *  que se está regenerando no cuenta, para que salga como la primera vez.
+ *
+ *  24/12/2026 — `negocio`: las reservadas a un oficio (templateAudience) solo
+ *  entran en el reparto si el negocio es de ese oficio. Sin saber el negocio,
+ *  no entran. */
 export async function pickSiteTemplateForSector(
   prisma: PrismaClient,
   sector: string | null,
-  options: { exceptDraftLeadId?: string; random?: () => number } = {},
+  options: { exceptDraftLeadId?: string; random?: () => number; negocio?: { businessName: string; primaryType: string | null } } = {},
 ): Promise<{ id: string } | null> {
   if (!sector) return null;
-  const rows = await prisma.siteTemplate.findMany({
+  const approved = await prisma.siteTemplate.findMany({
     where: { sector, estado: 'aprobada' },
-    select: { id: true, _count: { select: { websites: true } } },
+    select: { id: true, estructura: true, _count: { select: { websites: true } } },
   });
+  const rows = approved.filter((r) => audienceMatches(templateAudience(r.estructura), options.negocio));
   if (!rows.length) return null;
   // Sin relación en el esquema (el borrador no lleva FK a la plantilla): se
   // cuentan aparte.
