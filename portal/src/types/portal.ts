@@ -46,8 +46,9 @@ export interface ChatbotClient {
   createdAt: string;
   goLiveDate: string | null;
   chatbotSpaceId: string | null;
-  // Cuenta nuestra (demo, pruebas o interna). Solo la rellena listAdminClients.
+  // Cuenta nuestra o de demostración. Solo las rellena listAdminClients.
   isInternal?: boolean;
+  isDemo?: boolean;
 }
 
 export interface ChatbotClientUser {

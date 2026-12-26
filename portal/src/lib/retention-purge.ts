@@ -21,7 +21,9 @@ import type { PrismaClient, Prisma } from '@prisma/client';
 // interna es una cuenta de Kairikos, y lo que prospecta, Kairikos lo prospecta
 // para sí. Se eligió eso frente a una variable de entorno con el id de la
 // cuenta porque la variable necesitaría los cuatro sitios de la trampa 2 de
-// CLAUDE.md y ya existe el interruptor que dice exactamente esto.
+// CLAUDE.md y ya existe el interruptor que dice exactamente esto. Las cuentas
+// de demostración (isDemo, 26/12/2026) cuentan igual: detrás no hay un cliente
+// que decida, así que el responsable de lo que encuentren es Kairikos.
 //
 // LIMITACIÓN CONOCIDA: `contacto@kairikos.com`, la cuenta que lleva la
 // campaña de prospección propia, NO está marcada como interna a 29/09/2026.
@@ -98,7 +100,7 @@ const OPPOSED: Prisma.LeadWhereInput = { optedOutAt: { not: null } };
 
 const OWN_PROSPECT: Prisma.LeadWhereInput = {
   source: 'outbound',
-  client: { isInternal: true },
+  client: { OR: [{ isInternal: true }, { isDemo: true }] },
 };
 
 /**

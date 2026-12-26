@@ -22,7 +22,8 @@
 // in a toast.
 //
 // Allowlist:
-//   companyName | email | tier | goLiveAt | state | notes | isInternal
+//   companyName | email | tier | goLiveAt | state | notes | isInternal |
+//   isDemo
 //
 // Auth:
 //   * `kairikos_operator_session` cookie (DB-backed OperatorSession row,
@@ -58,6 +59,7 @@ const ALLOWED_FIELDS = new Set([
   'state',
   'notes',
   'isInternal',
+  'isDemo',
 ] as const);
 
 const ALLOWED_TIERS = new Set(['starter', 'pro', 'premium'] as const);
@@ -103,6 +105,7 @@ interface CurrentClient {
   state: string;
   notes: string | null;
   isInternal: boolean;
+  isDemo: boolean;
 }
 
 interface FieldChange {
@@ -300,15 +303,16 @@ function parseBody(raw: unknown, current: CurrentClient): ParseOk | ParseErr {
   // Booleano estricto, sin aceptar 'true' ni 1: un campo que decide si un
   // cliente cuenta como ingresos no es sitio para adivinar lo que quiso
   // decir el llamante.
-  if ('isInternal' in body) {
-    const raw = body.isInternal;
+  for (const field of ['isInternal', 'isDemo'] as const) {
+    if (!(field in body)) continue;
+    const raw = body[field];
     if (typeof raw !== 'boolean') {
-      return { ok: false, status: 400, error: 'bad_request', detail: 'isInternal must be a boolean' };
+      return { ok: false, status: 400, error: 'bad_request', detail: `${field} must be a boolean` };
     }
-    if (current.isInternal !== raw) {
+    if (current[field] !== raw) {
       changes.push({
-        field: 'isInternal',
-        beforeValue: String(current.isInternal),
+        field,
+        beforeValue: String(current[field]),
         afterValue: String(raw),
         patchValue: raw,
       });
@@ -432,6 +436,7 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
         state: true,
         notes: true,
         isInternal: true,
+        isDemo: true,
       },
     });
   } catch (err) {
@@ -474,6 +479,7 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
         goLiveAt: true,
         notes: true,
         isInternal: true,
+        isDemo: true,
         updatedAt: true,
       },
     });
@@ -505,6 +511,7 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
           goLiveAt: true,
           notes: true,
           isInternal: true,
+          isDemo: true,
           updatedAt: true,
         },
       });

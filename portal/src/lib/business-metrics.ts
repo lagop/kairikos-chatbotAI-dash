@@ -22,7 +22,8 @@ import { monthlyEquivalentCents } from './annual-billing';
 // como 900 €/mes de ingresos recurrentes. No era un fallo de cálculo: el MRR
 // sale de lo contratado y no de lo cobrado en Stripe, a propósito, para que
 // un descuento o una tarifa vieja no mientan. Lo que faltaba era poder decir
-// "esta cuenta es nuestra" — ChatbotClient.isInternal.
+// "esta cuenta es nuestra" — ChatbotClient.isInternal, y desde el 26/12/2026
+// también isDemo para las de demostración, que tampoco paga nadie.
 //
 // El filtro se aplica al DINERO y solo al dinero: MRR, clientes activos,
 // bajas, multiproducto. El embudo va sin filtrar, y no es un olvido: la
@@ -74,7 +75,7 @@ export async function loadBusinessMetrics(
         // Stripe, precisamente para que un descuento o una tarifa vieja no
         // mientan. Ese mismo criterio convertía la cuenta de pruebas en 900 €
         // de ingresos inventados.
-        where: { status: 'active', client: { isInternal: false } },
+        where: { status: 'active', client: { isInternal: false, isDemo: false } },
         select: {
           clientId: true,
           product: { select: { code: true, tier: true, priceCents: true } },
@@ -82,7 +83,7 @@ export async function loadBusinessMetrics(
         },
       }),
       prisma.clientProduct.count({
-        where: { status: 'cancelled', changedAt: { gte: hace30 }, client: { isInternal: false } },
+        where: { status: 'cancelled', changedAt: { gte: hace30 }, client: { isInternal: false, isDemo: false } },
       }),
       // El embudo NO se filtra por isInternal, al revés que el dinero de
       // arriba, y la diferencia es la que hace falta entender para no

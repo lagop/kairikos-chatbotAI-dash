@@ -15,6 +15,8 @@ export interface OperatorEditorInitial {
   /** A9/A10 — cuenta nuestra: se cae de las métricas y de las
    *  estadísticas de mercado, pero sigue recibiendo los correos. */
   isInternal: boolean;
+  /** Cuenta de demostración. Excluyente con isInternal desde esta ficha. */
+  isDemo: boolean;
 }
 
 export interface OperatorEditorProps {
@@ -29,7 +31,7 @@ interface ToastState {
   message: string;
 }
 
-type FieldKey = 'companyName' | 'email' | 'tier' | 'state' | 'goLiveAt' | 'notes' | 'isInternal';
+type FieldKey = 'companyName' | 'email' | 'tier' | 'state' | 'goLiveAt' | 'notes' | 'isInternal' | 'isDemo';
 
 // Labels come from the shared TIER_LABEL (billing-tier.ts) rather than
 // being hardcoded here a second time — this exact duplication is what
@@ -73,6 +75,7 @@ export function OperatorEditor({ clientId, initial }: OperatorEditorProps) {
   );
   const [notes, setNotes] = useState<string>(initial.notes ?? '');
   const [isInternal, setIsInternal] = useState<boolean>(initial.isInternal);
+  const [isDemo, setIsDemo] = useState<boolean>(initial.isDemo);
 
   const showToast = (next: ToastState) => {
     setToast(next);
@@ -186,12 +189,27 @@ export function OperatorEditor({ clientId, initial }: OperatorEditorProps) {
   // sigue contando su cuenta de pruebas.
   const onToggleInternal = (next: boolean) => {
     setIsInternal(next);
+    if (next) setIsDemo(false);
     void sendPatch(
       'isInternal',
-      { isInternal: next },
+      next ? { isInternal: true, isDemo: false } : { isInternal: false },
       next
-        ? 'Cuenta interna: deja de contar en métricas y estadísticas.'
-        : 'Cuenta normal: vuelve a contar en métricas y estadísticas.',
+        ? 'Cuenta interna: deja de contar en las métricas de ingresos.'
+        : 'Ya no es interna: vuelve a contar en las métricas de ingresos.',
+    );
+  };
+
+  // Una cuenta es demo o es interna, no las dos: marcar una desmarca la otra
+  // en la misma petición.
+  const onToggleDemo = (next: boolean) => {
+    setIsDemo(next);
+    if (next) setIsInternal(false);
+    void sendPatch(
+      'isDemo',
+      next ? { isDemo: true, isInternal: false } : { isDemo: false },
+      next
+        ? 'Cuenta de demo: deja de contar en las métricas de ingresos.'
+        : 'Ya no es una demo: vuelve a contar en las métricas de ingresos.',
     );
   };
 
@@ -397,15 +415,35 @@ export function OperatorEditor({ clientId, initial }: OperatorEditorProps) {
             <input
               type="checkbox"
               className="mt-0.5"
+              checked={isDemo}
+              onChange={(e) => onToggleDemo(e.target.checked)}
+              disabled={busyField === 'isInternal' || busyField === 'isDemo' || isPending}
+              data-testid="operator-edit-is-demo"
+            />
+            <span className="text-sm">
+              <span className="font-medium">Cuenta de demo</span>
+              <span className="block text-xs text-kairikos-muted">
+                Para enseñar un producto. Sale como «Demo» en la lista de clientes y sus productos no cuentan como
+                ingresos, clientes ni bajas. Al marcarla deja de ser cuenta interna, y al revés.
+              </span>
+            </span>
+          </label>
+        </div>
+
+        <div className="md:col-span-2">
+          <label className="flex items-start gap-3 rounded-lg border border-kairikos-border p-3">
+            <input
+              type="checkbox"
+              className="mt-0.5"
               checked={isInternal}
               onChange={(e) => onToggleInternal(e.target.checked)}
-              disabled={busyField === 'isInternal' || isPending}
+              disabled={busyField === 'isInternal' || busyField === 'isDemo' || isPending}
               data-testid="operator-edit-is-internal"
             />
             <span className="text-sm">
               <span className="font-medium">Cuenta interna</span>
               <span className="block text-xs text-kairikos-muted">
-                Nuestra: la de pruebas, una demo, un cliente interno. Sus productos activos dejan de contar como
+                Nuestra: la de pruebas o una con la que trabajamos. Sus productos activos dejan de contar como
                 ingresos recurrentes, clientes y bajas en las métricas del negocio. Lo demás sigue igual: su
                 prospección cuenta en el embudo y en las estadísticas de mercado, y los correos le siguen llegando.
               </span>
