@@ -235,6 +235,7 @@ export default async function AdminClientDetailPage(props: PageProps) {
   let state = 'in-progress';
   let notes: string | null = null;
   let isInternal = false;
+  let isDemo = false;
   let goLiveAt: string | null = null;
   let conversationCount = 0;
   let timeline: OnboardingTimelineRow[] = [];
@@ -319,7 +320,8 @@ export default async function AdminClientDetailPage(props: PageProps) {
           tier: true,
           state: true,
           notes: true,
-        isInternal: true,
+          isInternal: true,
+          isDemo: true,
           goLiveAt: true,
         },
       });
@@ -330,6 +332,7 @@ export default async function AdminClientDetailPage(props: PageProps) {
         state = client.state;
         notes = client.notes;
         isInternal = client.isInternal;
+        isDemo = client.isDemo;
         goLiveAt = client.goLiveAt?.toISOString() ?? null;
         resolvedClientId = client.id;
         resolvedGoLiveAt = goLiveAt;
@@ -1178,6 +1181,7 @@ export default async function AdminClientDetailPage(props: PageProps) {
           goLiveAt,
           notes,
           isInternal,
+          isDemo,
         }}
       />
 

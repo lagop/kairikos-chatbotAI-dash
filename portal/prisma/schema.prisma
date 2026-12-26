@@ -170,7 +170,8 @@ model ChatbotClient {
   // puede llamar cada cinco minutos sin que nadie reciba dos correos.
   lastValueReportAt           DateTime?                       @map("last_value_report_at")
   lastLoginAt                 DateTime?                       @map("last_login_at")
-  // A9 — cuentas nuestras: la de pruebas, las demos, un cliente interno.
+  // A9 — cuentas nuestras: la de pruebas, un cliente interno. Las demos
+  // tienen su propia columna desde el 26/12/2026 (isDemo, justo debajo).
   // Existen para probar productos, así que tienen productos "activos" que
   // nadie paga, y el MRR se calcula sobre lo contratado. Sin esta columna,
   // /admin/portal/metricas enseñaba 900 € de ingresos recurrentes que no
@@ -191,6 +192,18 @@ model ChatbotClient {
   //     cuenta interna es justamente donde se comprueba que salen y se leen
   //     bien.
   isInternal                  Boolean                         @default(false) @map("is_internal")
+  // 26/12/2026 — cuentas de demostración: escaparates de un producto para
+  // enseñarlo a un posible cliente. Hasta hoy se marcaban como internas, y la
+  // lista de clientes no podía distinguirlas de nuestras cuentas de trabajo.
+  //
+  // Igual que isInternal: fuera del dinero de A9, y sus prospectos siguen los
+  // plazos de borrado de Kairikos (retention-purge.ts), porque los busca
+  // Kairikos y no un cliente. Distinto de isInternal, a propósito: no entra en
+  // la lista diaria de llamadas ni en la venta de la web desde el borrador,
+  // que son de la prospección de verdad.
+  //
+  // La ficha las trata como excluyentes: marcar una desmarca la otra.
+  isDemo                      Boolean                         @default(false) @map("is_demo")
 
   emailDeliveryProblems          EmailDeliveryProblem[]
   referralCodes                  ReferralCode[]                  @relation("ReferralCodeOwner")

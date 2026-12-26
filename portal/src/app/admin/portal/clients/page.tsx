@@ -95,16 +95,23 @@ export default async function AdminClientsPage(
                     <td className="px-4 py-3 align-middle">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-semibold">{c.companyName}</span>
-                        {/* 26/12/2026 — sale del interruptor «Cuenta interna» de la
-                            ficha, que cubre las demos Y nuestras cuentas propias. Por
-                            eso no dice «Demo» a secas: la nuestra no lo es. */}
-                        {c.isInternal ? (
+                        {/* 26/12/2026 — «Cuenta de demo» y «Cuenta interna» de la ficha. */}
+                        {c.isDemo ? (
                           <span
                             className="pill-warning"
-                            title="Cuenta nuestra (demo, pruebas o interna), no un cliente que paga. Se cambia en su ficha, en «Cuenta interna»."
+                            title="Cuenta de demostración, no un cliente que paga. Se cambia en su ficha."
+                            data-testid="client-demo-badge"
+                          >
+                            Demo
+                          </span>
+                        ) : null}
+                        {c.isInternal ? (
+                          <span
+                            className="pill-muted"
+                            title="Cuenta nuestra, no un cliente que paga. Se cambia en su ficha."
                             data-testid="client-internal-badge"
                           >
-                            Demo / interna
+                            Interna
                           </span>
                         ) : null}
                       </div>

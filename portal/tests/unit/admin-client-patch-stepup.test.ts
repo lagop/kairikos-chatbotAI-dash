@@ -81,3 +81,26 @@ describe('PATCH /api/admin/portal/clients/[id] — TOTP solo para el cambio de e
     expect(state.requireTotpStepUp).not.toHaveBeenCalled();
   });
 });
+
+describe('PATCH /api/admin/portal/clients/[id] — demo e interna', () => {
+  it('pasar de interna a demo escribe los dos campos y audita cada uno', async () => {
+    state.findUnique.mockResolvedValue({ ...CURRENT, isInternal: true, isDemo: false });
+    const update = vi.fn().mockResolvedValue({ ...CURRENT, isInternal: false, isDemo: true });
+    const create = vi.fn().mockResolvedValue({ id: 'a1', createdAt: new Date() });
+    state.transaction.mockImplementation(async (fn: (tx: unknown) => unknown) =>
+      fn({ chatbotClient: { update }, operatorAction: { create } }),
+    );
+    await patch({ isDemo: true, isInternal: false });
+    expect(update.mock.calls[0][0].data).toMatchObject({ isInternal: false, isDemo: true });
+    expect(create.mock.calls.map(([a]) => [a.data.field, a.data.beforeValue, a.data.afterValue])).toEqual([
+      ['isInternal', 'true', 'false'],
+      ['isDemo', 'false', 'true'],
+    ]);
+  });
+
+  it('isDemo solo acepta un booleano de verdad', async () => {
+    const res = await patch({ isDemo: 'true' });
+    expect(res.status).toBe(400);
+    expect(state.transaction).not.toHaveBeenCalled();
+  });
+});

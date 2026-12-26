@@ -671,6 +671,7 @@ export async function listAdminClients(search?: string | null): Promise<ChatbotC
         goLiveAt: true,
         createdAt: true,
         isInternal: true,
+        isDemo: true,
       },
     });
     logListAdminClientsDiag({ ...diag, prismaReadOk: true, rowCount: dbRows.length });
@@ -697,6 +698,7 @@ export async function listAdminClients(search?: string | null): Promise<ChatbotC
           // until a follow-up wires the Supabase space id here.
           chatbotSpaceId: null,
           isInternal: r.isInternal,
+          isDemo: r.isDemo,
         };
       });
     }
