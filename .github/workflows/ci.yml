@@ -7,7 +7,7 @@ name: CI
 
 on:
   pull_request:
-    branches: [kaia-743-staging-runner, main]
+    branches: [kaia-743-staging-runner]
 
 defaults:
   run:

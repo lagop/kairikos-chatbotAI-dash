@@ -2,7 +2,7 @@ name: Build and push scheduler/backup images
 
 on:
   push:
-    branches: [main, kaia-743-staging-runner]
+    branches: [kaia-743-staging-runner]
     paths:
       - 'scripts/scheduler.sh'
       - 'scripts/backup-postgres.sh'

@@ -22,7 +22,7 @@ The full regex set lives in `scripts/secrets-patterns.txt`. To extend, add a lin
 ## How to run it
 
 - Locally: `make secrets-check` or `npm --prefix portal run secrets:check`
-- In CI: `.github/workflows/secrets-check.yml` runs on every PR and push to `main`. PRs cannot be merged if the scan fails.
+- In CI: `.github/workflows/secrets-check.yml` runs on every PR and push to `kaia-743-staging-runner`. PRs cannot be merged if the scan fails.
 - As a pre-commit hook: see "Optional: pre-commit" below.
 
 ## Allowing an exception

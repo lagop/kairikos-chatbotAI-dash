@@ -22,7 +22,7 @@ name: Deploy to Hostinger VPS
 # para esos casos, igual que antes.
 on:
   push:
-    branches: [main, kaia-743-staging-runner]
+    branches: [kaia-743-staging-runner]
     paths-ignore:
       - 'portal/**'
       - 'scripts/scheduler.sh'
@@ -36,7 +36,7 @@ on:
   workflow_run:
     workflows: ['Build and push portal image', 'Build and push scheduler/backup images']
     types: [completed]
-    branches: [main, kaia-743-staging-runner]
+    branches: [kaia-743-staging-runner]
   workflow_dispatch:
 
 # Un despliegue cada vez: hay una sola VPS. Dos a la vez (uno por push de
