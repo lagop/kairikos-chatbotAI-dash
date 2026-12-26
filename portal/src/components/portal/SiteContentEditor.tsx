@@ -145,7 +145,7 @@ export interface SiteContentEditorProps {
   iconSymbols?: IconSymbol[];
   /** 03/11/2026 — los campos que solo pinta su plantilla (lib/site-editor-data.ts,
    *  templateExtraFields): sin ellos en la lista, no salen en el formulario. */
-  campos?: ('sellos' | 'guardia' | 'proceso.icono' | 'zona.tiempo' | 'antetitulo' | 'lema' | 'capitulos' | 'encargo')[];
+  campos?: ('sellos' | 'guardia' | 'proceso.icono' | 'zona.tiempo' | 'antetitulo' | 'lema' | 'capitulos' | 'encargo' | 'sobre.cifras')[];
   /** Entrega 6: la versión cargada, para que un «Guardar» no pise lo que
    *  el SEO haya publicado mientras tanto (el servidor responde 409). */
   updatedAt?: string;
@@ -236,12 +236,15 @@ function refKey(ref: SiteSectionRef): string {
   return ref.tipo === 'bloque' ? `bloques.${ref.id}` : ref.tipo;
 }
 
-function pathsFor(ref: SiteSectionRef): string[] {
-  return ref.tipo === 'bloque' ? [`bloques.${ref.id}`] : SECTION_PATHS[ref.tipo];
+/** `cifrasEnSobre`: la web no tiene sección de cifras y su plantilla las pinta
+ *  en «Quiénes somos», así que se revisan ahí. */
+function pathsFor(ref: SiteSectionRef, cifrasEnSobre: boolean): string[] {
+  if (ref.tipo === 'bloque') return [`bloques.${ref.id}`];
+  return ref.tipo === 'sobre' && cifrasEnSobre ? [...SECTION_PATHS.sobre, ...SECTION_PATHS.cifras] : SECTION_PATHS[ref.tipo];
 }
 
-function pendingIn(content: SiteContent, ref: SiteSectionRef): number {
-  const prefixes = pathsFor(ref);
+function pendingIn(content: SiteContent, ref: SiteSectionRef, cifrasEnSobre: boolean): number {
+  const prefixes = pathsFor(ref, cifrasEnSobre);
   return content.ejemplos.filter((e) => prefixes.some((p) => e === p || e.startsWith(`${p}.`))).length;
 }
 
@@ -338,6 +341,7 @@ function variantOptions(ref: SiteSectionRef, blockTipo: string | undefined): rea
 export function SiteContentEditor(props: SiteContentEditorProps) {
   const router = useRouter();
   const [content, setContent] = useState<SiteContent>(props.initialContent);
+  const cifrasEnSobre = (props.campos?.includes('sobre.cifras') ?? false) && !content.paginas.some((p) => p.secciones.some((s) => s.tipo === 'cifras'));
   const [phone, setPhone] = useState(props.phone ?? '');
   const [address, setAddress] = useState(props.address ?? '');
   const [dirty, setDirty] = useState(false);
@@ -533,10 +537,10 @@ export function SiteContentEditor(props: SiteContentEditorProps) {
 
   const pendingSections = useMemo(() => {
     const labels = content.paginas.flatMap((p) =>
-      p.secciones.filter((r) => !r.oculta && pendingIn(content, r) > 0).map((r) => (r.tipo === 'bloque' ? 'un bloque' : SECTION_LABEL[r.tipo])),
+      p.secciones.filter((r) => !r.oculta && pendingIn(content, r, cifrasEnSobre) > 0).map((r) => (r.tipo === 'bloque' ? 'un bloque' : SECTION_LABEL[r.tipo])),
     );
     return [...new Set(labels)];
-  }, [content]);
+  }, [content, cifrasEnSobre]);
 
   function addPage() {
     const titulo = newPageTitle.trim().slice(0, 30);
@@ -682,7 +686,7 @@ export function SiteContentEditor(props: SiteContentEditorProps) {
   }
 
   function confirmSection(ref: SiteSectionRef) {
-    const prefixes = pathsFor(ref);
+    const prefixes = pathsFor(ref, cifrasEnSobre);
     update((d) => {
       d.ejemplos = d.ejemplos.filter((e) => !prefixes.some((p) => e === p || e.startsWith(`${p}.`)));
       if (!d.seccionesConfirmadas.includes(refKey(ref))) d.seccionesConfirmadas.push(refKey(ref));
@@ -903,6 +907,7 @@ export function SiteContentEditor(props: SiteContentEditorProps) {
       );
     }
     const tipo = ref.tipo;
+    const cifrasEditor = listEditor('cifras', d.cifras, [{ key: 'valor', label: 'Cifra', max: 30 }, { key: 'etiqueta', label: 'Qué es', max: 90 }], { valor: '', etiqueta: '' }, 4);
     const fields = (() => {
       switch (ref.tipo) {
         case 'portada':
@@ -951,12 +956,18 @@ export function SiteContentEditor(props: SiteContentEditorProps) {
                   {/\{desde\}/.test(d.sobre) ? text('Año en que empezasteis la masa madre', 'obrador.desde', d.obrador?.desde ?? '', 20) : null}
                 </div>
               ) : null}
+              {cifrasEnSobre ? (
+                <div className="space-y-2">
+                  <p className="text-xs font-medium">Cifras que salen junto al texto (hasta cuatro)</p>
+                  {cifrasEditor}
+                </div>
+              ) : null}
             </>
           );
         case 'servicios':
           return listEditor('servicios', d.servicios, [{ key: 'nombre', label: 'Servicio', max: 80 }, { key: 'descripcion', label: 'Descripción', kind: 'textarea', max: 300 }, { key: 'icono', label: 'Icono', kind: 'icon', max: 40 }, { key: 'precio', label: 'Precio (opcional)', max: 40, placeholder: 'Desde 45 €' }, { key: 'precio_nota', label: 'Qué cubre ese precio (opcional)', max: 40, placeholder: 'vivienda de 2 hab.' }], { nombre: '', descripcion: '', icono: '', precio: '', precio_nota: '' }, 12);
         case 'cifras':
-          return listEditor('cifras', d.cifras, [{ key: 'valor', label: 'Cifra', max: 30 }, { key: 'etiqueta', label: 'Qué es', max: 90 }], { valor: '', etiqueta: '' }, 4);
+          return cifrasEditor;
         case 'proceso':
           return listEditor(
             'proceso',
@@ -1297,7 +1308,7 @@ export function SiteContentEditor(props: SiteContentEditorProps) {
           {page.secciones.length === 0 ? <p className="card text-sm text-kairikos-muted">Esta página está vacía: añádele secciones o bloques aquí debajo.</p> : null}
           <ol className="space-y-2">
             {page.secciones.map((ref, i) => {
-              const examples = pendingIn(content, ref);
+              const examples = pendingIn(content, ref, cifrasEnSobre);
               const block = ref.tipo === 'bloque' ? content.bloques.find((b) => b.id === ref.id) : null;
               const label = ref.tipo === 'bloque' ? `${block ? BLOCK_LABEL[block.tipo] : 'Bloque'}${block?.titulo ? `: ${block.titulo}` : ''}` : SECTION_LABEL[ref.tipo];
               return (

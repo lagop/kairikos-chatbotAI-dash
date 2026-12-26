@@ -222,6 +222,8 @@ export function contenidoPanaderia(city: string | null): SiteContent {
       `bloques.${HORNADAS_ID}.titulo`,
       ...n(datos.servicios, (i) => [`servicios.${i}.descripcion`, `servicios.${i}.precio`, `servicios.${i}.precio_nota`]),
       'sobre',
+      // Aparte de 'sobre': quien solo retoca el texto no ha confirmado el año.
+      'obrador.desde',
       ...n(datos.cifras, (i) => [`cifras.${i}.valor`]),
       'proceso.1.titulo',
       'proceso.2.texto',

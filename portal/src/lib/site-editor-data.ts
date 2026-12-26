@@ -35,7 +35,7 @@ export async function loadSiteEditorData(
  *  los usa, y así nadie rellena unas acreditaciones que su web no saca. La
  *  palabra resaltada del titular y la nota del precio no están: las pinta el
  *  motor (o todas las plantillas) y salen siempre. */
-export type SiteEditorExtraField = 'sellos' | 'guardia' | 'proceso.icono' | 'zona.tiempo' | 'antetitulo' | 'lema' | 'capitulos' | 'encargo';
+export type SiteEditorExtraField = 'sellos' | 'guardia' | 'proceso.icono' | 'zona.tiempo' | 'antetitulo' | 'lema' | 'capitulos' | 'encargo' | 'sobre.cifras';
 
 /** ¿Nombra la plantilla ese campo en una etiqueta ({{x}}, {{#x}}, {{^x}}, {{{x}}})? */
 const usa = (src: string, campo: string) => new RegExp(`\\{\\{[#^{]?\\s*${campo}\\b`).test(src);
@@ -50,6 +50,10 @@ export function templateExtraFields(tpl: SiteTemplateSource): SiteEditorExtraFie
   if (usa(todo, 'sellos')) campos.push('sellos');
   if (usa(todo, 'guardia')) campos.push('guardia');
   if (usa(proceso, 'icono')) campos.push('proceso.icono');
+  // 26/12/2026 — las cifras que van dentro de «Quiénes somos», como en Hogaza:
+  // sin sección propia no tenían campo, y sus datos de ejemplo impedían
+  // publicar sin que hubiera dónde revisarlos.
+  if (partes.some(([parte, html]) => (parte === 'sobre' || parte.startsWith('sobre@')) && usa(html ?? '', 'cifras'))) campos.push('sobre.cifras');
   if (usa(todo, 'zona\\.con_tiempos') || usa(todo, 'tiempo')) campos.push('zona.tiempo');
   // 24/12/2026 — los de la landing de panadería (Hogaza).
   for (const campo of ['antetitulo', 'lema', 'capitulos', 'encargo'] as const) if (usa(todo, campo)) campos.push(campo);
