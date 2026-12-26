@@ -15,10 +15,12 @@ const mockState = vi.hoisted(() => ({
   generateArticleDraft: vi.fn(),
   getContentGenerationMinIntervalDays: vi.fn(),
   logError: vi.fn(),
+  searchAndAttachDraftImage: vi.fn(),
 }));
 
 vi.mock('@/lib/seo-content-ai', () => ({
   generateArticleDraft: (...args: unknown[]) => mockState.generateArticleDraft(...args),
+  MAX_PREVIOUS_ARTICLES_IN_PROMPT: 30,
 }));
 
 vi.mock('@/lib/seo-settings', () => ({
@@ -27,6 +29,10 @@ vi.mock('@/lib/seo-settings', () => ({
 
 vi.mock('@/lib/observability', () => ({
   logError: (...args: unknown[]) => mockState.logError(...args),
+}));
+
+vi.mock('@/lib/seo-draft-image', () => ({
+  searchAndAttachDraftImage: (...args: unknown[]) => mockState.searchAndAttachDraftImage(...args),
 }));
 
 import { isGenerationDue, sweepDueProfiles } from '@/lib/seo-content-generation';
@@ -64,13 +70,14 @@ function makePrisma(profiles: ReturnType<typeof baseProfile>[]) {
   const googleSeoConnectionFindUnique = vi.fn().mockResolvedValue(null);
   const seoSearchConsoleMetricFindMany = vi.fn().mockResolvedValue([]);
   const seoSearchConsoleQueryFindMany = vi.fn().mockResolvedValue([]);
+  const seoContentDraftFindMany = vi.fn().mockResolvedValue([]);
 
   return {
     seoProfile: {
       findMany: vi.fn().mockResolvedValue(profiles),
       update: seoProfileUpdate,
     },
-    seoContentDraft: { create: seoContentDraftCreate },
+    seoContentDraft: { create: seoContentDraftCreate, findMany: seoContentDraftFindMany },
     googleSeoConnection: { findUnique: googleSeoConnectionFindUnique },
     seoSearchConsoleMetric: { findMany: seoSearchConsoleMetricFindMany },
     seoSearchConsoleQuery: { findMany: seoSearchConsoleQueryFindMany },
@@ -80,6 +87,7 @@ function makePrisma(profiles: ReturnType<typeof baseProfile>[]) {
       googleSeoConnectionFindUnique,
       seoSearchConsoleMetricFindMany,
       seoSearchConsoleQueryFindMany,
+      seoContentDraftFindMany,
     },
   } as never;
 }
@@ -92,6 +100,7 @@ beforeEach(() => {
   mockState.generateArticleDraft.mockReset().mockResolvedValue(ARTICLE);
   mockState.getContentGenerationMinIntervalDays.mockReset().mockResolvedValue(3);
   mockState.logError.mockReset();
+  mockState.searchAndAttachDraftImage.mockReset().mockResolvedValue({ ok: true, pixabayId: 1, candidates: 6 });
 });
 
 describe('isGenerationDue', () => {
@@ -309,5 +318,99 @@ describe('sweepDueProfiles — cuando el redactor falla', () => {
     const result = await sweepDueProfiles(prisma);
 
     expect(result).toMatchObject({ generated: 1, failed: 1 });
+  });
+});
+
+// 15/12/2026 — sin memoria de lo ya escrito, kairikos.com acumuló 23
+// artículos casi iguales sobre «llamadas perdidas en la obra».
+describe('sweepDueProfiles — lo que ya se escribió', () => {
+  it('le pasa al redactor los títulos anteriores de ESE perfil, del más reciente al más antiguo', async () => {
+    const prisma = makePrisma([baseProfile()]);
+    mocksOf(prisma).seoContentDraftFindMany.mockResolvedValue([
+      { title: 'Cómo elegir un candado', targetKeyword: 'candado alta seguridad' },
+      { title: 'Cerrajero urgente: qué preguntar', targetKeyword: null },
+    ]);
+
+    await sweepDueProfiles(prisma);
+
+    expect(mocksOf(prisma).seoContentDraftFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { profileId: 'profile_1', title: { not: null } },
+        orderBy: { requestedAt: 'desc' },
+        take: 30,
+      }),
+    );
+    expect(mockState.generateArticleDraft.mock.calls[0][0].previousArticles).toEqual([
+      { title: 'Cómo elegir un candado', targetKeyword: 'candado alta seguridad' },
+      { title: 'Cerrajero urgente: qué preguntar', targetKeyword: null },
+    ]);
+  });
+
+  it('no filtra por estado: un descartado también cuenta como ya escrito', async () => {
+    const prisma = makePrisma([baseProfile()]);
+    await sweepDueProfiles(prisma);
+    const where = mocksOf(prisma).seoContentDraftFindMany.mock.calls[0][0].where;
+    expect(where).not.toHaveProperty('status');
+  });
+
+  it('cada perfil recibe solo su propio historial', async () => {
+    const prisma = makePrisma([baseProfile({ id: 'p1' }), baseProfile({ id: 'p2' })]);
+    await sweepDueProfiles(prisma);
+    const profileIds = mocksOf(prisma).seoContentDraftFindMany.mock.calls.map(
+      (c: [{ where: { profileId: string } }]) => c[0].where.profileId,
+    );
+    expect(profileIds).toEqual(['p1', 'p2']);
+  });
+});
+
+describe('sweepDueProfiles — la foto destacada (15/12/2026)', () => {
+  it('busca en inglés con la imageQuery que propone la IA, sobre el borrador recién creado', async () => {
+    mockState.generateArticleDraft.mockResolvedValue({ ...ARTICLE, imageQuery: 'padlock hardware store' });
+    const prisma = makePrisma([baseProfile()]);
+    await sweepDueProfiles(prisma);
+
+    expect(mockState.searchAndAttachDraftImage).toHaveBeenCalledWith(prisma, 'draft_for_profile_1', 'padlock hardware store', 'en');
+  });
+
+  it('sin imageQuery, busca con la palabra clave en español', async () => {
+    mockState.generateArticleDraft.mockResolvedValue({ ...ARTICLE, imageQuery: '' });
+    const prisma = makePrisma([baseProfile()]);
+    await sweepDueProfiles(prisma);
+
+    expect(mockState.searchAndAttachDraftImage).toHaveBeenCalledWith(prisma, 'draft_for_profile_1', ARTICLE.targetKeyword, 'es');
+  });
+
+  it('si la foto falla, el artículo cuenta como generado y la cadencia avanza igual', async () => {
+    mockState.searchAndAttachDraftImage.mockResolvedValue({ ok: false, error: 'pixabay_error:500:' });
+    const prisma = makePrisma([baseProfile()]);
+    const result = await sweepDueProfiles(prisma);
+
+    expect(result.generated).toBe(1);
+    expect(mocksOf(prisma).seoProfileUpdate).toHaveBeenCalledTimes(1);
+    expect(mockState.logError).toHaveBeenCalledWith(
+      'seo_content_generation.image_failed',
+      expect.any(Error),
+      expect.objectContaining({ draftId: 'draft_for_profile_1' }),
+      'warn',
+    );
+  });
+
+  it('sin artículo no se busca ninguna foto', async () => {
+    mockState.generateArticleDraft.mockResolvedValue({ ok: false, error: 'boom' });
+    const prisma = makePrisma([baseProfile()]);
+    await sweepDueProfiles(prisma);
+
+    expect(mockState.searchAndAttachDraftImage).not.toHaveBeenCalled();
+  });
+});
+
+describe('sweepDueProfiles — la cadencia va antes que la foto', () => {
+  it('apunta lastContentRequestedAt ANTES de buscar la foto (un corte a mitad no duplica el artículo)', async () => {
+    const prisma = makePrisma([baseProfile()]);
+    await sweepDueProfiles(prisma);
+
+    const updateOrder = mocksOf(prisma).seoProfileUpdate.mock.invocationCallOrder[0];
+    const imageOrder = mockState.searchAndAttachDraftImage.mock.invocationCallOrder[0];
+    expect(updateOrder).toBeLessThan(imageOrder);
   });
 });

@@ -25,7 +25,10 @@ const mockState = vi.hoisted(() => ({
   unsubscribeWaba: vi.fn(),
   getPhoneNumberInfo: vi.fn(),
   getPhoneNumbersForWaba: vi.fn(),
+  registerPhoneNumber: vi.fn(),
+  deriveWhatsAppTwoStepPin: vi.fn(),
   metaFindFirst: vi.fn(),
+  metaFindMany: vi.fn(),
   subscribePage: vi.fn(),
   deliverChannelEvent: vi.fn(),
   findUniqueClient: vi.fn(),
@@ -82,6 +85,11 @@ vi.mock('@/lib/whatsapp-api', () => ({
   unsubscribeWaba: (...args: unknown[]) => mockState.unsubscribeWaba(...args),
   getPhoneNumberInfo: (...args: unknown[]) => mockState.getPhoneNumberInfo(...args),
   getPhoneNumbersForWaba: (...args: unknown[]) => mockState.getPhoneNumbersForWaba(...args),
+  registerPhoneNumber: (...args: unknown[]) => mockState.registerPhoneNumber(...args),
+}));
+
+vi.mock('@/lib/whatsapp-two-step-pin', () => ({
+  deriveWhatsAppTwoStepPin: (...args: unknown[]) => mockState.deriveWhatsAppTwoStepPin(...args),
 }));
 
 vi.mock('@/lib/messenger-api', () => ({
@@ -102,6 +110,7 @@ vi.mock('@/lib/prisma', () => ({
       upsert: (...args: unknown[]) => mockState.metaUpsert(...args),
       findUnique: (...args: unknown[]) => mockState.metaFindUnique(...args),
       findFirst: (...args: unknown[]) => mockState.metaFindFirst(...args),
+      findMany: (...args: unknown[]) => mockState.metaFindMany(...args),
       update: (...args: unknown[]) => mockState.metaUpdate(...args),
     },
   },
@@ -145,6 +154,9 @@ beforeEach(() => {
   mockState.metaFindFirst.mockReset().mockResolvedValue(null);
   mockState.getPhoneNumbersForWaba.mockReset().mockResolvedValue({ ok: true, data: { data: [{ id: '400500600', display_phone_number: '+34 600 11 22 33' }] } });
   mockState.metaUpdate.mockReset().mockResolvedValue({});
+  mockState.registerPhoneNumber.mockReset().mockResolvedValue({ ok: true, data: { success: true } });
+  mockState.deriveWhatsAppTwoStepPin.mockReset().mockReturnValue('123456');
+  mockState.metaFindMany.mockReset().mockResolvedValue([]);
   mockState.isDatabaseConfigured = true;
 });
 
@@ -575,13 +587,13 @@ describe('POST /api/portal/channels/meta/complete-signup — flujos separados', 
     expect(mockState.subscribePage).not.toHaveBeenCalled();
   });
 
-  it("flow 'whatsapp' sin el mensaje de sesión: 400 antes de canjear el code", async () => {
+  it("flow 'whatsapp' sin el mensaje de sesión ni cuentas concedidas: 400 sin guardar nada", async () => {
     const { POST } = await import('@/app/api/portal/channels/meta/complete-signup/route');
     const res = await POST(jsonRequest({ code: 'auth_code', flow: 'whatsapp' }));
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ error: 'whatsapp_signup_incomplete' });
-    expect(mockState.exchangeCodeForToken).not.toHaveBeenCalled();
     expect(mockState.metaUpsert).not.toHaveBeenCalled();
+    expect(mockState.registerPhoneNumber).not.toHaveBeenCalled();
   });
 
   it("flow 'whatsapp' con una tarifa sin WhatsApp: 403 sin canjear el code", async () => {
@@ -795,10 +807,13 @@ describe('POST /api/portal/channels/meta/complete-signup — token de usuario', 
     expect(mockState.metaUpsert).not.toHaveBeenCalled();
   });
 
-  it('accessToken solo vale en el flujo de páginas', async () => {
+  it('accessToken exige un flujo; en el de WhatsApp, además el aviso FINISH', async () => {
     const { POST } = await import('@/app/api/portal/channels/meta/complete-signup/route');
-    for (const flow of ['whatsapp', undefined]) {
-      const res = await POST(jsonRequest({ accessToken: 'tok', flow, whatsapp: { wabaId: '1', phoneNumberId: '2' } }));
+    for (const body of [
+      { accessToken: 'tok', whatsapp: { wabaId: '1', phoneNumberId: '2' } },
+      { accessToken: 'tok', flow: 'whatsapp' },
+    ]) {
+      const res = await POST(jsonRequest(body));
       expect(res.status).toBe(400);
       expect((await res.json()).error).toBe('invalid_body');
     }
@@ -819,5 +834,114 @@ describe('POST /api/portal/channels/meta/complete-signup — token de usuario', 
     const res = await POST(jsonRequest({ accessToken: 'tok', flow: 'pages' }));
     expect(res.status).toBe(403);
     expect(mockState.verifyBrowserUserToken).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /api/portal/channels/meta/complete-signup — alta de WhatsApp de punta a punta (10/12/2026)', () => {
+  const WHATSAPP = { wabaId: '100200300', phoneNumberId: '400500600' };
+
+  it('registra el número en la Cloud API con el PIN derivado del número', async () => {
+    const { POST } = await import('@/app/api/portal/channels/meta/complete-signup/route');
+    const res = await POST(jsonRequest({ code: 'auth_code', flow: 'whatsapp', whatsapp: WHATSAPP }));
+    expect(res.status).toBe(200);
+    expect(mockState.deriveWhatsAppTwoStepPin).toHaveBeenCalledWith('400500600');
+    expect(mockState.registerPhoneNumber).toHaveBeenCalledWith('long_lived', '400500600', '123456');
+    expect(mockState.deliverChannelEvent).toHaveBeenCalledTimes(1);
+  });
+
+  it('no vuelve a registrar un número que Meta ya da por registrado (CLOUD_API)', async () => {
+    mockState.getPhoneNumberInfo.mockResolvedValue({ ok: true, data: { display_phone_number: '+34600112233', platform_type: 'CLOUD_API' } });
+    const { POST } = await import('@/app/api/portal/channels/meta/complete-signup/route');
+    const res = await POST(jsonRequest({ code: 'auth_code', flow: 'whatsapp', whatsapp: WHATSAPP }));
+    expect(res.status).toBe(200);
+    expect(mockState.registerPhoneNumber).not.toHaveBeenCalled();
+  });
+
+  it('si el registro falla: 502, la fila queda en needs_reconnect con el motivo y no se avisa de conexión', async () => {
+    mockState.registerPhoneNumber.mockResolvedValue({ ok: false, error: 'Two step verification PIN Mismatch', code: 133005 });
+    const { POST } = await import('@/app/api/portal/channels/meta/complete-signup/route');
+    const res = await POST(jsonRequest({ code: 'auth_code', flow: 'whatsapp', whatsapp: WHATSAPP }));
+    expect(res.status).toBe(502);
+    const body = await res.json();
+    expect(body.error).toBe('whatsapp_register_failed');
+    expect(body.detail).toBeUndefined();
+    expect(body.connected).toEqual([]);
+    expect(mockState.metaUpdate).toHaveBeenCalledWith({
+      where: { id: 'conn_1' },
+      data: { status: 'needs_reconnect', lastSyncError: 'register: Two step verification PIN Mismatch' },
+    });
+    expect(mockState.deliverChannelEvent).not.toHaveBeenCalled();
+  });
+
+  it('dice cuándo Meta ha bloqueado los intentos de registro (133016)', async () => {
+    mockState.registerPhoneNumber.mockResolvedValue({ ok: false, error: 'rate limit', code: 133016 });
+    const { POST } = await import('@/app/api/portal/channels/meta/complete-signup/route');
+    const res = await POST(jsonRequest({ code: 'auth_code', flow: 'whatsapp', whatsapp: WHATSAPP }));
+    expect(res.status).toBe(502);
+    expect((await res.json()).detail).toBe('rate_limited');
+  });
+
+  it('el flujo de páginas nunca registra nada', async () => {
+    mockState.fetchPagesWithInstagram.mockResolvedValue([
+      { pageId: 'page_1', pageName: 'Aurora', instagramAccountId: 'ig_1', pageAccessToken: 'pt' },
+    ]);
+    const { POST } = await import('@/app/api/portal/channels/meta/complete-signup/route');
+    const res = await POST(jsonRequest({ accessToken: 'tok', flow: 'pages' }));
+    expect(res.status).toBe(200);
+    expect(mockState.registerPhoneNumber).not.toHaveBeenCalled();
+  });
+
+  describe('sin el aviso de la ventana: el número sale de las cuentas concedidas', () => {
+    const inspectedWith = (wabaIds: string[]) => ({
+      isValid: true,
+      expiresAt: new Date(Date.now() + 60 * 86_400_000),
+      type: 'USER',
+      scopes: [],
+      whatsappWabaIds: wabaIds,
+    });
+
+    it('con un solo número en la cuenta concedida, conecta y registra ese', async () => {
+      mockState.inspectAccessToken.mockResolvedValue(inspectedWith(['100200300']));
+      const { POST } = await import('@/app/api/portal/channels/meta/complete-signup/route');
+      const res = await POST(jsonRequest({ code: 'auth_code', flow: 'whatsapp' }));
+      expect(res.status).toBe(200);
+      expect((await res.json()).connected.map((c: { externalId: string }) => c.externalId)).toEqual(['400500600']);
+      expect(mockState.registerPhoneNumber).toHaveBeenCalledWith('long_lived', '400500600', '123456');
+    });
+
+    it('con uno ya conectado y otro nuevo, elige el nuevo', async () => {
+      mockState.inspectAccessToken.mockResolvedValue(inspectedWith(['100200300']));
+      mockState.getPhoneNumbersForWaba.mockResolvedValue({
+        ok: true,
+        data: { data: [{ id: '400500600' }, { id: '700800900' }] },
+      });
+      mockState.metaFindMany.mockResolvedValue([{ externalId: '400500600' }]);
+      const { POST } = await import('@/app/api/portal/channels/meta/complete-signup/route');
+      const res = await POST(jsonRequest({ code: 'auth_code', flow: 'whatsapp' }));
+      expect(res.status).toBe(200);
+      expect((await res.json()).connected.map((c: { externalId: string }) => c.externalId)).toEqual(['700800900']);
+    });
+
+    it('con varios números nuevos no adivina: 400 sin guardar nada', async () => {
+      mockState.inspectAccessToken.mockResolvedValue(inspectedWith(['100200300']));
+      mockState.getPhoneNumbersForWaba.mockResolvedValue({
+        ok: true,
+        data: { data: [{ id: '400500600' }, { id: '700800900' }] },
+      });
+      const { POST } = await import('@/app/api/portal/channels/meta/complete-signup/route');
+      const res = await POST(jsonRequest({ code: 'auth_code', flow: 'whatsapp' }));
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toBe('whatsapp_signup_incomplete');
+      expect(mockState.metaUpsert).not.toHaveBeenCalled();
+    });
+  });
+
+  it('token de usuario con el aviso FINISH: lo comprueba, no canjea code y conecta el número', async () => {
+    const { POST } = await import('@/app/api/portal/channels/meta/complete-signup/route');
+    const res = await POST(jsonRequest({ accessToken: 'tok_usuario', flow: 'whatsapp', whatsapp: WHATSAPP }));
+    expect(res.status).toBe(200);
+    expect(mockState.verifyBrowserUserToken).toHaveBeenCalledWith('tok_usuario');
+    expect(mockState.exchangeCodeForToken).not.toHaveBeenCalled();
+    expect(mockState.registerPhoneNumber).toHaveBeenCalledWith('long_lived', '400500600', '123456');
   });
 });

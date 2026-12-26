@@ -7,6 +7,8 @@ import type { WebDraftCopy } from './web-draft-ai';
 import { copyDraftImagesToWebsite } from './web-draft-images';
 import { DEFAULT_WEB_DRAFT_OFFER, type WebDraftOffer, type WebDraftPurchaseCta } from './web-draft-html';
 import { logError } from './observability';
+import { WEB_SALES_SETTINGS_SINGLETON_ID } from './web-transfer';
+import { readText } from './personal-text-crypto';
 
 // =============================================================================
 // 25/10/2026 — comprar la web sin llamada, desde la página del borrador.
@@ -38,7 +40,9 @@ import { logError } from './observability';
 // borrador venía: lo encuentra en la ficha del cliente.
 // =============================================================================
 
-export const WEB_SALES_SETTINGS_SINGLETON_ID = '00000000-0000-0000-0000-000000000003';
+// 17/12/2026 — el id vive en web-transfer.ts, que también lee esta fila y no
+// debe arrastrar las dependencias de este módulo (borradores, publicación).
+export { WEB_SALES_SETTINGS_SINGLETON_ID };
 
 /** El de la fase 1 del plan de negocio: 4 webs al mes. */
 export const DEFAULT_WEB_SELF_SERVE_MONTHLY_CAP = 4;
@@ -191,7 +195,7 @@ export async function resolveWebDraft(prisma: PrismaClient, token: string): Prom
     token,
     businessName: draft.lead.contactName,
     phone: draft.lead.contactPhone,
-    address: draft.lead.summary?.replace(/^Negocio encontrado en\s*/i, '').replace(/\.$/, '') ?? null,
+    address: readText(draft.lead.summary, 'Lead.summary', null)?.replace(/^Negocio encontrado en\s*/i, '').replace(/\.$/, '') ?? null,
     city: draft.lead.searchLocation,
     primaryType: draft.lead.primaryType,
     themeKey: draft.themeKey,

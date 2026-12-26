@@ -12,12 +12,14 @@ import { isBackendConfigured, PORTAL_API_BASE_URL, SUPABASE_ANON_KEY } from './s
 import { prisma, isDatabaseConfigured } from './prisma';
 import { TIER_LABEL } from './billing-tier';
 import { getBillingForClient } from './stripe-billing';
+import { resolveConversationChannel } from './conversation-channel';
 // WP-25 — portal-session.ts imports MOCK_CLIENT / DEV_MOCK_CLIENT_BY_EMAIL
 // back from this module, so this is a deliberate circular import. Safe here
 // because neither module touches the other's bindings at top-level module
 // scope — only inside function bodies, evaluated after the module graph
 // finishes loading.
 import { resolveClientFromSession } from './portal-session';
+import { readJson, UNREADABLE_TEXT } from './personal-text-crypto';
 
 // Limitación conocida: es la tarifa de catálogo, no la de la suscripción. Desde
 // el plan de precios del 01/10/2026 quien contrató antes sigue pagando su precio
@@ -317,23 +319,10 @@ function extractTranscriptMessages(transcript: unknown): RawTranscriptEntry[] {
   return [];
 }
 
-// ChatbotConversation has no channel column — the only per-row channel
-// signal is the externalSessionId prefix each channel's /message route
-// writes (see e.g. telegram/message/route.ts's `telegram-<chatId>-`).
-// ConversationSummary['channel'] predates Canales and has no value for
-// telegram/messenger yet — 'other' there is honest, not a regression:
-// channel was hardcoded 'other' for every real conversation before this
-// fix, regardless of source. Web's session id (web/message/route.ts) is
-// an opaque client-generated string with no prefix — it's the only
-// other real writer of externalSessionId, so no-prefix-match defaults
-// to 'web' rather than 'other'.
-function inferChannelFromExternalSessionId(externalSessionId: string | null): ConversationSummary['channel'] {
-  if (!externalSessionId) return 'other';
-  if (externalSessionId.startsWith('whatsapp-')) return 'whatsapp';
-  if (externalSessionId.startsWith('instagram-')) return 'instagram';
-  if (externalSessionId.startsWith('telegram-') || externalSessionId.startsWith('messenger-')) return 'other';
-  return 'web';
-}
+// El canal sale de resolveConversationChannel (lib/conversation-channel.ts):
+// la columna `channel` que escribe el motor y, para las filas anteriores a
+// ella, el prefijo de externalSessionId. Hasta el 09/12/2026 aquí solo se
+// miraba el prefijo, y `messenger-`/`telegram-` salían como 'other' («Otro»).
 
 // WP-25 follow-up — same root cause as getOnboarding() above (KAIA-11955:
 // PORTAL_API_BASE_URL is unset on Vercel production, so portalFetch()
@@ -353,7 +342,7 @@ export async function listConversations(accessToken: string): Promise<Conversati
           where: { clientId: resolved.clientId },
           orderBy: { startedAt: 'desc' },
           take: 50,
-          select: { id: true, startedAt: true, duration: true, outcome: true, externalSessionId: true },
+          select: { id: true, startedAt: true, duration: true, outcome: true, externalSessionId: true, channel: true },
         });
         return rows.map(
           (r): ConversationSummary => ({
@@ -366,7 +355,7 @@ export async function listConversations(accessToken: string): Promise<Conversati
             // already falls back to the raw string for any value
             // outside the client-facing union.
             outcome: (r.outcome ?? 'unknown') as ConversationSummary['outcome'],
-            channel: inferChannelFromExternalSessionId(r.externalSessionId),
+            channel: resolveConversationChannel(r.channel, r.externalSessionId),
           }),
         );
       }
@@ -392,17 +381,29 @@ export async function getConversation(
       if (resolved && resolved.source === 'database') {
         const row = await prisma.chatbotConversation.findFirst({
           where: { id, clientId: resolved.clientId },
-          select: { id: true, startedAt: true, duration: true, outcome: true, transcript: true, externalSessionId: true },
+          select: {
+            id: true,
+            startedAt: true,
+            duration: true,
+            outcome: true,
+            transcript: true,
+            externalSessionId: true,
+            channel: true,
+          },
         });
         if (!row) return null;
-        const rawMessages = extractTranscriptMessages(row.transcript);
+        const rawMessages = extractTranscriptMessages(
+          // readJson y no openJson: si lanzara, el catch de abajo enseñaría una
+          // conversación de muestra como si fuera la del cliente.
+          readJson(row.transcript, 'ChatbotConversation.transcript', [{ role: 'system', content: UNREADABLE_TEXT }]),
+        );
         const endedAt = new Date(row.startedAt.getTime() + (row.duration ?? 0) * 1000).toISOString();
         return {
           id: row.id,
           startedAt: row.startedAt.toISOString(),
           endedAt,
           outcome: (row.outcome ?? 'unknown') as ConversationSummary['outcome'],
-          channel: inferChannelFromExternalSessionId(row.externalSessionId),
+          channel: resolveConversationChannel(row.channel, row.externalSessionId),
           messages: rawMessages.map((m, i) => ({
             id: m.id ?? `m${i}`,
             role: (m.role ?? 'user') as 'user' | 'assistant' | 'system',
@@ -669,6 +670,8 @@ export async function listAdminClients(search?: string | null): Promise<ChatbotC
         state: true,
         goLiveAt: true,
         createdAt: true,
+        isInternal: true,
+        isDemo: true,
       },
     });
     logListAdminClientsDiag({ ...diag, prismaReadOk: true, rowCount: dbRows.length });
@@ -694,6 +697,8 @@ export async function listAdminClients(search?: string | null): Promise<ChatbotC
           // but the ChatbotClient type requires the field. Surface null
           // until a follow-up wires the Supabase space id here.
           chatbotSpaceId: null,
+          isInternal: r.isInternal,
+          isDemo: r.isDemo,
         };
       });
     }

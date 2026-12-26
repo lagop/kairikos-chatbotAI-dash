@@ -24,6 +24,7 @@ import {
 import { logError } from './observability';
 import { RECALL_WITH_EXTRAS_WHERE } from './recall';
 import { isNumberBlocked } from './recall-blocklist';
+import { readText, sealText } from './personal-text-crypto';
 
 // =============================================================================
 // WP-XX (Fase 10) — the review half, over WhatsApp.
@@ -191,7 +192,7 @@ async function hydrateCalls(prisma: PrismaClient, ids: readonly string[]): Promi
     where: { id: { in: [...ids] } },
     select: { id: true, fromNumber: true, withheld: true, transcript: true, outcome: true },
   });
-  const byId = new Map(rows.map((row) => [row.id, row]));
+  const byId = new Map(rows.map((row) => [row.id, { ...row, transcript: readText(row.transcript, 'CallEvent.transcript') }]));
   return ids.map((id) => byId.get(id)).filter((row): row is DigestCall => row !== undefined);
 }
 
@@ -289,7 +290,7 @@ export async function applyDigestReply(
     if (digest.clarifiedAt) {
       // Asked once already. Record the attempt and stop.
       await prisma.recallDigest
-        .update({ where: { id: digest.id }, data: { rawResponse: input.text.slice(0, 1000) } })
+        .update({ where: { id: digest.id }, data: { rawResponse: sealText(input.text.slice(0, 1000)) } })
         .catch(() => null);
       return { status: 'ignored', reason: 'unclear_again' };
     }
@@ -302,7 +303,7 @@ export async function applyDigestReply(
   await prisma.recallDigest.update({
     where: { id: digest.id },
     data: {
-      rawResponse: input.text.slice(0, 1000),
+      rawResponse: sealText(input.text.slice(0, 1000)),
       selectedCallEventIds: selectedIds,
       respondedAt: now,
     },
@@ -347,7 +348,7 @@ async function sendClarification(
   await prisma.recallDigest
     .update({
       where: { id: digestId },
-      data: { clarifiedAt: now, rawResponse: rawText.slice(0, 1000) },
+      data: { clarifiedAt: now, rawResponse: sealText(rawText.slice(0, 1000)) },
     })
     .catch(() => null);
 }

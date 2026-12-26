@@ -1,3 +1,5 @@
+import type { ConversationChannel } from '@/lib/conversation-channel';
+
 export type ChatbotTier = 'starter' | 'pro' | 'premium';
 
 // WP-23 — this used to be a 5-value UI vocabulary (`in_progress`, underscore)
@@ -44,6 +46,9 @@ export interface ChatbotClient {
   createdAt: string;
   goLiveDate: string | null;
   chatbotSpaceId: string | null;
+  // Cuenta nuestra o de demostración. Solo las rellena listAdminClients.
+  isInternal?: boolean;
+  isDemo?: boolean;
 }
 
 export interface ChatbotClientUser {
@@ -80,7 +85,8 @@ export interface ConversationSummary {
   startedAt: string;
   durationSeconds: number;
   outcome: 'resolved' | 'escalated' | 'abandoned';
-  channel: 'whatsapp' | 'web' | 'instagram' | 'other';
+  // Ver lib/conversation-channel.ts: columna `channel` o, si falta, prefijo de sesión.
+  channel: ConversationChannel;
 }
 
 export interface ConversationTranscript {

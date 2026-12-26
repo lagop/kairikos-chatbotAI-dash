@@ -11,6 +11,10 @@ export const runtime = 'nodejs';
 const ERROR_STATUS: Record<string, number> = {
   web_quote_not_found: 404,
   not_accepted: 409,
+  // 17/12/2026 — sin titular o IBAN en Configuración → Webs no se factura:
+  // el cliente no sabría adónde transferir.
+  transfer_details_missing: 409,
+  invalid_installments: 409,
   no_tenant: 503,
   stripe_customer_create_failed: 503,
   stripe_error: 502,

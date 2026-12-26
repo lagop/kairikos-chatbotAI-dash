@@ -4,7 +4,7 @@ import path from 'node:path';
 import { heroImageUrls, renderWebDraftHtml, themeForVariant } from './web-draft-html';
 import type { WebDraftCopy } from './web-draft-ai';
 import type { SiteContent } from './site-content';
-import { renderSiteFiles, type SiteTemplateSource } from './site-template';
+import { renderSiteFiles, templateAssets, type SiteTemplateSource } from './site-template';
 import { fontBySlug, linkedFontSlugs } from './site-fonts';
 
 // =============================================================================
@@ -262,8 +262,26 @@ export async function buildDesignedWebsiteFiles(input: DesignedWebsiteBuildInput
     now: input.now,
     edicion: input.edicion,
   });
-  const fonts = await fontFiles(pages.map((p) => p.content.toString('utf8')));
-  return [...pages, ...(hero ? [hero] : []), ...(input.uploads ?? []), ...stock.files, ...fonts];
+  const html = pages.map((p) => p.content.toString('utf8'));
+  const fonts = await fontFiles(html);
+  return [...pages, ...(hero ? [hero] : []), ...(input.uploads ?? []), ...stock.files, ...(await templateAssetFiles(input.template, html)), ...fonts];
+}
+
+/** Las imágenes propias de la plantilla (site-template.ts, templateAssets) que
+ *  de verdad usa alguna página: sin la portada, una web no sube los fotogramas
+ *  de la hogaza. Un archivo que faltara en public/ se salta, como las fotos. */
+async function templateAssetFiles(template: SiteTemplateSource, pages: string[]): Promise<WebsiteFile[]> {
+  const used = templateAssets(template).filter((a) => pages.some((p) => p.includes(a.path)));
+  const files = await Promise.all(
+    used.map(async (a): Promise<WebsiteFile | null> => {
+      try {
+        return { path: a.path, content: await readFile(path.join(process.cwd(), 'public', a.source)) };
+      } catch {
+        return null;
+      }
+    }),
+  );
+  return files.filter((f): f is WebsiteFile => f !== null);
 }
 
 /** Comprobación de que no queda ningún enlace al portal en lo que se publica.

@@ -40,6 +40,7 @@ import {
   retryChannelWebhookDelivery,
   retryPendingChannelWebhooks,
 } from '@/lib/channel-webhook';
+import { sealJson, isSealed, openJson } from '@/lib/personal-text-crypto';
 
 function jsonResponse(ok = true, status = 200, text = '') {
   return { ok, status, text: async () => text } as unknown as Response;
@@ -280,5 +281,42 @@ describe('retryPendingChannelWebhooks', () => {
 
     expect(result.scanned).toBe(1);
     expect(result.stillFailed).toBe(1);
+  });
+});
+
+describe('reintento con el payload cifrado', () => {
+  const row = () => ({
+    id: 'dlv_1', connectionType: 'telegram', connectionId: 'conn_1', clientId: 'client_1',
+    status: 'failed', attempts: 1, payload: sealJson({ event: 'connected', botUsername: 'kairikos_bot' }),
+  });
+  beforeEach(() => {
+    vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_KEY', 'a1'.repeat(32));
+    vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_WRITES', 'on');
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('al conectar, guarda el payload cifrado y a n8n le llega en claro', async () => {
+    mockState.deliveryCreate.mockResolvedValue({ id: 'dlv_1' });
+    mockState.fetch.mockResolvedValue(jsonResponse(true, 200));
+    await deliverChannelEvent(baseEvent);
+    const { payload } = mockState.deliveryCreate.mock.calls[0][0].data;
+    expect(isSealed(payload)).toBe(true);
+    expect(openJson(payload)).toEqual(baseEvent.payload);
+    expect(JSON.parse(mockState.fetch.mock.calls[0][1].body)).toMatchObject(baseEvent.payload);
+  });
+
+  it('manda el contenido descifrado', async () => {
+    mockState.deliveryFindUnique.mockResolvedValue(row());
+    mockState.fetch.mockResolvedValue(jsonResponse(true, 200));
+    expect(await retryChannelWebhookDelivery('dlv_1')).toMatchObject({ ok: true });
+    expect(JSON.parse(mockState.fetch.mock.calls[0][1].body)).toMatchObject({ event: 'connected', botUsername: 'kairikos_bot' });
+  });
+
+  it('si no se puede leer, no manda nada ni gasta un intento', async () => {
+    mockState.deliveryFindUnique.mockResolvedValue(row());
+    vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_KEY', '');
+    expect(await retryChannelWebhookDelivery('dlv_1')).toMatchObject({ ok: false, error: 'payload_unreadable' });
+    expect(mockState.fetch).not.toHaveBeenCalled();
+    expect(mockState.deliveryUpdate).not.toHaveBeenCalled();
   });
 });

@@ -1,5 +1,5 @@
 import 'server-only';
-import type { PrismaClient } from '@prisma/client';
+import type { Prisma, PrismaClient } from '@prisma/client';
 import { logError } from '@/lib/observability';
 import { hasLeadsInboxAccess } from '@/lib/leads';
 import { classifyContact } from '@/lib/website-form';
@@ -22,6 +22,7 @@ import {
   type Lang,
 } from './enquiry-rules';
 import { fromWithName, sendCarteraEmail } from './emails';
+import { UNREADABLE_TEXT, readJson, sealJson, sealText } from '../personal-text-crypto';
 
 // =============================================================================
 // Cartera — los contactos de la web (PR 5): guardarlos, avisar, copiarlos como
@@ -107,7 +108,7 @@ export async function receiveEnquiry(prisma: PrismaClient, site: EnquirySite, in
         contact: input.contact,
         lang: input.lang,
         consentAt: now,
-        payload: payload as object,
+        payload: sealJson(payload as Prisma.InputJsonValue),
         status: 'nuevo',
         createdAt: now,
       },
@@ -175,7 +176,7 @@ async function copyAsLead(
           contactName: e.name,
           contactPhone: contact.phone,
           contactEmail: contact.email,
-          summary: leadSummary(e.kind, e.summary, e.refs, e.homes),
+          summary: sealText(leadSummary(e.kind, e.summary, e.refs, e.homes)),
         },
         select: { id: true },
       });
@@ -301,23 +302,26 @@ export async function listEnquiriesForPanel(db: Db, siteId: string) {
     }),
   ]);
   const byRef = new Map(homes.map((h) => [h.ref, h]));
-  return rows.map((r) => ({
-    id: r.id,
-    kind: r.kind,
-    refs: r.refs.map((ref) => ({
-      ref,
-      homeId: byRef.get(ref)?.id ?? null,
-      title: byRef.get(ref)?.title ?? null,
-    })),
-    name: r.name,
-    contact: r.contact,
-    lang: r.lang,
-    summary: describeEnquiry(r.kind, (r.payload ?? {}) as Record<string, unknown>, r.refs),
-    status: r.status,
-    createdAt: r.createdAt.toISOString(),
-    consentAt: r.consentAt.toISOString(),
-    copiedToLeads: r.leadId !== null,
-  }));
+  return rows.map((r) => {
+    const payload = readJson(r.payload, 'CarteraEnquiry.payload', UNREADABLE_TEXT);
+    return {
+      id: r.id,
+      kind: r.kind,
+      refs: r.refs.map((ref) => ({
+        ref,
+        homeId: byRef.get(ref)?.id ?? null,
+        title: byRef.get(ref)?.title ?? null,
+      })),
+      name: r.name,
+      contact: r.contact,
+      lang: r.lang,
+      summary: payload === UNREADABLE_TEXT ? UNREADABLE_TEXT : describeEnquiry(r.kind, (payload ?? {}) as Record<string, unknown>, r.refs),
+      status: r.status,
+      createdAt: r.createdAt.toISOString(),
+      consentAt: r.consentAt.toISOString(),
+      copiedToLeads: r.leadId !== null,
+    };
+  });
 }
 
 export type EnquiryForPanel = Awaited<ReturnType<typeof listEnquiriesForPanel>>[number];

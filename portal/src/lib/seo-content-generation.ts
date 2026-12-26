@@ -1,8 +1,14 @@
 import 'server-only';
 import type { PrismaClient, Prisma } from '@prisma/client';
 import { getContentGenerationMinIntervalDays } from './seo-settings';
-import { generateArticleDraft, type QueryOpportunity } from './seo-content-ai';
+import {
+  generateArticleDraft,
+  MAX_PREVIOUS_ARTICLES_IN_PROMPT,
+  type PreviousArticle,
+  type QueryOpportunity,
+} from './seo-content-ai';
 import { logError } from './observability';
+import { searchAndAttachDraftImage } from './seo-draft-image';
 
 // =============================================================================
 // SEO con IA, Fase C — content generation. For each client with an
@@ -133,6 +139,24 @@ async function buildSourceSignals(prisma: PrismaClient, profile: ProfileForGener
   };
 }
 
+/**
+ * Lo ya escrito para ESTE perfil (no para el cliente: con dos webs, lo de
+ * una no limita a la otra), en cualquier estado — un descartado por
+ * repetido es justo lo que no hay que volver a escribir. Sale de nuestra
+ * tabla, no de WordPress: así la generación sigue sin llamadas externas en
+ * vivo. Lo que el negocio publicó por su cuenta en su blog no entra; es una
+ * limitación aceptada. Ver previousArticles en seo-content-ai.ts.
+ */
+async function loadPreviousArticles(prisma: PrismaClient, profileId: string): Promise<PreviousArticle[]> {
+  const rows = await prisma.seoContentDraft.findMany({
+    where: { profileId, title: { not: null } },
+    orderBy: { requestedAt: 'desc' },
+    take: MAX_PREVIOUS_ARTICLES_IN_PROMPT,
+    select: { title: true, targetKeyword: true },
+  });
+  return rows.flatMap((r) => (r.title ? [{ title: r.title, targetKeyword: r.targetKeyword }] : []));
+}
+
 export interface GenerationSweepResult {
   /** Perfiles cuya cadencia toca en este tick. */
   due: number;
@@ -215,6 +239,7 @@ export async function sweepDueProfiles(prisma: PrismaClient, now: Date = new Dat
 
   for (const profile of batch) {
     const sourceSignals = await buildSourceSignals(prisma, profile);
+    const previousArticles = await loadPreviousArticles(prisma, profile.id);
 
     const article = await generateArticleDraft({
       businessName: profile.businessName,
@@ -224,6 +249,7 @@ export async function sweepDueProfiles(prisma: PrismaClient, now: Date = new Dat
       siteUrl: profile.siteUrl,
       siteAudit: sourceSignals.siteAudit,
       queryOpportunities: sourceSignals.queryOpportunities as QueryOpportunity[],
+      previousArticles,
     });
 
     // Sin clave configurada no hay nada que cobrar ni que marcar: el
@@ -241,7 +267,8 @@ export async function sweepDueProfiles(prisma: PrismaClient, now: Date = new Dat
       continue;
     }
 
-    await prisma.seoContentDraft.create({
+    const draft = await prisma.seoContentDraft.create({
+      select: { id: true },
       data: {
         profileId: profile.id,
         clientId: profile.clientId,
@@ -256,9 +283,28 @@ export async function sweepDueProfiles(prisma: PrismaClient, now: Date = new Dat
       },
     });
 
-    // La cadencia solo avanza cuando hay artículo de verdad.
+    // La cadencia solo avanza cuando hay artículo de verdad. Va ANTES de la
+    // foto: con las esperas por el 429 de Pixabay (pixabay.ts) la petición
+    // del cron puede agotar sus 60 s a mitad de la foto, y si la cadencia
+    // no se hubiera apuntado, el siguiente barrido escribiría otro artículo.
     await prisma.seoProfile.update({ where: { id: profile.id }, data: { lastContentRequestedAt: now } });
     generated += 1;
+
+    // 15/12/2026 — la foto destacada. Best-effort: sin clave de Pixabay o
+    // sin resultados el artículo queda igual que antes, sin imagen, y nunca
+    // se pierde (el borrador ya está guardado). La búsqueda en inglés que
+    // propone la IA encuentra mucho más que la palabra clave en español.
+    const imageSearch = article.imageQuery
+      ? { query: article.imageQuery, lang: 'en' as const }
+      : article.targetKeyword
+        ? { query: article.targetKeyword, lang: 'es' as const }
+        : null;
+    if (imageSearch) {
+      const image = await searchAndAttachDraftImage(prisma, draft.id, imageSearch.query, imageSearch.lang);
+      if (!image.ok) {
+        logError('seo_content_generation.image_failed', new Error(image.error), { profileId: profile.id, draftId: draft.id }, 'warn');
+      }
+    }
   }
 
   return { due: due.length, processed: batch.length, generated, failed, skipped };

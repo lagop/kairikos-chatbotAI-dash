@@ -170,7 +170,8 @@ model ChatbotClient {
   // puede llamar cada cinco minutos sin que nadie reciba dos correos.
   lastValueReportAt           DateTime?                       @map("last_value_report_at")
   lastLoginAt                 DateTime?                       @map("last_login_at")
-  // A9 — cuentas nuestras: la de pruebas, las demos, un cliente interno.
+  // A9 — cuentas nuestras: la de pruebas, un cliente interno. Las demos
+  // tienen su propia columna desde el 26/12/2026 (isDemo, justo debajo).
   // Existen para probar productos, así que tienen productos "activos" que
   // nadie paga, y el MRR se calcula sobre lo contratado. Sin esta columna,
   // /admin/portal/metricas enseñaba 900 € de ingresos recurrentes que no
@@ -191,7 +192,20 @@ model ChatbotClient {
   //     cuenta interna es justamente donde se comprueba que salen y se leen
   //     bien.
   isInternal                  Boolean                         @default(false) @map("is_internal")
+  // 26/12/2026 — cuentas de demostración: escaparates de un producto para
+  // enseñarlo a un posible cliente. Hasta hoy se marcaban como internas, y la
+  // lista de clientes no podía distinguirlas de nuestras cuentas de trabajo.
+  //
+  // Igual que isInternal: fuera del dinero de A9, y sus prospectos siguen los
+  // plazos de borrado de Kairikos (retention-purge.ts), porque los busca
+  // Kairikos y no un cliente. Distinto de isInternal, a propósito: no entra en
+  // la lista diaria de llamadas ni en la venta de la web desde el borrador,
+  // que son de la prospección de verdad.
+  //
+  // La ficha las trata como excluyentes: marcar una desmarca la otra.
+  isDemo                      Boolean                         @default(false) @map("is_demo")
 
+  emailDeliveryProblems          EmailDeliveryProblem[]
   referralCodes                  ReferralCode[]                  @relation("ReferralCodeOwner")
   referredBy                     ReferralAttribution?            @relation("ReferredClient")
   prospectingWebDrafts           ProspectingWebDraft[]
@@ -216,6 +230,9 @@ model ChatbotClient {
   seoTargetKeywords              SeoTargetKeyword[]
   knowledgeDocuments             ChatbotKnowledgeDocument[]
   knowledgeDocumentAudits        ChatbotKnowledgeDocumentAudit[]
+  chatbotBookingLinks            ChatbotBookingLink[]
+  chatbotCalendarConnections     ChatbotCalendarConnection[]
+  chatbotBookings                ChatbotBooking[]
   webProjectMilestones           WebProjectMilestone[]
   leadWebhook                    LeadWebhook?
 
@@ -936,6 +953,12 @@ model ClientProduct {
   chatbotActivities          ChatbotActivity[]
   chatbotKnowledgeDocuments  ChatbotKnowledgeDocument[]
   chatWebEmbeds              ChatWebEmbed[]
+  // Citas, fase 0 (04/12/2026) — el enlace de reservas de ESTE chatbot.
+  chatbotBookingLink         ChatbotBookingLink?
+  // Citas, fase A — su agenda de Google, el historial y las solicitudes.
+  chatbotCalendarConnection  ChatbotCalendarConnection?
+  chatbotCalendarAudits      ChatbotCalendarAudit[]
+  chatbotBookings            ChatbotBooking[]
   conversationDigests        ConversationDigest[]
   conversationDigestSchedule ConversationDigestSchedule?
   chatbotUsage               ChatbotUsage?
@@ -1400,9 +1423,11 @@ model ChatbotConversation {
   // en ese turno. Una vez por conversación.
   contactNoticeShownAt DateTime? @map("contact_notice_shown_at")
 
-  client ChatbotClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  tenant Tenant?       @relation(fields: [tenantId], references: [id], onDelete: SetNull)
-  leads  Lead[]
+  client   ChatbotClient    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  tenant   Tenant?          @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+  leads    Lead[]
+  // Citas, fase A — las solicitudes de cita que salieron de esta conversación.
+  bookings ChatbotBooking[]
 
   @@unique([clientId, externalSessionId])
   @@index([clientId, startedAt])
@@ -1524,6 +1549,228 @@ model ChatbotKnowledgeDocumentAudit {
   @@index([documentId, changedAt])
   @@index([clientId, changedAt])
   @@index([tenantId])
+}
+
+// =============================================================================
+// Citas desde el chatbot, fase 0 (04/12/2026) — docs/plan-citas-chatbot.md.
+//
+// El negocio pega el enlace de su herramienta de reservas (Calendly, Cal.com,
+// su perfil de Doctoralia…) y el bot lo ofrece cuando alguien pide cita. No
+// consulta ni escribe en ningún calendario: eso son las fases A y B.
+//
+// Una fila por chatbot (`client_product_id` único: el chatbot es
+// multi-instancia y cada negocio tiene su herramienta). El enlace NO lo
+// escribe el modelo: el modelo solo marca `offerBookingLink` y el servidor
+// pega esta URL tal cual (chatbot-booking-link.ts), así que no puede
+// inventarla ni estropearla.
+//
+// Quitar el enlace pone `url` a NULL en vez de borrar la fila: la auditoría
+// cuelga de ella con Cascade y se perdería el historial.
+// =============================================================================
+model ChatbotBookingLink {
+  id              String  @id @default(uuid()) @db.Uuid
+  clientProductId String  @unique @map("client_product_id") @db.Uuid
+  clientId        String  @map("client_id")
+  /// https, validada por normalizeBookingLink. NULL = sin enlace (el bot
+  /// responde exactamente igual que antes de que existiera esto).
+  url             String?
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  clientProduct ClientProduct             @relation(fields: [clientProductId], references: [id], onDelete: Cascade)
+  client        ChatbotClient             @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  audits        ChatbotBookingLinkAudit[]
+
+  @@index([clientId])
+  @@map("chatbot_booking_link")
+}
+
+/// Append-only. En la fase 0 solo escribe el cliente, así que basta `actorId`
+/// con la forma 'client:<clientId>'.
+model ChatbotBookingLinkAudit {
+  id            String   @id @default(uuid()) @db.Uuid
+  bookingLinkId String   @map("booking_link_id") @db.Uuid
+  clientId      String   @map("client_id")
+  /// 'set' | 'cleared'.
+  action        String
+  /// La URL no es un secreto (la ve cualquiera que hable con el bot), así que
+  /// se guarda entera: es justo lo que hay que poder reconstruir.
+  before        String?
+  after         String?
+  actorId       String   @map("actor_id")
+  changedAt     DateTime @default(now()) @map("changed_at")
+
+  bookingLink ChatbotBookingLink @relation(fields: [bookingLinkId], references: [id], onDelete: Cascade)
+
+  @@index([bookingLinkId, changedAt])
+  @@map("chatbot_booking_link_audit")
+}
+
+// =============================================================================
+// Citas, fase A (04/12/2026) — el chatbot mira el Google Calendar del negocio,
+// ofrece huecos libres de verdad y deja la cita como SOLICITUD que el negocio
+// confirma. Plan en docs/plan-citas-chatbot.md.
+//
+// Una conexión por chatbot (client_product_id: el chatbot es multi-instancia,
+// y dos negocios del mismo cliente tienen dos agendas). Es la cuarta copia del
+// patrón de Google del portal (Ficha, Search Console, GA4): cliente OAuth
+// propio, refresh token cifrado con su propia clave
+// (CALENDAR_TOKEN_ENCRYPTION_KEY) y el par del cliente OAuth en Ajustes →
+// Integraciones ('google_calendar').
+//
+// Los ajustes de la reserva viven en la misma fila porque no significan nada
+// sin una agenda conectada. `enabled` nace en false: conectar no basta, el
+// negocio revisa duración y antelación y lo enciende. Sin conexión, o con
+// enabled false, el turno del bot es exactamente el de antes.
+// =============================================================================
+model ChatbotCalendarConnection {
+  id                     String   @id @default(uuid()) @db.Uuid
+  clientProductId        String   @unique @map("client_product_id") @db.Uuid
+  clientId               String   @map("client_id")
+  /// 'google' | 'microsoft' (Outlook / Microsoft 365, desde la fase B).
+  provider               String   @default("google")
+  /// La cuenta que autorizó, sea del proveedor que sea (en la fase A se
+  /// llamaba google_account_email; la fase B la renombra).
+  accountEmail           String?  @map("account_email")
+  /// El calendario donde se miran los huecos y se apuntan las solicitudes.
+  /// 'primary' al conectar; el negocio puede elegir otro de los suyos.
+  calendarId             String   @default("primary") @map("calendar_id")
+  calendarName           String?  @map("calendar_name")
+  refreshTokenCiphertext Bytes    @map("refresh_token_ciphertext")
+  refreshTokenIv         Bytes    @map("refresh_token_iv")
+  refreshTokenTag        Bytes    @map("refresh_token_tag")
+  scopes                 String[]
+  /// 'active' | 'error' (el proveedor rechazó el token: hay que volver a conectar).
+  status                 String   @default("active")
+  lastError              String?  @map("last_error")
+  enabled                Boolean  @default(false)
+  /// Para los servicios del paso 3 sin `duracion_min`.
+  defaultDurationMinutes Int      @default(30) @map("default_duration_minutes")
+  leadMinutes            Int      @default(120) @map("lead_minutes")
+  bufferMinutes          Int      @default(0) @map("buffer_minutes")
+  horizonDays            Int      @default(14) @map("horizon_days")
+  /// Fase B. 'solicitud' (la confirma el negocio desde /portal/citas) |
+  /// 'directa' (queda confirmada al momento, solo si el evento llega al
+  /// calendario). Nace en 'solicitud': la reserva directa la elige el negocio.
+  bookingMode            String   @default("solicitud") @map("booking_mode")
+  /// Fase C. Cuántas horas antes de la cita se le recuerda a la persona por
+  /// su canal: 2 | 24 | 48, o NULL para no recordar. Nace en 24.
+  reminderHours          Int?     @default(24) @map("reminder_hours")
+
+  connectedAt DateTime @default(now()) @map("connected_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  clientProduct ClientProduct @relation(fields: [clientProductId], references: [id], onDelete: Cascade)
+  client        ChatbotClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([clientId])
+  @@map("chatbot_calendar_connection")
+}
+
+/// Append-only. Cuelga de la contratación y no de la conexión: desconectar
+/// borra la conexión (y con ella el token), y el historial tiene que quedar.
+/// Nunca lleva el token ni nada derivado de él: solo metadatos.
+model ChatbotCalendarAudit {
+  id              String   @id @default(uuid()) @db.Uuid
+  clientProductId String   @map("client_product_id") @db.Uuid
+  clientId        String   @map("client_id")
+  /// 'connected' | 'disconnected' | 'settings_changed' | 'token_rejected'.
+  action          String
+  before          Json?
+  after           Json?
+  /// 'client:<clientId>' o 'system' (Google rechazó el token).
+  actorId         String   @map("actor_id")
+  changedAt       DateTime @default(now()) @map("changed_at")
+
+  clientProduct ClientProduct @relation(fields: [clientProductId], references: [id], onDelete: Cascade)
+
+  @@index([clientProductId, changedAt])
+  @@map("chatbot_calendar_audit")
+}
+
+// Una cita pedida desde el chatbot. Nace 'solicitada' con un evento PROVISIONAL
+// (tentative) en el calendario del negocio, que la confirma o la rechaza desde
+// el portal. Estados (texto libre, transiciones en lib/chatbot-bookings.ts):
+//   'solicitada' → 'confirmada' | 'rechazada' | 'cancelada'
+//   'confirmada' → 'cancelada'
+//
+// Datos mínimos a propósito (en una clínica el motivo de la cita es un dato de
+// salud): servicio elegido de la lista del paso 3 y el nombre si lo dio. El
+// contacto está en la conversación (conversationId), no se copia aquí.
+model ChatbotBooking {
+  id                String    @id @default(uuid()) @db.Uuid
+  clientProductId   String    @map("client_product_id") @db.Uuid
+  clientId          String    @map("client_id")
+  conversationId    String?   @map("conversation_id")
+  channel           String?
+  status            String    @default("solicitada")
+  serviceName       String?   @map("service_name")
+  customerName      String?   @map("customer_name")
+  startsAt          DateTime  @map("starts_at")
+  endsAt            DateTime  @map("ends_at")
+  timezone          String
+  /// Fase B. El proveedor de la agenda donde está el evento ('google' |
+  /// 'microsoft'). Si el negocio reconecta con el otro, el evento viejo ya no
+  /// se puede tocar con el token nuevo: decideBooking lo detecta por aquí.
+  calendarProvider  String    @default("google") @map("calendar_provider")
+  calendarId        String    @map("calendar_id")
+  /// El id del evento en el calendario. NULL si el evento no llegó a crearse.
+  externalEventId   String?   @map("external_event_id")
+  decidedAt         DateTime? @map("decided_at")
+  /// Fase C. Cómo le llegó a la persona la última decisión del negocio
+  /// (confirmar, rechazar, cancelar): un NoticeOutcome de
+  /// chatbot-booking-notices.ts ('sent_text' | 'sent_template' | 'skipped_…' |
+  /// 'failed'). NULL si nunca se intentó.
+  noticeOutcome     String?   @map("notice_outcome")
+  /// Fase C. Cuándo lo reclamó el barrido de recordatorios. Se escribe ANTES
+  /// de enviar y una sola vez: un recordatorio fallido no se reintenta, porque
+  /// un reintento tras un envío que sí salió lo mandaría dos veces.
+  reminderAt        DateTime? @map("reminder_at")
+  /// Fase C. El NoticeOutcome del recordatorio, o 'skipped_too_late' /
+  /// 'skipped_confirmed_late' si no tocaba mandarlo.
+  reminderOutcome   String?   @map("reminder_outcome")
+  /// Cambiar de día desde el chat (chatbot-booking-reschedule.ts): la cita
+  /// que esta sustituye. La vieja se cancela cuando la nueva queda
+  /// confirmada (al momento en reserva directa; si no, cuando el negocio la
+  /// confirma). Si el negocio rechaza la nueva, la vieja sigue en pie.
+  replacesBookingId String?   @map("replaces_booking_id") @db.Uuid
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  clientProduct   ClientProduct         @relation(fields: [clientProductId], references: [id], onDelete: Cascade)
+  client          ChatbotClient         @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  conversation    ChatbotConversation?  @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  audits          ChatbotBookingAudit[]
+  replacesBooking ChatbotBooking?       @relation("ChatbotBookingReschedule", fields: [replacesBookingId], references: [id], onDelete: SetNull)
+  replacedBy      ChatbotBooking[]      @relation("ChatbotBookingReschedule")
+
+  @@index([clientProductId, status, startsAt])
+  @@index([replacesBookingId])
+  // Fase C — el barrido de recordatorios: confirmadas que empiezan pronto.
+  @@index([status, startsAt])
+  @@index([clientId])
+  @@map("chatbot_booking")
+}
+
+/// Append-only. Escriben el bot (al crear) y el cliente (al decidir).
+model ChatbotBookingAudit {
+  id         String   @id @default(uuid()) @db.Uuid
+  bookingId  String   @map("booking_id") @db.Uuid
+  clientId   String   @map("client_id")
+  /// 'created' | 'confirmed' | 'rejected' | 'cancelled' | 'rescheduled' (cancelada
+  /// porque otra cita la sustituyó: ver ChatbotBooking.replacesBookingId).
+  action     String
+  fromStatus String?  @map("from_status")
+  toStatus   String   @map("to_status")
+  /// 'bot:<canal>' (la persona, desde el chat) | 'client:<clientId>' (el negocio, desde el portal).
+  actorId    String   @map("actor_id")
+  changedAt  DateTime @default(now()) @map("changed_at")
+
+  booking ChatbotBooking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@index([bookingId, changedAt])
+  @@map("chatbot_booking_audit")
 }
 
 // =============================================================================
@@ -2702,6 +2949,9 @@ model IntegrationCredentialAudit {
 //   draft → sent → accepted → invoiced → paid              (no deposit)
 //   accepted → invoiced_deposit → deposit_paid →
 //     invoiced_final → paid                                (with depositCents set)
+//   17/12/2026 — en varios pagos por transferencia (installmentPercents):
+//   accepted → invoiced_deposit → deposit_paid → invoiced_final →
+//     [deposit_paid → invoiced_final →]… → paid             (installmentsPaid cuenta)
 //   draft/sent/accepted → cancelled                         (operator aborts, no Stripe)
 //   invoiced/invoiced_deposit/invoiced_final → cancelled    (voidInvoice, see
 //     canVoidInvoice in web-quotes.ts — only while the current invoice is
@@ -2726,6 +2976,18 @@ model WebQuote {
   // single-payment behavior unchanged. Operator-entered free amount, not a
   // fixed percentage — every quote here is already custom-priced.
   depositCents             Int?   @map("deposit_cents")
+  // 17/12/2026 — Web Premium se cobra por transferencia en varios pagos
+  // (decisión del 20/11/2026: 50 % al firmar, 25 % al aprobar el diseño y
+  // 25 % antes de publicar), editables por presupuesto (50/50, pago único…).
+  // Porcentajes enteros que suman 100, de 1 a 4 pagos; ver
+  // lib/web-quote-installments.ts. Vacío = presupuesto anterior a esto: se
+  // factura con depositCents (adelanto + saldo) o en un solo pago. Guardar
+  // porcentajes pone depositCents a null, para que nunca convivan los dos.
+  installmentPercents      Int[]  @default([]) @map("installment_percents")
+  // Cuántos pagos ha cobrado ya. Los estados no cambian de nombre
+  // (deposit_paid = «hay pagos cobrados y falta alguno», invoiced_final =
+  // «hay facturado un pago posterior al primero»): este contador dice cuál.
+  installmentsPaid         Int    @default(0) @map("installments_paid")
   currency                 String @default("eur")
   // Free text the CLIENT sees verbatim — what this quote covers.
   description              String
@@ -4952,13 +5214,58 @@ model SeoContentDraft {
   wordpressPostUrl String?   @map("wordpress_post_url")
   publishError     String?   @map("publish_error")
 
-  profile SeoProfile    @relation(fields: [profileId], references: [id], onDelete: Cascade)
-  client  ChatbotClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  tenant  Tenant?       @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+  // 15/12/2026 — la imagen destacada (lib/seo-draft-image.ts). imageQuery es
+  // la búsqueda que se hizo en Pixabay (la propone la IA, en inglés, o la
+  // escribe el operador); imageCandidates, lo que devolvió: un array de
+  // PixabayCandidate (lib/pixabay.ts), sin direcciones que caduquen. La foto
+  // elegida, ya descargada, vive en SeoContentDraftImage.
+  imageQuery      String? @map("image_query")
+  imageCandidates Json?   @map("image_candidates")
+
+  profile SeoProfile            @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  client  ChatbotClient         @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  tenant  Tenant?               @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+  image   SeoContentDraftImage?
 
   @@index([profileId])
   @@index([clientId])
   @@index([status])
+}
+
+// =============================================================================
+// 15/12/2026 — la foto destacada elegida para un artículo del SEO, ya
+// descargada. Tabla aparte y no columnas del borrador: un findMany de
+// borradores sin `select` se traería los bytes de todas las fotos.
+//
+// Se guarda la foto y no su dirección porque Pixabay no deja enlazar sus
+// imágenes de forma permanente y sus direcciones caducan en 24 h, y entre
+// que se genera el artículo y se publica pasan seis días.
+//
+// wordpressMediaId: el adjunto ya subido a WordPress. Si la publicación
+// falla después de subir la foto, el reintento la reutiliza en vez de
+// dejar una copia más en la biblioteca de medios del cliente. Se vacía al
+// cambiar de foto.
+// =============================================================================
+model SeoContentDraftImage {
+  id      String @id @default(uuid()) @db.Uuid
+  draftId String @unique @map("draft_id") @db.Uuid
+
+  // 'pixabay' — el único origen hoy; texto libre por si llega otro.
+  source   String
+  sourceId String @map("source_id")
+  author   String
+  pageUrl  String @map("page_url")
+
+  contentType String @map("content_type")
+  content     Bytes
+
+  wordpressMediaId String? @map("wordpress_media_id")
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  draft SeoContentDraft @relation(fields: [draftId], references: [id], onDelete: Cascade)
+
+  @@map("seo_content_draft_image")
 }
 
 // =============================================================================
@@ -5057,10 +5364,42 @@ model WebSalesSettings {
   id                  String   @id @db.Uuid
   // 0 = la compra desde el borrador está apagada.
   selfServeMonthlyCap Int      @default(4) @map("self_serve_monthly_cap")
+  // 17/12/2026 — la cuenta a la que el cliente transfiere los pagos de las
+  // webs por presupuesto (lib/web-transfer.ts). Aquí y no en el código ni en
+  // una variable de entorno: cambiar de banco es guardar en
+  // /admin/portal/settings/web. Sin las dos no se genera ninguna factura de
+  // presupuesto: el cliente no sabría adónde pagar.
+  transferHolder      String?  @map("transfer_holder")
+  // Normalizado: mayúsculas y sin espacios. Se enseña en grupos de 4.
+  transferIban        String?  @map("transfer_iban")
   updatedAt           DateTime @updatedAt @map("updated_at")
   updatedBy           String?  @map("updated_by")
 
   @@map("web_sales_settings")
+}
+
+// 18/12/2026 — direcciones de clientes (o del equipo) a las que Resend no está
+// entregando. Una fila por dirección, en minúsculas; la rellena el webhook de
+// Resend y se cierra sola (`resolvedAt`) con la siguiente entrega. Ver
+// lib/email-delivery.ts. No guarda asuntos ni direcciones de terceros.
+model EmailDeliveryProblem {
+  email      String    @id
+  // Null = es la dirección de un operador.
+  clientId   String?   @map("client_id")
+  // 'bounced' | 'suppressed' | 'complained' | 'transient'
+  kind       String
+  reason     String?
+  since      DateTime
+  // Fecha del último aviso de Resend, no de cuándo llegó: no vienen en orden.
+  lastAt     DateTime  @map("last_at")
+  // Cuándo se avisó al operador. Null = pendiente.
+  alertedAt  DateTime? @map("alerted_at")
+  resolvedAt DateTime? @map("resolved_at")
+
+  client ChatbotClient? @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([clientId])
+  @@map("email_delivery_problems")
 }
 
 // 2026-09-15 — a quién le llegan las alertas de operador. Singleton, mismo

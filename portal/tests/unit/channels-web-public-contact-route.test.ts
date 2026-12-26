@@ -8,6 +8,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { NextRequest } from 'next/server';
 import { WIDGET_CONTACT_NOTICE_VERSION } from '@/lib/web-widget-context';
+import { sealJson, isSealed, openJson } from '@/lib/personal-text-crypto';
 
 const mockState = vi.hoisted(() => ({
   isDatabaseConfigured: true,
@@ -15,6 +16,7 @@ const mockState = vi.hoisted(() => ({
   conversationFindUnique: vi.fn(),
   conversationUpdate: vi.fn(),
   clientFindUnique: vi.fn(),
+  configStepFindMany: vi.fn(),
   sendWidgetContactEmail: vi.fn(),
   logError: vi.fn(),
 }));
@@ -30,6 +32,7 @@ vi.mock('@/lib/prisma', () => ({
       update: (...a: unknown[]) => mockState.conversationUpdate(...a),
     },
     chatbotClient: { findUnique: (...a: unknown[]) => mockState.clientFindUnique(...a) },
+    chatbotConfigStep: { findMany: (...a: unknown[]) => mockState.configStepFindMany(...a) },
   },
 }));
 
@@ -77,6 +80,7 @@ beforeEach(() => {
   mockState.conversationFindUnique.mockReset().mockResolvedValue(CONVERSATION);
   mockState.conversationUpdate.mockReset().mockResolvedValue({});
   mockState.clientFindUnique.mockReset().mockResolvedValue({ email: 'duena@clinica.example' });
+  mockState.configStepFindMany.mockReset().mockResolvedValue([{ payload: { vertical: 'clinica' } }]);
   mockState.sendWidgetContactEmail.mockReset().mockResolvedValue({ ok: true, messageId: 'm1' });
   mockState.logError.mockReset();
 });
@@ -103,6 +107,16 @@ describe('POST /api/public/channels/web/contact', () => {
         lastMessage: '¿Hacéis urgencias los domingos?',
       }),
     );
+  });
+
+  it('pide el correo sin datos en una clínica, y con datos en un hotel', async () => {
+    const { POST } = await import('@/app/api/public/channels/web/contact/route');
+    await POST(makeRequest(validBody()));
+    expect(mockState.sendWidgetContactEmail.mock.calls[0][0].omitPersonalData).toBe(true);
+
+    mockState.configStepFindMany.mockResolvedValue([{ payload: { vertical: 'otro', nombre_comercial: 'Hotel Mar' } }]);
+    await POST(makeRequest(validBody()));
+    expect(mockState.sendWidgetContactEmail.mock.calls[1][0].omitPersonalData).toBe(false);
   });
 
   it('acepta un teléfono y aguanta sin nombre', async () => {
@@ -323,5 +337,30 @@ describe('POST /api/public/channels/web/contact — dominios permitidos', () => 
       await POST(makeRequest(validBody()));
       expect(mockState.conversationUpdate.mock.calls[0][0].data.duration).toBe(200);
     });
+  });
+});
+
+describe('contacto en una conversación cifrada', () => {
+  beforeEach(() => {
+    vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_KEY', 'a1'.repeat(32)); vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_WRITES', 'on');
+    mockState.conversationFindUnique.mockResolvedValue({ ...CONVERSATION, transcript: sealJson(CONVERSATION.transcript) });
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('conserva los turnos anteriores', async () => {
+    const { POST } = await import('@/app/api/public/channels/web/contact/route');
+    expect((await POST(makeRequest(validBody()))).status).toBe(200);
+    const raw = mockState.conversationUpdate.mock.calls[0][0].data.transcript;
+    expect(isSealed(raw)).toBe(true);
+    const written = openJson(raw) as unknown[];
+    expect(written).toHaveLength(3);
+    expect(written.slice(0, 2)).toEqual(CONVERSATION.transcript);
+  });
+
+  it('si no se puede leer, no escribe encima', async () => {
+    vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_KEY', '');
+    const { POST } = await import('@/app/api/public/channels/web/contact/route');
+    await expect(POST(makeRequest(validBody()))).rejects.toThrow('unreadable_personal_text');
+    expect(mockState.conversationUpdate).not.toHaveBeenCalled();
   });
 });

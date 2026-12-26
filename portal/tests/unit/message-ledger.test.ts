@@ -135,6 +135,8 @@ const KNOWN_SENDERS: Record<string, { ledger: boolean; why?: string }> = {
   'lib/prospecting-contact.ts': { ledger: false, why: 'MARKETING — conectar antes de vender el producto' },
   'lib/review-request-campaign.ts': { ledger: false, why: 'pendiente, mismo patrón' },
   'app/api/internal/channels/whatsapp/send/route.ts': { ledger: false, why: 'lo pide n8n, sin contexto de producto' },
+  // Citas, fase C — avisos y recordatorios fuera de la ventana de 24 h.
+  'lib/chatbot-booking-notices.ts': { ledger: true },
 };
 
 describe('cobertura del libro mayor', () => {

@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { loadFacebookSdk, describeSdkLoadError, type FBLoginResponse } from '@/lib/meta-embedded-signup-sdk';
+import { loadFacebookSdk, describeSdkLoadError, parseEmbeddedSignupMessage, type FBLoginResponse } from '@/lib/meta-embedded-signup-sdk';
 import { metaConnectButtons, type MetaConnectFlow } from '@/lib/meta-connect-buttons';
 
 // =============================================================================
@@ -68,7 +68,12 @@ const ERROR_LABEL: Record<string, string> = {
   invalid_user_token: 'Meta no confirmó la autorización. Vuelve a conectar y termina todos los pasos de la ventana.',
   not_configured: 'La conexión con Meta no está disponible ahora mismo.',
   service_unavailable: 'No disponible en este momento — contacta con soporte.',
+  whatsapp_register_failed:
+    'Tu número quedó dado de alta en Meta, pero Meta no dejó activarlo para enviar mensajes. Vuelve a conectar en unos minutos; si sigue fallando, escríbenos a soporte.',
 };
+
+const WHATSAPP_REGISTER_RATE_LIMITED =
+  'Meta ha bloqueado durante 72 horas los intentos de activar este número por haberlo intentado muchas veces. Escríbenos a soporte y lo terminamos nosotros.';
 
 export function MetaChannelCard({
   metaAppId,
@@ -97,6 +102,9 @@ export function MetaChannelCard({
   // Captured from Meta's WA_EMBEDDED_SIGNUP postMessage event while the
   // popup is open — arrives before FB.login()'s own callback fires.
   const whatsappSignup = useRef<{ wabaId: string; phoneNumberId: string } | null>(null);
+  // 10/12/2026 — el error que Meta cuenta dentro de su ventana (evento ERROR),
+  // para enseñárselo al cliente en vez de un «se cerró la ventana».
+  const whatsappSignupError = useRef<string | null>(null);
 
   const buttons = metaConnectButtons({
     allowedChannels,
@@ -110,16 +118,16 @@ export function MetaChannelCard({
 
   useEffect(() => {
     function handleMessage(event: MessageEvent) {
-      if (event.origin !== 'https://www.facebook.com') return;
-      let data: unknown;
-      try {
-        data = JSON.parse(event.data as string);
-      } catch {
-        return;
-      }
-      const payload = data as { type?: string; event?: string; data?: { waba_id?: string; phone_number_id?: string } };
-      if (payload.type === 'WA_EMBEDDED_SIGNUP' && payload.event === 'FINISH' && payload.data?.waba_id && payload.data?.phone_number_id) {
-        whatsappSignup.current = { wabaId: payload.data.waba_id, phoneNumberId: payload.data.phone_number_id };
+      // 10/12/2026 — como en la documentación de Meta: cualquier origen que
+      // acabe en facebook.com (la ventana puede ser web. o business.). Antes
+      // solo www., y en el ensayo no llegó ningún mensaje.
+      if (!event.origin.endsWith('facebook.com')) return;
+      const payload = parseEmbeddedSignupMessage(event.data);
+      if (!payload) return;
+      if (payload.event === 'FINISH' && payload.data?.waba_id && payload.data?.phone_number_id) {
+        whatsappSignup.current = { wabaId: String(payload.data.waba_id), phoneNumberId: String(payload.data.phone_number_id) };
+      } else if (payload.event === 'ERROR') {
+        whatsappSignupError.current = payload.data?.error_message ? String(payload.data.error_message) : 'error sin descripción';
       }
     }
     window.addEventListener('message', handleMessage);
@@ -132,16 +140,27 @@ export function MetaChannelCard({
     setError(null);
     setBusy(flow);
     whatsappSignup.current = null;
+    whatsappSignupError.current = null;
     try {
       await loadFacebookSdk(metaAppId);
       window.FB?.login(
         (response) => {
           void (async () => {
             try {
-              const code = flow === 'whatsapp' ? response.authResponse?.code : undefined;
-              const accessToken = flow === 'pages' ? response.authResponse?.accessToken : undefined;
+              const code = flow === 'whatsapp' ? response.authResponse?.code || undefined : undefined;
+              // 10/12/2026 — en el registro insertado Meta devolvió un token y
+              // no un code. Se manda solo si la ventana dijo FINISH: sin ese
+              // aviso, un token suelto es el de una ventana cerrada a medias.
+              const accessToken =
+                flow === 'pages' || (!code && whatsappSignup.current)
+                  ? response.authResponse?.accessToken || undefined
+                  : undefined;
               if (!code && !accessToken) {
-                setError('No se pudo completar la conexión — se cerró la ventana antes de terminar.');
+                setError(
+                  whatsappSignupError.current
+                    ? `Meta no pudo terminar el alta: ${whatsappSignupError.current}`
+                    : 'No se pudo completar la conexión — se cerró la ventana antes de terminar.',
+                );
                 return;
               }
               const res = await fetch('/api/portal/channels/meta/complete-signup', {
@@ -159,7 +178,11 @@ export function MetaChannelCard({
               });
               if (!res.ok) {
                 const detail = await res.json().catch(() => null);
-                setError(ERROR_LABEL[detail?.error] ?? 'No se pudo conectar con Meta.');
+                setError(
+                  detail?.error === 'whatsapp_register_failed' && detail?.detail === 'rate_limited'
+                    ? WHATSAPP_REGISTER_RATE_LIMITED
+                    : (ERROR_LABEL[detail?.error] ?? 'No se pudo conectar con Meta.'),
+                );
                 return;
               }
               router.refresh();

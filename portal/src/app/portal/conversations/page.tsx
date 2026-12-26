@@ -13,6 +13,9 @@ import { ConversationDigestsPanel, type ConversationDigestSummary, type Conversa
 import { HandoffInbox, type HandoffInboxRow } from '@/components/portal/HandoffInbox';
 import { handoffState } from '@/lib/chatbot-handoff';
 import { ConversationsExport } from '@/components/portal/ConversationsExport';
+import { conversationChannelLabel } from '@/lib/conversation-channel';
+import { conversationOutcomeLabel } from '@/lib/conversation-outcome';
+import { readJson, readText, UNREADABLE_TEXT } from '@/lib/personal-text-crypto';
 
 export const metadata: Metadata = {
   title: 'Conversaciones',
@@ -21,23 +24,12 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-const CHANNEL_LABEL: Record<string, string> = {
-  whatsapp: 'WhatsApp',
-  web: 'Web',
-  instagram: 'Instagram',
-  other: 'Otro',
-};
-
-const OUTCOME_LABEL: Record<string, string> = {
-  resolved: 'Resuelta',
-  escalated: 'Derivada',
-  abandoned: 'Abandonada',
-};
 
 const OUTCOME_PILL: Record<string, string> = {
   resolved: 'pill-success',
   escalated: 'pill-warning',
   abandoned: 'pill-muted',
+  fallback: 'pill-warning',
 };
 
 // Hora de Madrid, no la del proceso: en la VPS el servidor va en UTC, y sin
@@ -153,7 +145,9 @@ export default async function ConversationsPage(
         state: handoffState(row),
         requestedAt: row.handoffRequestedAt!.toISOString(),
         takenBy: row.handoffTakenBy,
-        lastMessage: lastUserMessage(row.transcript),
+        lastMessage: lastUserMessage(
+          readJson(row.transcript, 'ChatbotConversation.transcript', [{ role: 'user', content: UNREADABLE_TEXT }]),
+        ),
         chatbotName:
           selection.chatbots.length > 1 && row.clientProductId ? chatbotName.get(row.clientProductId) ?? null : null,
       }))
@@ -170,17 +164,20 @@ export default async function ConversationsPage(
         where: { clientProductId: selection.selected!.clientProductId },
       }),
     ]);
-    digestSummaries = digests.map((d) => ({
-      id: d.id,
-      windowStart: d.windowStart.toISOString(),
-      windowEnd: d.windowEnd.toISOString(),
-      generatedAt: d.generatedAt.toISOString(),
-      totalConversations: d.totalConversations,
-      escalatedCount: d.escalatedCount,
-      fallbackCount: d.fallbackCount,
-      summaryText: d.summaryText,
-      highlights: Array.isArray(d.highlights) ? (d.highlights as unknown[]).filter((h): h is string => typeof h === 'string') : [],
-    }));
+    digestSummaries = digests.map((d) => {
+      const highlights = readJson(d.highlights, 'ConversationDigest.highlights', []);
+      return {
+        id: d.id,
+        windowStart: d.windowStart.toISOString(),
+        windowEnd: d.windowEnd.toISOString(),
+        generatedAt: d.generatedAt.toISOString(),
+        totalConversations: d.totalConversations,
+        escalatedCount: d.escalatedCount,
+        fallbackCount: d.fallbackCount,
+        summaryText: readText(d.summaryText, 'ConversationDigest.summaryText'),
+        highlights: Array.isArray(highlights) ? (highlights as unknown[]).filter((h): h is string => typeof h === 'string') : [],
+      };
+    });
     if (schedule) {
       scheduleConfig = {
         enabled: schedule.enabled,
@@ -237,7 +234,7 @@ export default async function ConversationsPage(
                       className="px-4 py-3 align-middle"
                       data-testid="conversation-channel"
                     >
-                      {CHANNEL_LABEL[c.channel] ?? c.channel}
+                      {conversationChannelLabel(c.channel)}
                     </td>
                     <td
                       className="px-4 py-3 align-middle"
@@ -251,9 +248,9 @@ export default async function ConversationsPage(
                         data-testid="conversation-outcome"
                       >
                         {c.outcome === 'escalated' ? (
-                          <span data-testid="escalated-badge">{OUTCOME_LABEL[c.outcome] ?? c.outcome}</span>
+                          <span data-testid="escalated-badge">{conversationOutcomeLabel(c.outcome)}</span>
                         ) : (
-                          (OUTCOME_LABEL[c.outcome] ?? c.outcome)
+                          conversationOutcomeLabel(c.outcome)
                         )}
                       </span>
                     </td>

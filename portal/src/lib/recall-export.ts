@@ -4,6 +4,7 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 import { escapeCsvValue } from './lead-export';
 import { toWebStream } from './web-stream';
 import type { ExportFormat } from './client-data-audit';
+import { openText } from './personal-text-crypto';
 
 // =============================================================================
 // RGPD, encargo del tratamiento (25/11/2026, PR 2 del plan) — los registros
@@ -202,7 +203,8 @@ export async function* callPages(
       select: RECALL_EXPORT_SELECT,
     });
     if (page.length === 0) return;
-    yield page;
+    // Lanza si algo no se puede leer, como en chatbot-export.ts.
+    yield page.map((call) => ({ ...call, transcript: openText(call.transcript) }));
     if (page.length < pageSize) return;
     const last = page[page.length - 1];
     cursor = { startedAt: last.startedAt, id: last.id };

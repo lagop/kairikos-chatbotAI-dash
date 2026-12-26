@@ -254,7 +254,15 @@ export async function SeoPageBody({
     ? await prisma.seoContentDraft.findMany({
         where: { profileId: profile.id, status: 'pending_client_review' },
         orderBy: { clientReviewRequestedAt: 'asc' },
-        select: { id: true, title: true, bodyHtml: true, targetKeyword: true, metaDescription: true, clientReviewRequestedAt: true },
+        select: {
+          id: true,
+          title: true,
+          bodyHtml: true,
+          targetKeyword: true,
+          metaDescription: true,
+          clientReviewRequestedAt: true,
+          image: { select: { author: true, createdAt: true } },
+        },
       }).then((rows) =>
         rows.map((d) => ({
           id: d.id,
@@ -262,6 +270,7 @@ export async function SeoPageBody({
           bodyHtml: d.bodyHtml,
           targetKeyword: d.targetKeyword,
           metaDescription: d.metaDescription,
+          image: d.image ? { author: d.image.author, version: d.image.createdAt.getTime() } : null,
           autoPublishDeadline:
             computeAutoPublishDeadline({ status: 'pending_client_review', clientReviewRequestedAt: d.clientReviewRequestedAt })?.toISOString() ??
             null,

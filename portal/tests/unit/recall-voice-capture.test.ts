@@ -10,7 +10,7 @@
 //      inventado con el importe de otro.
 // =============================================================================
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 
 const mockState = vi.hoisted(() => ({
@@ -43,6 +43,7 @@ import {
   confirmationCard,
   DRAFT_TTL_MINUTES,
 } from '@/lib/recall-voice-capture';
+import { isSealed, openJson, openText, sealJson, sealText } from '@/lib/personal-text-crypto';
 
 const NOW = new Date('2026-09-15T12:00:00Z');
 
@@ -315,5 +316,42 @@ describe('resolveDraftWithReply', () => {
       where: { subscriptionId: 'sub_1', status: 'pending' },
       orderBy: { createdAt: 'desc' },
     });
+  });
+});
+
+describe('notas de voz — cifrado al guardar (PR 6)', () => {
+  beforeEach(() => {
+    vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_KEY', 'a1'.repeat(32));
+    vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_WRITES', 'on');
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('el borrador guarda la transcripción y lo extraído cifrados; la respuesta por WhatsApp va en claro', async () => {
+    const result = await captureVoiceNote(prisma, CAPTURE_INPUT);
+    const data = state.draftCreate.mock.calls[0][0].data;
+    expect(isSealed(data.transcript)).toBe(true);
+    expect(openText(data.transcript)).toContain('340 euros');
+    expect(isSealed(data.extracted)).toBe(true);
+    expect(openJson(data.extracted)).toMatchObject({ amount: 340, contactName: 'García' });
+    expect(JSON.stringify(result)).not.toContain('kte1:');
+  });
+
+  it('al confirmar, el trabajo y el presupuesto guardan lo dictado cifrado', async () => {
+    const draft = {
+      id: 'draft_1', clientId: 'client_1', tenantId: 'tenant_1', contactId: null, kind: 'quote',
+      transcript: sealText('Presupuesto para García, 340 euros'),
+      extracted: sealJson({ ...GARCIA, description: 'Cambiar el termo' }),
+      createdAt: new Date('2026-09-15T11:50:00Z'), expiresAt: new Date('2026-09-15T12:50:00Z'),
+    };
+    state.draftFindFirst.mockResolvedValue(draft);
+    await resolveDraftWithReply(prisma, { subscriptionId: 'sub_1', text: 'sí', now: NOW });
+    const quote = state.quoteCreate.mock.calls[0][0].data;
+    expect(openText(quote.rawCapture)).toBe('Presupuesto para García, 340 euros');
+    expect(isSealed(quote.description)).toBe(true);
+    expect(openText(quote.description)).toBe('Cambiar el termo');
+
+    state.draftFindFirst.mockResolvedValue({ ...draft, kind: 'job' });
+    await resolveDraftWithReply(prisma, { subscriptionId: 'sub_1', text: 'sí', now: NOW });
+    expect(isSealed(state.jobCreate.mock.calls[0][0].data.rawCapture)).toBe(true);
   });
 });

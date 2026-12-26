@@ -38,6 +38,11 @@
 // la verá el prospecto. Las carpetas de siempre siguen con todas las secciones:
 // el dueño puede añadir cualquiera desde el editor y el laboratorio las mide.
 //
+// 24/12/2026 — el <script> del marco puede traer sus piezas de otros archivos de
+// la carpeta (GSAP, la hogaza en 3D) con /*@incluir js/x.js*/: se juntan al
+// cargarla (scripts/plantilla-archivos.ts). Y `estructura.soloPara` la reserva a
+// un oficio: se pinta con la muestra de ese oficio.
+//
 // site-template.ts arrastra seo-article-html.ts, que importa 'server-only'
 // (fuera de Next no existe): se resuelve al módulo vacío de Next antes de
 // cargar las libs.
@@ -50,6 +55,7 @@ import { buildSync } from 'esbuild';
 import type { SiteTemplatePart, SiteTemplateSource } from '../src/lib/site-template';
 import type { SiteContentSampleName } from '../src/lib/site-content-samples';
 import type { SiteContent } from '../src/lib/site-content';
+import { incluirArchivos } from './plantilla-archivos';
 
 const PORTAL = resolve(__dirname, '..');
 
@@ -59,14 +65,14 @@ mod._resolveFilename = (request, ...rest) =>
   request === 'server-only' ? join(PORTAL, 'node_modules', 'next', 'dist', 'compiled', 'server-only', 'empty.js') : resolveFilename(request, ...rest);
 
 // require y no import: tiene que cargar DESPUÉS del parche de arriba.
-const { renderSiteFiles, SITE_TEMPLATE_PARTS } = require('../src/lib/site-template') as typeof import('../src/lib/site-template');
+const { renderSiteFiles, templateAssets, SITE_TEMPLATE_PARTS } = require('../src/lib/site-template') as typeof import('../src/lib/site-template');
 const { validateSiteTemplate } = require('../src/lib/site-template-validate') as typeof import('../src/lib/site-template-validate');
-const { SITE_CONTENT_SAMPLES, sectorSamples } = require('../src/lib/site-content-samples') as typeof import('../src/lib/site-content-samples');
+const { SITE_CONTENT_SAMPLES, AUDIENCE_SAMPLE_PHOTO, sampleContext, sectorSamples } = require('../src/lib/site-content-samples') as typeof import('../src/lib/site-content-samples');
 const { parseTemplateStyle } = require('../src/lib/site-style') as typeof import('../src/lib/site-style');
 const { SITE_VARIANT_PARTS, withVariantSet } = require('../src/lib/site-section-variants') as typeof import('../src/lib/site-section-variants');
 const { SITE_RICH_BLOCK_PARTS } = require('../src/lib/site-rich-blocks') as typeof import('../src/lib/site-rich-blocks');
 const { checkPlan } = require('../src/lib/site-template-checks') as typeof import('../src/lib/site-template-checks');
-const { conEstructura, parseTemplateStructure, templateStructureProblems } = require('../src/lib/site-template-structure') as typeof import('../src/lib/site-template-structure');
+const { conEstructura, parseTemplateStructure, templateAudience, templateStructureProblems } = require('../src/lib/site-template-structure') as typeof import('../src/lib/site-template-structure');
 
 interface Meta {
   nombre: string;
@@ -89,7 +95,7 @@ function load(dir: string): { meta: Meta; template: SiteTemplateSource; slug: st
     const body = read(part);
     if (body) secciones[part] = body;
   }
-  return { meta, template: { marco: read('marco'), secciones, estilo: (meta.estilo ?? null) as SiteTemplateSource['estilo'] }, slug: abs.split(/[\\/]/).pop() as string };
+  return { meta, template: { marco: incluirArchivos(read('marco'), abs), secciones, estilo: (meta.estilo ?? null) as SiteTemplateSource['estilo'] }, slug: abs.split(/[\\/]/).pop() as string };
 }
 
 /** La estructura de plantilla.json, comprobada (null si no trae). */
@@ -138,15 +144,16 @@ function comprobar(dir: string, out: string) {
   const root = resolve(out);
   rmSync(join(root, slug), { recursive: true, force: true });
   // La foto de su sector, como la vista previa del laboratorio.
-  const foto = `/web-draft/${['beauty', 'health', 'food', 'professional'].includes(meta.sector) ? meta.sector : 'trades'}.jpg`;
+  const muestra = templateAudience(meta.estructura) ?? meta.sector;
+  const foto = AUDIENCE_SAMPLE_PHOTO[muestra] ?? `/web-draft/${['beauty', 'health', 'food', 'professional'].includes(meta.sector) ? meta.sector : 'trades'}.jpg`;
   // Y el texto de su sector (sectorSamples), como la vista previa.
-  const ctx = { ...sectorSamples(meta.sector).context, fotos: { portada: foto, equipo: null, trabajo: null } };
+  const ctxDe = (name: SiteContentSampleName) => ({ ...sampleContext(muestra, name), fotos: { portada: foto, equipo: null, trabajo: null } });
   const estilo = parseTemplateStyle(clean.estilo);
   const withStyle: SiteTemplateSource = { ...clean, estilo };
   const sinJs: SiteTemplateSource = { ...withStyle, marco: clean.marco.replace(/<script\b[\s\S]*?<\/script>/gi, '') };
   for (const name of Object.keys(SITE_CONTENT_SAMPLES) as SiteContentSampleName[]) {
     for (const [variant, t] of [[name, withStyle], [`${name}-sin-js`, sinJs]] as const) {
-      for (const f of renderSiteFiles(t, sampleContent(meta.sector, name, foto), ctx)) write(join(root, slug, variant, f.path), f.content);
+      for (const f of renderSiteFiles(t, sampleContent(muestra, name, foto), ctxDe(name))) write(join(root, slug, variant, f.path), f.content);
     }
   }
   // Las variantes de estilo que medirá el laboratorio, con y sin script (con
@@ -154,18 +161,18 @@ function comprobar(dir: string, out: string) {
   const variants = new Map(checkPlan(estilo).filter((p) => p.acento || p.tipografia).map((p) => [variantDir(p.acento, p.tipografia), p]));
   for (const [vdir, { acento, tipografia }] of variants) {
     for (const name of Object.keys(SITE_CONTENT_SAMPLES) as SiteContentSampleName[]) {
-      const content = { ...sampleContent(meta.sector, name, foto), estilo: { acento: acento ?? '', tipografia: tipografia ?? '' } };
+      const content = { ...sampleContent(muestra, name, foto), estilo: { acento: acento ?? '', tipografia: tipografia ?? '' } };
       for (const [variant, t] of [[name, withStyle], [`${name}-sin-js`, sinJs]] as const) {
-        for (const f of renderSiteFiles(t, content, ctx)) write(join(root, slug, vdir, variant, f.path), f.content);
+        for (const f of renderSiteFiles(t, content, ctxDe(name))) write(join(root, slug, vdir, variant, f.path), f.content);
       }
     }
   }
   // Los juegos de variantes de sección (variantes-<k>/), igual.
   for (const k of new Set(checkPlan(estilo).flatMap((p) => (p.variantes === undefined ? [] : [p.variantes])))) {
     for (const name of Object.keys(SITE_CONTENT_SAMPLES) as SiteContentSampleName[]) {
-      const content = withVariantSet(sampleContent(meta.sector, name, foto), k);
+      const content = withVariantSet(sampleContent(muestra, name, foto), k);
       for (const [variant, t] of [[name, withStyle], [`${name}-sin-js`, sinJs]] as const) {
-        for (const f of renderSiteFiles(t, content, ctx)) write(join(root, slug, `variantes-${k}`, variant, f.path), f.content);
+        for (const f of renderSiteFiles(t, content, ctxDe(name))) write(join(root, slug, `variantes-${k}`, variant, f.path), f.content);
       }
     }
   }
@@ -173,16 +180,18 @@ function comprobar(dir: string, out: string) {
   const estructura = estructuraDe(meta);
   if (estructura) {
     for (const name of Object.keys(SITE_CONTENT_SAMPLES) as SiteContentSampleName[]) {
-      const content = conEstructura(sampleContent(meta.sector, name, foto), estructura);
+      const content = conEstructura(sampleContent(muestra, name, foto), estructura);
       for (const [variant, t] of [[name, withStyle], [`${name}-sin-js`, sinJs]] as const) {
-        for (const f of renderSiteFiles(t, content, ctx)) write(join(root, slug, 'estructura', variant, f.path), f.content);
+        for (const f of renderSiteFiles(t, content, ctxDe(name))) write(join(root, slug, 'estructura', variant, f.path), f.content);
       }
     }
   }
   write(join(root, slug, 'estilo.json'), JSON.stringify(estilo));
   // Lo que la vista previa sirve desde el portal.
+  for (const a of templateAssets(clean)) write(join(root, a.source), readFileSync(join(PORTAL, 'public', a.source)));
   cpSync(join(PORTAL, 'public', 'fuentes'), join(root, 'fuentes'), { recursive: true });
   cpSync(join(PORTAL, 'public', 'google-maps'), join(root, 'google-maps'), { recursive: true });
+  for (const f of Object.values(AUDIENCE_SAMPLE_PHOTO)) write(join(root, f), readFileSync(join(PORTAL, 'public', f)));
   for (const f of ['trades.jpg', 'beauty.jpg', 'health.jpg', 'food.jpg', 'professional.jpg']) write(join(root, 'web-draft', f), readFileSync(join(PORTAL, 'public', 'web-draft', f)));
   buildSync({
     entryPoints: [join(PORTAL, 'src', 'lib', 'site-template-checks.ts')],

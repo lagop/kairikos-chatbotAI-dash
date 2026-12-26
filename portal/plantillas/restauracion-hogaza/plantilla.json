@@ -1,0 +1,19 @@
+{
+  "nombre": "Panadería · Hogaza",
+  "sector": "food",
+  "variante": "solo panaderías: azul noche y amarillo, hogaza en 3D que gira y se abre al bajar, con encargo para recoger",
+  "encargo": "Panaderías con obrador propio. Es la landing «Masa Lenta» que pasó Orlando el 24/12/2026, convertida sin cambiarle el diseño: la portada se queda fija mientras se baja y una hogaza en 3D gira, se acerca y se abre por la mitad contando la corteza, el greñado y la miga; debajo, la cinta que se inclina con el movimiento, las razones, las hornadas de hoy en una tarjeta amarilla girada, los panes dibujados con su botón de añadir, el obrador, los pasos para encargar y el encargo con su total, que llega como mensaje. Azul noche, amarillo y teja; Bricolage Grotesque y DM Sans. No admite cambiar color ni letra. Escrita a mano a partir del original.",
+  "estructura": {
+    "soloPara": "panaderia",
+    "portada": [
+      { "tipo": "portada" },
+      { "tipo": "garantias" },
+      { "tipo": "bloque", "id": "hornadas" },
+      { "tipo": "servicios" },
+      { "tipo": "sobre" },
+      { "tipo": "proceso" },
+      { "tipo": "opiniones" },
+      { "tipo": "contacto" }
+    ]
+  }
+}

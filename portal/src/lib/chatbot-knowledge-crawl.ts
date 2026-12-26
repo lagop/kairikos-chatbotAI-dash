@@ -100,7 +100,9 @@ export async function fetchPageAsText(url: string): Promise<FetchPageResult> {
       return { ok: false, error: `unsupported_content_type:${contentType.split(';')[0]}` };
     }
 
-    const html = (await res.text()).slice(0, MAX_HTML_BYTES);
+    // No `res.text()`: decodifica SIEMPRE como UTF-8, diga lo que diga la
+    // página. Ver decodeHtmlBody.
+    const html = decodeHtmlBody(new Uint8Array(await res.arrayBuffer()).subarray(0, MAX_HTML_BYTES), contentType);
     const text = htmlToParagraphs(html);
     if (text.trim().length === 0) {
       // Casi siempre una web que se pinta entera con JavaScript: el HTML
@@ -116,6 +118,55 @@ export async function fetchPageAsText(url: string): Promise<FetchPageResult> {
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** Dónde buscan los navegadores el `<meta charset>`: en los primeros 1024 bytes. */
+const META_CHARSET_SNIFF_BYTES = 1024;
+
+function charsetFromContentType(contentType: string): string | null {
+  const match = /charset\s*=\s*["']?([^"';\s]+)/i.exec(contentType);
+  return match ? match[1] : null;
+}
+
+function charsetFromMeta(bytes: Uint8Array): string | null {
+  // latin1 es una lectura byte a byte: sirve para encontrar la etiqueta, que
+  // es ASCII, sea cual sea la codificación real del resto.
+  const head = Buffer.from(bytes.subarray(0, META_CHARSET_SNIFF_BYTES)).toString('latin1');
+  const direct = /<meta[^>]+charset\s*=\s*["']?([^"'\s/>;]+)/i.exec(head);
+  return direct ? direct[1] : null;
+}
+
+function decoderFor(label: string | null): TextDecoder | null {
+  if (!label) return null;
+  try {
+    return new TextDecoder(label.trim().toLowerCase());
+  } catch {
+    // Una etiqueta que no existe ('utf8mb4', una errata): se sigue buscando.
+    return null;
+  }
+}
+
+/**
+ * Bytes de la página → texto, respetando la codificación que ella declara.
+ *
+ * 09/12/2026 — buscando de dónde salían caracteres «�» en conversaciones del
+ * chat web: hasta hoy esto era `res.text()`, que en fetch decodifica siempre
+ * como UTF-8 e ignora el `charset`. Una web servida en ISO-8859-1 o
+ * windows-1252 (muchas webs antiguas de pyme) entraba en la base de
+ * conocimiento con «Peluquer�a» o «ma�ana» en cada palabra con tilde, y el
+ * bot, que contesta con ese material, podía repetirlo tal cual al visitante.
+ *
+ * El orden es el de un navegador: BOM, cabecera Content-Type, `<meta charset>`
+ * en el primer kilobyte, y UTF-8 si no hay nada. `stream: true` porque el
+ * cuerpo puede venir cortado en MAX_HTML_BYTES a mitad de un carácter: así el
+ * trozo incompleto del final se descarta en vez de convertirse en otro «�».
+ */
+export function decodeHtmlBody(bytes: Uint8Array, contentType: string): string {
+  const hasUtf8Bom = bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+  const decoder = hasUtf8Bom
+    ? new TextDecoder('utf-8')
+    : decoderFor(charsetFromContentType(contentType)) ?? decoderFor(charsetFromMeta(bytes)) ?? new TextDecoder('utf-8');
+  return decoder.decode(bytes, { stream: true });
 }
 
 /** Bloques cuyo cierre marca un salto de párrafo real. */

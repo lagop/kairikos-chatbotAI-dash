@@ -13,7 +13,7 @@
 //     plataforma no deje en el historial un mensaje que nadie recibió.
 // =============================================================================
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 
 const mockState = vi.hoisted(() => ({
@@ -43,6 +43,7 @@ import {
   isHandoffChannel,
   sendAgentMessage,
 } from '@/lib/chatbot-handoff';
+import { sealJson, isSealed, openJson } from '@/lib/personal-text-crypto';
 
 describe('parseRecipient', () => {
   it('saca el número de WhatsApp del id de sesión', () => {
@@ -167,6 +168,30 @@ describe('sendAgentMessage', () => {
     });
     mockState.decryptMetaToken.mockReturnValue('tok');
     mockState.sendWhatsapp.mockResolvedValue({ ok: true, data: {} });
+  });
+
+  describe('con la conversación cifrada', () => {
+    beforeEach(() => {
+      vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_KEY', 'a1'.repeat(32)); vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_WRITES', 'on');
+      state.conversationFindFirst.mockResolvedValue({ ...conversation, transcript: sealJson(conversation.transcript) });
+    });
+    afterEach(() => vi.unstubAllEnvs());
+
+    it('añade el turno al historial de verdad', async () => {
+      expect(await sendAgentMessage(prisma, input)).toEqual({ ok: true });
+      const raw = state.conversationUpdate.mock.calls[0][0].data.transcript;
+      expect(isSealed(raw)).toBe(true);
+      const entries = openJson(raw) as unknown[];
+      expect(entries).toHaveLength(2);
+      expect(entries[0]).toEqual(conversation.transcript[0]);
+    });
+
+    it('si no se puede leer, ni envía ni guarda', async () => {
+      vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_KEY', '');
+      await expect(sendAgentMessage(prisma, input)).rejects.toThrow('unreadable_personal_text');
+      expect(mockState.sendWhatsapp).not.toHaveBeenCalled();
+      expect(state.conversationUpdate).not.toHaveBeenCalled();
+    });
   });
 
   it('envía por el canal correcto, al destinatario sacado del id de sesión', async () => {

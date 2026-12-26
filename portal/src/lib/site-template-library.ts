@@ -3,6 +3,7 @@ import type { PrismaClient } from '@prisma/client';
 import type { SiteTemplateRow } from '@/components/admin/SiteTemplateLab';
 import { diffSiteTemplates } from './site-template-diff';
 import { recoverStaleJobs } from './site-template-jobs';
+import { templateAudience } from './site-template-structure';
 
 // =============================================================================
 // La biblioteca de plantillas tal como la ve el laboratorio del operador
@@ -63,6 +64,7 @@ export async function listSiteTemplates(prisma: PrismaClient): Promise<SiteTempl
       validacion: r.validacion as SiteTemplateRow['validacion'],
       estilo: r.estilo as SiteTemplateRow['estilo'],
       conEstructura: r.estructura != null,
+      soloPara: templateAudience(r.estructura),
       createdAt: r.createdAt.toISOString(),
       _count: r._count,
       correccionDe: r.correccionDe,

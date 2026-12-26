@@ -114,6 +114,19 @@ describe('las claves de cifrado de SEO (Search Console y GA4) llegan al contened
   });
 });
 
+// 04/12/2026 — Citas, fase A: la clave que cifra el refresh token de la agenda
+// de Google de cada chatbot. Mismo fallo que las de SEO si falta en deploy.yml:
+// el paso 12 diría «no disponible» para siempre aunque el par OAuth esté pegado.
+describe('la clave de cifrado de la agenda (citas) llega al contenedor', () => {
+  it('está en .env.example, docker-compose.yml y deploy.yml, como secreto propio', () => {
+    expect(portal('.env.example')).toMatch(/^CALENDAR_TOKEN_ENCRYPTION_KEY=/m);
+    expect(repo('docker-compose.yml')).toContain('CALENDAR_TOKEN_ENCRYPTION_KEY:');
+    const deploy = repo('.github/workflows/deploy.yml');
+    expect(deploy).toContain('CALENDAR_TOKEN_ENCRYPTION_KEY=${{ secrets.CALENDAR_TOKEN_ENCRYPTION_KEY }}');
+    expect(deploy).not.toMatch(/CALENDAR_TOKEN_ENCRYPTION_KEY=${{ secrets.GOOGLE_/);
+  });
+});
+
 // 15/11/2026 — Reserva propia para villas (docs/plan-reserva-villas.md). La
 // clave que cifra la clave de Stripe de cada dueño es un secreto; el
 // interruptor del modo real es una variable pública y, mientras llegue vacía,
@@ -173,5 +186,43 @@ describe('la publicación de la cartera llega a producción', () => {
 
   it('el scheduler llama a /api/cron/cartera-tick', () => {
     expect(repo('scripts/scheduler.sh')).toMatch(/ENDPOINTS="[^"]*\/api\/cron\/cartera-tick[ "]/);
+  });
+});
+
+// 18/12/2026 — la clave que cifra los textos de las personas
+// (personal-text-crypto.ts). Si se cae de deploy.yml cuando ya haya textos
+// cifrados, dejan de leerse en el despliegue siguiente.
+describe('PERSONAL_TEXT_ENCRYPTION_KEY llega al contenedor', () => {
+  it('está en .env.example, docker-compose.yml y deploy.yml, como secreto', () => {
+    expect(portal('.env.example')).toMatch(/^PERSONAL_TEXT_ENCRYPTION_KEY=$/m);
+    expect(repo('docker-compose.yml')).toContain('PERSONAL_TEXT_ENCRYPTION_KEY: ${PERSONAL_TEXT_ENCRYPTION_KEY:-}');
+    expect(repo('.github/workflows/deploy.yml')).toContain(
+      'PERSONAL_TEXT_ENCRYPTION_KEY=${{ secrets.PERSONAL_TEXT_ENCRYPTION_KEY }}',
+    );
+  });
+
+  it('el interruptor de vuelta atrás llega igual, como variable', () => {
+    expect(portal('.env.example')).toMatch(/^PERSONAL_TEXT_ENCRYPTION_WRITES=$/m);
+    expect(repo('docker-compose.yml')).toContain('PERSONAL_TEXT_ENCRYPTION_WRITES: ${PERSONAL_TEXT_ENCRYPTION_WRITES:-}');
+    expect(repo('.github/workflows/deploy.yml')).toContain(
+      'PERSONAL_TEXT_ENCRYPTION_WRITES=${{ vars.PERSONAL_TEXT_ENCRYPTION_WRITES }}',
+    );
+  });
+
+  it('la clave anterior, para los cambios de clave, llega como secreto', () => {
+    expect(portal('.env.example')).toMatch(/^PERSONAL_TEXT_ENCRYPTION_KEY_PREVIOUS=$/m);
+    expect(repo('docker-compose.yml')).toContain(
+      'PERSONAL_TEXT_ENCRYPTION_KEY_PREVIOUS: ${PERSONAL_TEXT_ENCRYPTION_KEY_PREVIOUS:-}',
+    );
+    expect(repo('.github/workflows/deploy.yml')).toContain(
+      'PERSONAL_TEXT_ENCRYPTION_KEY_PREVIOUS=${{ secrets.PERSONAL_TEXT_ENCRYPTION_KEY_PREVIOUS }}',
+    );
+  });
+
+  it('el despliegue la comprueba después de aplicarse', () => {
+    const deploy = repo('.github/workflows/deploy.yml');
+    expect(deploy.indexOf('/api/internal/personal-text-key')).toBeGreaterThan(
+      deploy.indexOf('Verificar que la versión desplegada es esta'),
+    );
   });
 });

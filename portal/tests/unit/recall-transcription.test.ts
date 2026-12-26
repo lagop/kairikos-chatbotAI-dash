@@ -7,8 +7,9 @@
 // do and do not become Leads, and that one bad row never aborts a sweep.
 // =============================================================================
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
+import { isSealed, openText } from '@/lib/personal-text-crypto';
 
 const mockState = vi.hoisted(() => ({
   transcribeRecording: vi.fn(),
@@ -226,5 +227,26 @@ describe('sweepPendingTranscriptions', () => {
     mockState.transcribeRecording.mockResolvedValue({ ok: true, text: 'segundo' });
 
     await expect(sweep()).resolves.toEqual({ scanned: 2, transcribed: 1, failed: 1 });
+  });
+});
+
+describe('transcribeCallEvent — cifrado al guardar (PR 6)', () => {
+  beforeEach(() => {
+    vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_KEY', 'a1'.repeat(32));
+    vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_WRITES', 'on');
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('guarda el recado cifrado en la llamada y el resumen cifrado en la solicitud', async () => {
+    const { transcribeCallEvent } = await import('@/lib/recall-transcription');
+    state.callEventFindUnique.mockResolvedValue(RECORDED);
+    mockState.transcribeRecording.mockResolvedValue({ ok: true, text: 'Tengo una fuga en el baño' });
+    await transcribeCallEvent(prisma, 'ce_1');
+    const write = state.callEventUpdate.mock.calls.find((c) => c[0].data.transcript)![0].data.transcript;
+    expect(isSealed(write)).toBe(true);
+    expect(openText(write)).toBe('Tengo una fuga en el baño');
+    const summary = state.leadCreate.mock.calls[0][0].data.summary;
+    expect(isSealed(summary)).toBe(true);
+    expect(openText(summary)).toBe('Tengo una fuga en el baño');
   });
 });

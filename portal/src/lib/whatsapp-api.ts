@@ -120,6 +120,28 @@ export function unsubscribeWaba(accessToken: string, wabaId: string): Promise<Wh
   return callGraphApi<{ success: boolean }>(accessToken, `/${wabaId}/subscribed_apps`, 'DELETE');
 }
 
+/**
+ * 10/12/2026 — registra el número en la Cloud API: sin esto, un número dado
+ * de alta en el registro insertado no puede enviar mensajes. Lo hacía un flujo
+ * de n8n, apagado desde el 03/12; ahora lo llama complete-signup.
+ *
+ * `pin` es el PIN de 6 dígitos de la verificación en dos pasos: si el número
+ * no la tenía, este es el que queda puesto; si ya la tenía, tiene que ser ese
+ * (ver whatsapp-two-step-pin.ts). Meta limita a 10 intentos por número en
+ * 72 h (error 133016). Nunca para Coexistence (recall-meta.ts) ni para una
+ * conexión manual: ese número ya está registrado y volver a hacerlo lo rompe.
+ */
+export function registerPhoneNumber(
+  accessToken: string,
+  phoneNumberId: string,
+  pin: string,
+): Promise<WhatsAppApiResult<{ success: boolean }>> {
+  return callGraphApi<{ success: boolean }>(accessToken, `/${phoneNumberId}/register`, 'POST', {
+    messaging_product: 'whatsapp',
+    pin,
+  });
+}
+
 export function sendMessage(
   accessToken: string,
   phoneNumberId: string,

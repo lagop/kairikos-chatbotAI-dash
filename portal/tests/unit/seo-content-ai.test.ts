@@ -125,6 +125,7 @@ describe('parseArticleResponse', () => {
       metaDescription: 'Qué mirar antes de comprar.',
       targetKeyword: 'candado alta seguridad',
       bodyHtml: '<h2>Qué mirar</h2><p>Lo primero es el arco.</p>',
+      imageQuery: '',
     });
   });
 
@@ -185,5 +186,47 @@ describe('generateArticleDraft', () => {
     mockState.resolveActiveAnthropicCredentials.mockResolvedValueOnce(RESOLVED);
     mockState.fetch.mockResolvedValueOnce(jsonResponse({ content: [{ type: 'text', text: 'Aquí tienes tu artículo:' }] }));
     expect(await generateArticleDraft(INPUT)).toEqual({ ok: false, error: 'anthropic_api_invalid_json' });
+  });
+});
+
+// 15/12/2026 — sin esta lista, el redactor repetía tema cada vez.
+describe('el prompt — artículos anteriores', () => {
+  const PREVIOUS = [
+    { title: 'Cómo elegir un candado', targetKeyword: 'candado alta seguridad' },
+    { title: 'Cerrajero urgente: qué preguntar', targetKeyword: null },
+  ];
+
+  it('lista los títulos y consultas ya escritos y prohíbe repetirlos', async () => {
+    const prompt = await promptFrom({ ...INPUT, previousArticles: PREVIOUS });
+    expect(prompt).toContain('ARTÍCULOS QUE YA SE ESCRIBIERON PARA ESTA WEB');
+    expect(prompt).toContain('- "Cómo elegir un candado" — consulta: "candado alta seguridad"');
+    expect(prompt).toContain('- "Cerrajero urgente: qué preguntar"\n');
+    expect(prompt).toContain('NO repitas ninguno de esos temas');
+  });
+
+  it('sin artículos anteriores no añade la sección', async () => {
+    const prompt = await promptFrom({ ...INPUT, previousArticles: [] });
+    expect(prompt).not.toContain('ARTÍCULOS QUE YA SE ESCRIBIERON');
+    mockState.fetch.mockReset();
+    expect(await promptFrom(INPUT)).not.toContain('ARTÍCULOS QUE YA SE ESCRIBIERON');
+  });
+
+  it('no pasa más de 30, aunque le lleguen más', async () => {
+    const many = Array.from({ length: 40 }, (_, i) => ({ title: `Artículo ${i}`, targetKeyword: null }));
+    const prompt = await promptFrom({ ...INPUT, previousArticles: many });
+    expect(prompt).toContain('"Artículo 29"');
+    expect(prompt).not.toContain('"Artículo 30"');
+  });
+});
+
+describe('imageQuery (15/12/2026)', () => {
+  it('se lee de la respuesta y se recorta', () => {
+    expect(parseArticleResponse(articleJson({ imageQuery: '  plumber kitchen repair ' }))?.imageQuery).toBe('plumber kitchen repair');
+    expect(parseArticleResponse(articleJson({ imageQuery: 'x'.repeat(300) }))?.imageQuery).toHaveLength(100);
+  });
+
+  it('si falta, el artículo vale igual con imageQuery vacía', () => {
+    expect(parseArticleResponse(articleJson({ imageQuery: undefined }))?.imageQuery).toBe('');
+    expect(parseArticleResponse(articleJson({ imageQuery: 42 }))?.imageQuery).toBe('');
   });
 });

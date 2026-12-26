@@ -83,7 +83,12 @@ export async function serveWebsitePreview(
     // Las tipografías, de /fuentes/ del portal (son los mismos archivos que
     // viajan con la web): pedirlas por aquí reconstruiría la web entera una
     // vez por cada archivo de tipografía.
-    const page = file.content.toString('utf8').replace(/href="(?:\.\.\/)*fuentes\//g, 'href="/fuentes/');
+    const page = file.content
+      .toString('utf8')
+      .replace(/href="(?:\.\.\/)*fuentes\//g, 'href="/fuentes/')
+      // Y los archivos propios de la plantilla (los fotogramas y la letra de Hogaza),
+      // por lo mismo.
+      .replace(/(src="|url\()(?:\.\.\/)*assets\/plantilla\//g, '$1/web-draft/plantillas/');
     const html = rewriteRelativeUrls(page, `${options.mount}${dir}`)
       // Es una vista previa: que no la indexe nadie aunque alguien la enlace.
       .replace(/<\/head>/i, '<meta name="robots" content="noindex, nofollow">\n</head>');

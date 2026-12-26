@@ -5,6 +5,7 @@ import { hasLeadsInboxAccess } from './leads';
 import { sendNewLeadEmail } from './leads-email';
 import { logError } from './observability';
 import { InMemoryRateLimiter } from './operator-crypto';
+import { sealText } from './personal-text-crypto';
 
 // =============================================================================
 // Producto Web, Fase 1 — el formulario de contacto de la web publicada.
@@ -117,7 +118,7 @@ export async function handleWebsiteFormSubmission(
           contactName: submission.name.trim().slice(0, 200) || null,
           contactPhone: contact.phone,
           contactEmail: contact.email,
-          summary,
+          summary: sealText(summary),
         },
       });
       await tx.leadAudit.create({
@@ -151,6 +152,9 @@ export async function handleWebsiteFormSubmission(
     channel: 'web',
     score: null,
     scoreReason: null,
+    // Con datos siempre, también en salud: sin bandeja contratada el mensaje no
+    // se guarda en ningún sitio, y quitarlo del correo sería perderlo.
+    omitPersonalData: false,
   });
   if (!sent.ok) {
     logError('website_form.email_failed', new Error(sent.error), { websiteId: website.id }, 'warn');

@@ -32,10 +32,13 @@ const MAX_TITLE_CHARS = 300;
 const MAX_META_CHARS = 500;
 const MAX_KEYWORD_CHARS = 200;
 const MAX_BODY_CHARS = 200_000;
+const MAX_IMAGE_QUERY_CHARS = 100;
 /** Cuántas consultas de oportunidad viajan al prompt. seo-content-generation
  *  ya las trae ordenadas por impresiones, así que las primeras son las de
  *  más alcance. */
 const MAX_OPPORTUNITIES_IN_PROMPT = 10;
+/** Cuántos artículos anteriores viajan al prompt (ver previousArticles). */
+export const MAX_PREVIOUS_ARTICLES_IN_PROMPT = 30;
 
 export async function isSeoContentAIConfigured(): Promise<boolean> {
   return (await resolveActiveAnthropicCredentials()) !== null;
@@ -57,6 +60,22 @@ export interface GenerateArticleInput {
   /** SeoAuditResult ya guardado (títulos, meta, encabezados…), tal cual. */
   siteAudit: unknown;
   queryOpportunities: QueryOpportunity[];
+  /**
+   * Lo que ya se escribió para esta web, del más reciente al más antiguo,
+   * descartados incluidos. Sin esto el redactor no tenía memoria: cada
+   * artículo se escribía desde cero con las mismas señales, y sin datos de
+   * Search Console las señales son solo la descripción del negocio, que no
+   * cambia. En kairikos.com salieron así 23 artículos casi idénticos sobre
+   * «llamadas perdidas en la obra» entre el 06/10 y el 12/12/2026 (21 se
+   * descartaron a mano el 15/12). Un descartado cuenta igual: si se
+   * descartó por repetido, volver a escribirlo es el mismo error.
+   */
+  previousArticles?: PreviousArticle[];
+}
+
+export interface PreviousArticle {
+  title: string;
+  targetKeyword: string | null;
 }
 
 export interface ArticleDraft {
@@ -64,6 +83,10 @@ export interface ArticleDraft {
   metaDescription: string;
   targetKeyword: string;
   bodyHtml: string;
+  /** 15/12/2026 — búsqueda en inglés para la foto destacada de Pixabay
+   *  (seo-draft-image.ts). Vacía si el modelo no la dio: entonces se busca
+   *  con la palabra clave, en español. */
+  imageQuery: string;
 }
 
 export type GenerateArticleResult =
@@ -73,6 +96,7 @@ export type GenerateArticleResult =
 
 function buildSystemPrompt(input: GenerateArticleInput): string {
   const opportunities = input.queryOpportunities.slice(0, MAX_OPPORTUNITIES_IN_PROMPT);
+  const previous = (input.previousArticles ?? []).slice(0, MAX_PREVIOUS_ARTICLES_IN_PROMPT);
 
   return [
     `Escribes un artículo para el blog de "${input.businessName}", un negocio pequeño. El objetivo es que ese artículo posicione en Google y traiga clientes reales, no tráfico suelto.`,
@@ -94,6 +118,15 @@ function buildSystemPrompt(input: GenerateArticleInput): string {
         ].join('\n')
       : 'No hay todavía datos de Search Console: elige tú un tema útil y buscable a partir de la descripción del negocio y de su público.',
     '',
+    ...(previous.length > 0
+      ? [
+          'ARTÍCULOS QUE YA SE ESCRIBIERON PARA ESTA WEB (del más reciente al más antiguo, descartados incluidos):',
+          ...previous.map((a) => `- "${a.title}"${a.targetKeyword ? ` — consulta: "${a.targetKeyword}"` : ''}`),
+          '',
+          'NO repitas ninguno de esos temas ni de esas consultas, tampoco con otras palabras ni con otro enfoque del mismo problema: dos artículos que responden a la misma búsqueda compiten entre sí en Google y el segundo no suma nada. Si una consulta de Search Console ya está cubierta por un artículo anterior, elige otra. Busca un tema claramente distinto: otro servicio del negocio, otra duda de su público, otra situación en la que le necesitan.',
+          '',
+        ]
+      : []),
     'REGLAS:',
     '- Escribe en español, en el tono indicado, dirigiéndote al público descrito.',
     '- Entre 700 y 1000 palabras. Frases cortas, sin relleno ni introducciones vacías.',
@@ -107,10 +140,11 @@ function buildSystemPrompt(input: GenerateArticleInput): string {
     '- NO incluyas <h1> (WordPress ya pinta el título), ni <html>, <head>, <body>, ni estilos, ni scripts, ni imágenes.',
     '',
     'SALIDA — responde SOLO con un objeto JSON válido, sin texto antes ni después:',
-    '{"title": string, "metaDescription": string, "targetKeyword": string, "bodyHtml": string}',
+    '{"title": string, "metaDescription": string, "targetKeyword": string, "imageQuery": string, "bodyHtml": string}',
     '- `title`: máximo 60 caracteres, sin comillas alrededor.',
     '- `metaDescription`: máximo 155 caracteres, que invite a hacer clic.',
     '- `targetKeyword`: la consulta que has elegido, tal cual.',
+    '- `imageQuery`: 2 a 4 palabras EN INGLÉS para buscar una foto de banco de imágenes que acompañe al artículo. Describe una escena concreta y fotografiable (personas, objetos, lugares), no conceptos abstractos ni el nombre del negocio. Ej.: "electrician phone call", "dentist patient smiling".',
   ].join('\n');
 }
 
@@ -127,6 +161,7 @@ export function parseArticleResponse(text: string): ArticleDraft | null {
   const bodyHtml = str(obj.bodyHtml);
   const targetKeyword = str(obj.targetKeyword);
   const metaDescription = str(obj.metaDescription);
+  const imageQuery = str(obj.imageQuery);
 
   // title y bodyHtml son obligatorios en el contrato del draft (ver la ruta
   // del callback): sin ellos no hay artículo que revisar.
@@ -137,6 +172,7 @@ export function parseArticleResponse(text: string): ArticleDraft | null {
     bodyHtml: bodyHtml.slice(0, MAX_BODY_CHARS),
     targetKeyword: (targetKeyword ?? '').slice(0, MAX_KEYWORD_CHARS),
     metaDescription: (metaDescription ?? '').slice(0, MAX_META_CHARS),
+    imageQuery: (imageQuery ?? '').slice(0, MAX_IMAGE_QUERY_CHARS),
   };
 }
 

@@ -61,7 +61,7 @@ describe('loadBusinessMetrics — las cuentas internas no cuentan', () => {
     await loadBusinessMetrics(prisma);
 
     expect(calls.clientProductFindMany[0]).toMatchObject({
-      where: { status: 'active', client: { isInternal: false } },
+      where: { status: 'active', client: { isInternal: false, isDemo: false } },
     });
   });
 
@@ -70,7 +70,7 @@ describe('loadBusinessMetrics — las cuentas internas no cuentan', () => {
     await loadBusinessMetrics(prisma);
 
     expect(calls.clientProductCount[0]).toMatchObject({
-      where: { status: 'cancelled', client: { isInternal: false } },
+      where: { status: 'cancelled', client: { isInternal: false, isDemo: false } },
     });
   });
 

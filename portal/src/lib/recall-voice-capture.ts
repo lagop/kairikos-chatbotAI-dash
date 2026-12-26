@@ -4,6 +4,7 @@ import { fetchMediaBytes } from './whatsapp-api';
 import { postAudioToWhisper, isWhisperConfigured } from './whisper';
 import { extractJobFromTranscript, nextServiceDate, type JobCaptureFields } from './job-capture-ai';
 import { logError } from './observability';
+import { openJson, openText, sealJson, sealText } from './personal-text-crypto';
 
 // =============================================================================
 // Fase 2b — de una nota de voz a un Job, pasando por una persona.
@@ -131,8 +132,8 @@ export async function captureVoiceNote(
       clientId: input.clientId,
       tenantId: input.tenantId ?? null,
       subscriptionId: input.subscriptionId,
-      transcript: transcription.text,
-      extracted: fields as unknown as Prisma.InputJsonValue,
+      transcript: sealText(transcription.text),
+      extracted: sealJson(fields as unknown as Prisma.InputJsonValue),
       kind: fields.kind,
       status: 'pending',
       expiresAt: new Date(now.getTime() + DRAFT_TTL_MINUTES * 60 * 1000),
@@ -291,7 +292,10 @@ export async function resolveDraftWithReply(
     return { status: 'discarded', reply: 'Descartado. No he guardado nada.' };
   }
 
-  const fields = draft.extracted as unknown as JobCaptureFields;
+  // Lanzan si no se puede leer, antes de crear nada: el borrador sigue
+  // pendiente y se puede volver a confirmar.
+  const fields = openJson(draft.extracted) as unknown as JobCaptureFields;
+  const transcript = openText(draft.transcript);
 
   if (draft.kind === 'quote') {
     const quote = await prisma.serviceQuote.create({
@@ -306,9 +310,9 @@ export async function resolveDraftWithReply(
         amount: fields.amount ?? null,
         currency: fields.currency ?? 'EUR',
         status: 'open',
-        description: fields.description ?? fields.serviceType ?? null,
+        description: sealText(fields.description ?? fields.serviceType ?? null),
         captureMethod: 'voice_note',
-        rawCapture: draft.transcript,
+        rawCapture: sealText(transcript),
       },
       select: { id: true },
     });
@@ -336,7 +340,7 @@ export async function resolveDraftWithReply(
       currency: fields.currency ?? 'EUR',
       nextServiceDueAt: nextDue,
       captureMethod: 'voice_note',
-      rawCapture: draft.transcript,
+      rawCapture: sealText(transcript),
     },
     select: { id: true },
   });

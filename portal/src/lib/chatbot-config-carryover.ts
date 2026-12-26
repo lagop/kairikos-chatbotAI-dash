@@ -71,6 +71,11 @@ export interface ChatbotCarryOverCounts {
   telegramConnections: number;
   metaConnections: number;
   digestSchedules: number;
+  /** Citas, fase 0 — el enlace de reservas (0 o 1). */
+  bookingLinks: number;
+  /** Citas, fase A — la agenda conectada (0 o 1) y las solicitudes vivas. */
+  calendarConnections: number;
+  bookings: number;
   onboardingStateCopied: boolean;
 }
 
@@ -86,12 +91,15 @@ const EMPTY_COUNTS: ChatbotCarryOverCounts = {
   telegramConnections: 0,
   metaConnections: 0,
   digestSchedules: 0,
+  bookingLinks: 0,
+  calendarConnections: 0,
+  bookings: 0,
   onboardingStateCopied: false,
 };
 
 function hasAnything(c: ChatbotCarryOverCounts): boolean {
   return (
-    c.steps + c.documents + c.chunks + c.webEmbeds + c.telegramConnections + c.metaConnections + c.digestSchedules > 0 ||
+    c.steps + c.documents + c.chunks + c.webEmbeds + c.telegramConnections + c.metaConnections + c.digestSchedules + c.bookingLinks + c.calendarConnections + c.bookings > 0 ||
     c.onboardingStateCopied
   );
 }
@@ -191,6 +199,38 @@ export async function transferChatbotConfig(
     });
     counts.digestSchedules = moved.count;
   }
+
+  // Citas, fase 0 (04/12/2026) — el enlace de reservas, igual que el resto: se
+  // mueve solo si el destino no tiene el suyo (client_product_id es único). Su
+  // auditoría cuelga de la fila, así que viaja con ella.
+  const destBookingLink = await tx.chatbotBookingLink.count({ where: { clientProductId: to } });
+  if (destBookingLink === 0) {
+    const moved = await tx.chatbotBookingLink.updateMany({
+      where: { clientProductId: from },
+      data: { clientProductId: to },
+    });
+    counts.bookingLinks = moved.count;
+  }
+
+  // Citas, fase A — la agenda, con la misma regla: solo si el destino no
+  // tiene la suya. Su historial (chatbot_calendar_audit) se queda en la vieja:
+  // es append-only y cuenta lo que pasó allí. Las solicitudes vivas
+  // (pendientes o confirmadas) sí viajan: la pantalla de citas y la
+  // comprobación de huecos ocupados las buscan por la contratación activa.
+  // Las ya rechazadas o canceladas se quedan donde nacieron.
+  const destCalendar = await tx.chatbotCalendarConnection.count({ where: { clientProductId: to } });
+  if (destCalendar === 0) {
+    const moved = await tx.chatbotCalendarConnection.updateMany({
+      where: { clientProductId: from },
+      data: { clientProductId: to },
+    });
+    counts.calendarConnections = moved.count;
+  }
+  const movedBookings = await tx.chatbotBooking.updateMany({
+    where: { clientProductId: from, status: { in: ['solicitada', 'confirmada'] } },
+    data: { clientProductId: to },
+  });
+  counts.bookings = movedBookings.count;
 
   // El estado de alta, solo si llegaron los pasos y la nueva no ha avanzado
   // por su cuenta. updateMany con la condición en el WHERE: si otra

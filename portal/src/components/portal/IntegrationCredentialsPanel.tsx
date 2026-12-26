@@ -153,12 +153,14 @@ function OAuthClientCard({
   description,
   endpoint,
   initial,
+  clientIdPlaceholder = 'Client ID (…apps.googleusercontent.com)',
 }: {
   toolKey: string;
   title: string;
   description: string;
   endpoint: string;
   initial: IntegrationCredentialStatus;
+  clientIdPlaceholder?: string;
 }) {
   const router = useRouter();
   const { stepUpFetch, stepUpModal } = useStepUpFetch();
@@ -219,7 +221,7 @@ function OAuthClientCard({
         <input
           type="text"
           className="input"
-          placeholder="Client ID (…apps.googleusercontent.com)"
+          placeholder={clientIdPlaceholder}
           value={clientId}
           onChange={(e) => setClientId(e.target.value)}
           data-testid={`integration-${toolKey}-client-id-input`}
@@ -265,11 +267,19 @@ export function IntegrationCredentialsPanel({
   initialGoogleBusiness,
   initialGoogleSeo,
   initialGoogleGa4,
+  initialGoogleCalendar,
+  initialMicrosoftCalendar,
+  initialPixabay,
+  initialResendWebhook,
 }: {
   initialGooglePlaces: IntegrationCredentialStatus;
   initialGoogleBusiness: IntegrationCredentialStatus;
   initialGoogleSeo: IntegrationCredentialStatus;
   initialGoogleGa4: IntegrationCredentialStatus;
+  initialGoogleCalendar: IntegrationCredentialStatus;
+  initialMicrosoftCalendar: IntegrationCredentialStatus;
+  initialPixabay: IntegrationCredentialStatus;
+  initialResendWebhook: IntegrationCredentialStatus;
 }) {
   return (
     <div className="space-y-4">
@@ -301,6 +311,37 @@ export function IntegrationCredentialsPanel({
         description="Cliente OAuth con el que los clientes conectan su propiedad de GA4 — usado por SEO con IA."
         endpoint="/api/admin/portal/settings/integrations/google-ga4"
         initial={initialGoogleGa4}
+      />
+      <OAuthClientCard
+        toolKey="google-calendar"
+        title="Google Calendar (citas del chatbot)"
+        description="Cliente OAuth con el que los negocios conectan su agenda para que el chatbot ofrezca huecos libres y apunte solicitudes de cita. Sin él, la opción del paso 12 sale como no disponible. URI de redirección: /api/portal/chatbot/calendar/oauth/callback."
+        endpoint="/api/admin/portal/settings/integrations/google-calendar"
+        initial={initialGoogleCalendar}
+      />
+      <OAuthClientCard
+        toolKey="microsoft-calendar"
+        title="Outlook / Microsoft 365 (citas del chatbot)"
+        description="App registration de Microsoft Entra (multiinquilino y cuentas personales; permisos delegados Calendars.ReadWrite, User.Read y offline_access) con la que los negocios conectan su calendario de Outlook. Sin ella, el paso 12 no ofrece Outlook. URI de redirección (tipo Web): /api/portal/chatbot/calendar/oauth/microsoft/callback."
+        endpoint="/api/admin/portal/settings/integrations/microsoft-calendar"
+        initial={initialMicrosoftCalendar}
+        clientIdPlaceholder="Application (client) ID"
+      />
+      <ApiKeyCard
+        toolKey="pixabay"
+        title="Pixabay (imágenes del SEO)"
+        description="Con ella, cada artículo del SEO sale con una foto destacada de Pixabay, que se descarga y se sube al WordPress del cliente con el crédito del autor. Gratuita; se saca en pixabay.com/api/docs con la sesión iniciada. Sin ella, los artículos se publican sin imagen."
+        endpoint="/api/admin/portal/settings/integrations/pixabay"
+        placeholder="Clave de la API de Pixabay"
+        initial={initialPixabay}
+      />
+      <ApiKeyCard
+        toolKey="resend-webhook"
+        title="Resend (avisos de entrega)"
+        description="Con ella, el portal se entera de los correos que rebotan o que Resend descarta, lo apunta en la ficha del cliente y te avisa. En resend.com → Webhooks, crea uno hacia https://portal.kairikos.cloud/api/webhooks/resend con los eventos email.delivered, email.bounced, email.complained y email.suppressed, y pega aquí su «Signing secret»."
+        endpoint="/api/admin/portal/settings/integrations/resend-webhook"
+        placeholder="whsec_…"
+        initial={initialResendWebhook}
       />
     </div>
   );

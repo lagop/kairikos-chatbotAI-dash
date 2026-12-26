@@ -237,6 +237,18 @@ jobs:
           #     CRON_SECRET                        openssl rand -hex 32
           #     LEAD_WEBHOOK_ENCRYPTION_KEY        openssl rand -hex 32 —
           #       cifra la URL y el secreto del webhook de leads al CRM.
+          #     PERSONAL_TEXT_ENCRYPTION_KEY       openssl rand -hex 32 —
+          #       cifra los textos que escriben las personas en el chat y en
+          #       las llamadas. Si ya hay algo cifrado tiene que ser la MISMA
+          #       clave. GitHub no deja volver a leerla: antes de ponerla aquí,
+          #       dos copias fuera del servidor. Sin ellas no hay vuelta atrás.
+          #     PERSONAL_TEXT_ENCRYPTION_KEY_PREVIOUS  solo durante un cambio de
+          #       clave: la de antes, para leer lo que aún no se ha recifrado.
+          #       Vacía el resto del tiempo. Ver docs/datos-de-clientes-rgpd.md.
+          #   Variable (vars), no secreto:
+          #     PERSONAL_TEXT_ENCRYPTION_WRITES    vacía = lo nuevo se guarda
+          #       cifrado. `off` = en claro, para volver atrás sin desplegar
+          #       código antiguo; lo ya cifrado se sigue leyendo con la clave.
           #     SEO_CMS_CREDENTIAL_ENCRYPTION_KEY  openssl rand -hex 32 —
           #       si ya hay contraseñas de WordPress cifradas en esta VPS,
           #       tiene que ser la MISMA clave que se usó entonces.
@@ -322,6 +334,96 @@ jobs:
           # septiembre: es el paso de activación de "Captación con IA" (y de
           # que el chatbot conteste de verdad), así que ya viaja aquí en vez
           # de quedar solo en docker-compose.yml.
+          # LÍMITE DE HOSTINGER (21/12/2026): la API rechaza el despliegue si
+          # `environment-variables` pasa de 8.192 caracteres, y cuenta también los
+          # comentarios que haya DENTRO del bloque. El 21/12 PERSONAL_TEXT_ENCRYPTION_KEY
+          # lo hizo rebasar (422) y ningún despliegue pasaba. Por eso las notas de cada
+          # variable van aquí, fuera del bloque. No escribas comentarios dentro: el test
+          # deploy-env-size.test.ts lo impide y vigila el tamaño estimado.
+          #
+          # BACKUP_AGE_RECIPIENT:
+          #   Copia externa cifrada de la base de datos (29/09/2026), ver
+          #   scripts/backup-postgres.sh. La clave pública de age y el destino
+          #   no son secretos (vars); las claves de acceso sí (secrets). Sin
+          #   ellas la copia externa se salta y lo dice en el log del
+          #   contenedor de backup: la local sigue funcionando.
+          # CARTERA_FOTOS_DIR:
+          #   Cartera inmobiliaria: dónde está montado el volumen de fotos
+          #   dentro del contenedor (docker-compose.yml, servicio app). Fija:
+          #   no es un secreto ni cambia por entorno.
+          # CARTERA_GITHUB_TOKEN:
+          #   Cartera: lanza publicar.yml en el repositorio de cada web Signature.
+          # GOOGLE_TOKEN_ENCRYPTION_KEY:
+          #   El pack 'recall' incluye reseñas: sin esta clave no se puede
+          #   guardar la conexión con Google Business y la invitación a
+          #   reseña no tiene enlace al que mandar. El par OAuth
+          #   (GOOGLE_BUSINESS_OAUTH_CLIENT_ID/SECRET) NO va aquí: se pega en
+          #   /admin/portal/settings/integrations y se guarda cifrado en
+          #   Postgres. La clave sí tiene que estar en el entorno, y NO SE
+          #   ROTA una vez haya conexiones: los refresh tokens cifrados con
+          #   la anterior dejarían de poder leerse.
+          # GOOGLE_SEO_TOKEN_ENCRYPTION_KEY:
+          #   30/11/2026 — SEO con IA: Search Console y Analytics (GA4). Igual
+          #   que la de arriba: el par OAuth de cada uno se pega en
+          #   /admin/portal/settings/integrations (google-seo, google-ga4) y
+          #   va cifrado a Postgres, pero la clave que cifra los refresh tokens
+          #   de los clientes tiene que llegar por el entorno. Sin ella,
+          #   isSearchConsoleOAuthConfigured() / isAnalyticsOAuthConfigured()
+          #   devuelven false y el cliente no puede conectar nada. Una clave
+          #   distinta para cada uno, y tampoco se rotan una vez haya
+          #   conexiones. Las URI de redirección no hacen falta: se derivan de
+          #   NEXT_PUBLIC_PORTAL_URL. Pasos en docs/seo-google-oauth.md.
+          # CALENDAR_TOKEN_ENCRYPTION_KEY:
+          #   Citas, fase A (04/12/2026): cifra el refresh token de la agenda de
+          #   Google de cada chatbot. Una clave propia. Sin ella, el paso 12
+          #   dice que la agenda no está disponible. El par OAuth va en
+          #   /admin/portal/settings/integrations, no aquí.
+          # KAIRIKOS_OPERATOR_EMAILS:
+          #   A quién le llegan las alertas de operador: altas atascadas,
+          #   tokens a punto de caducar, conexión de WhatsApp perdida,
+          #   consumo anómalo. Hasta el 2026-09-15 no estaba aquí, así que
+          #   en producción NINGUNA alerta se enviaba — resolveOperator-
+          #   Recipients devolvía [] y cada aviso se saltaba sin error. Lista
+          #   separada por comas.
+          # KAIRIKOS_CEO_EMAIL:
+          #   Destinatario de la escalada review-overdue; la ruta falla con
+          #   500 ceo_not_configured si está vacío.
+          # INTEGRATION_CREDENTIAL_ENCRYPTION_KEY:
+          #   23/09/2026 — faltaba aquí desde que existe IntegrationCredential,
+          #   y por eso guardar la clave de Google Places en
+          #   /admin/portal/settings/integrations devolvía 500: sin esta
+          #   variable, parseHexKey lanza y la ruta responde internal_error.
+          #   Estaba correctamente puesta en docker-compose.yml, que es
+          #   exactamente lo que hace que el fallo despiste: el despliegue de
+          #   Hostinger reescribe el .env de la VPS entero desde ESTA lista,
+          #   así que lo que no esté aquí no llega al contenedor.
+          # TWILIO_WEBHOOK_BASE_URL:
+          #   BASE_URL is the origin only — resolveWebhookUrl (twilio-
+          #   signature.ts) appends the request path itself. It already
+          #   falls back to NEXT_PUBLIC_PORTAL_URL when unset, but pinning
+          #   it explicitly makes a proxy misconfiguration fail loudly
+          #   instead of silently rejecting every real webhook (see that
+          #   function's own header comment). VOICE_WEBHOOK_URL, unlike
+          #   BASE_URL, needs the full path: it's written verbatim as the
+          #   Twilio number's VoiceUrl at purchase time (recall-numbers.ts).
+          # N8N_WEBCHAT_URL:
+          #   El widget web (public/widget/embed.js) lee esta URL de
+          #   /api/public/channels/web/config y habla DIRECTO con n8n desde
+          #   el navegador del visitante -- el portal nunca ve ese tráfico.
+          #   No es secreta (se manda a cualquier web que pegue el snippet),
+          #   así que va literal, igual que N8N_BASE_URL. Faltaba aquí desde
+          #   siempre: sin ella el widget no se rompe (embed.js comprueba
+          #   chatEndpoint y no se muestra), pero tampoco funciona jamás.
+          # N8N_TELEGRAM_WEBHOOK_BASE_URL:
+          #   El portal usa esto para registrar el webhook de CADA bot de
+          #   Telegram que un cliente conecta (telegram/connect/route.ts
+          #   llama a setWebhook con esta URL mas el parametro connectionId
+          #   en la query, no como segmento de ruta, porque asi es como el
+          #   nodo Extract Input del flujo de n8n lo lee. Tambien faltaba
+          #   aqui: confirmado contra una ejecucion real que Telegram SI
+          #   llamaba al webhook pero sin query ni params, asi que todo
+          #   mensaje de cualquier cliente conectado se descartaba en
+          #   silencio antes de llegar al portal.
           environment-variables: |
             NODE_ENV=production
             DATABASE_URL=postgresql://${{ vars.POSTGRES_USER }}:${{ secrets.POSTGRES_PASSWORD }}@postgres:5432/${{ vars.POSTGRES_DB }}
@@ -329,11 +431,6 @@ jobs:
             POSTGRES_USER=${{ vars.POSTGRES_USER }}
             POSTGRES_PASSWORD=${{ secrets.POSTGRES_PASSWORD }}
             POSTGRES_DB=${{ vars.POSTGRES_DB }}
-            # Copia externa cifrada de la base de datos (29/09/2026), ver
-            # scripts/backup-postgres.sh. La clave pública de age y el destino
-            # no son secretos (vars); las claves de acceso sí (secrets). Sin
-            # ellas la copia externa se salta y lo dice en el log del
-            # contenedor de backup: la local sigue funcionando.
             BACKUP_AGE_RECIPIENT=${{ vars.BACKUP_AGE_RECIPIENT }}
             BACKUP_OFFSITE_PROVIDER=${{ vars.BACKUP_OFFSITE_PROVIDER }}
             BACKUP_OFFSITE_ENDPOINT=${{ vars.BACKUP_OFFSITE_ENDPOINT }}
@@ -354,14 +451,13 @@ jobs:
             CRON_SECRET=${{ secrets.CRON_SECRET }}
             SEO_CMS_CREDENTIAL_ENCRYPTION_KEY=${{ secrets.SEO_CMS_CREDENTIAL_ENCRYPTION_KEY }}
             LEAD_WEBHOOK_ENCRYPTION_KEY=${{ secrets.LEAD_WEBHOOK_ENCRYPTION_KEY }}
+            PERSONAL_TEXT_ENCRYPTION_KEY=${{ secrets.PERSONAL_TEXT_ENCRYPTION_KEY }}
+            PERSONAL_TEXT_ENCRYPTION_WRITES=${{ vars.PERSONAL_TEXT_ENCRYPTION_WRITES }}
+            PERSONAL_TEXT_ENCRYPTION_KEY_PREVIOUS=${{ secrets.PERSONAL_TEXT_ENCRYPTION_KEY_PREVIOUS }}
             STRIPE_CREDENTIAL_ENCRYPTION_KEY=${{ secrets.STRIPE_CREDENTIAL_ENCRYPTION_KEY }}
             VILLAS_STRIPE_CREDENTIAL_ENCRYPTION_KEY=${{ secrets.VILLAS_STRIPE_CREDENTIAL_ENCRYPTION_KEY }}
             VILLAS_STRIPE_LIVE_ENABLED=${{ vars.VILLAS_STRIPE_LIVE_ENABLED }}
-            # Cartera inmobiliaria: dónde está montado el volumen de fotos
-            # dentro del contenedor (docker-compose.yml, servicio app). Fija:
-            # no es un secreto ni cambia por entorno.
             CARTERA_FOTOS_DIR=/data/cartera-fotos
-            # Cartera: lanza publicar.yml en el repositorio de cada web Signature.
             CARTERA_GITHUB_TOKEN=${{ secrets.CARTERA_GITHUB_TOKEN }}
             STRIPE_WEBHOOK_SECRET=${{ secrets.STRIPE_WEBHOOK_SECRET }}
             WHISPER_API_KEY=${{ secrets.WHISPER_API_KEY }}
@@ -372,47 +468,14 @@ jobs:
             VAPID_PUBLIC_KEY=${{ vars.VAPID_PUBLIC_KEY }}
             VAPID_PRIVATE_KEY=${{ secrets.VAPID_PRIVATE_KEY }}
             VAPID_SUBJECT=${{ vars.VAPID_SUBJECT }}
-            # El pack 'recall' incluye reseñas: sin esta clave no se puede
-            # guardar la conexión con Google Business y la invitación a
-            # reseña no tiene enlace al que mandar. El par OAuth
-            # (GOOGLE_BUSINESS_OAUTH_CLIENT_ID/SECRET) NO va aquí: se pega en
-            # /admin/portal/settings/integrations y se guarda cifrado en
-            # Postgres. La clave sí tiene que estar en el entorno, y NO SE
-            # ROTA una vez haya conexiones: los refresh tokens cifrados con
-            # la anterior dejarían de poder leerse.
             GOOGLE_TOKEN_ENCRYPTION_KEY=${{ secrets.GOOGLE_TOKEN_ENCRYPTION_KEY }}
-            # 30/11/2026 — SEO con IA: Search Console y Analytics (GA4). Igual
-            # que la de arriba: el par OAuth de cada uno se pega en
-            # /admin/portal/settings/integrations (google-seo, google-ga4) y
-            # va cifrado a Postgres, pero la clave que cifra los refresh tokens
-            # de los clientes tiene que llegar por el entorno. Sin ella,
-            # isSearchConsoleOAuthConfigured() / isAnalyticsOAuthConfigured()
-            # devuelven false y el cliente no puede conectar nada. Una clave
-            # distinta para cada uno, y tampoco se rotan una vez haya
-            # conexiones. Las URI de redirección no hacen falta: se derivan de
-            # NEXT_PUBLIC_PORTAL_URL. Pasos en docs/seo-google-oauth.md.
             GOOGLE_SEO_TOKEN_ENCRYPTION_KEY=${{ secrets.GOOGLE_SEO_TOKEN_ENCRYPTION_KEY }}
             GOOGLE_GA4_TOKEN_ENCRYPTION_KEY=${{ secrets.GOOGLE_GA4_TOKEN_ENCRYPTION_KEY }}
-            # A quién le llegan las alertas de operador: altas atascadas,
-            # tokens a punto de caducar, conexión de WhatsApp perdida,
-            # consumo anómalo. Hasta el 2026-09-15 no estaba aquí, así que
-            # en producción NINGUNA alerta se enviaba — resolveOperator-
-            # Recipients devolvía [] y cada aviso se saltaba sin error. Lista
-            # separada por comas.
+            CALENDAR_TOKEN_ENCRYPTION_KEY=${{ secrets.CALENDAR_TOKEN_ENCRYPTION_KEY }}
             KAIRIKOS_OPERATOR_EMAILS=${{ vars.KAIRIKOS_OPERATOR_EMAILS }}
-            # Destinatario de la escalada review-overdue; la ruta falla con
-            # 500 ceo_not_configured si está vacío.
             KAIRIKOS_CEO_EMAIL=${{ vars.KAIRIKOS_CEO_EMAIL }}
             META_CREDENTIAL_ENCRYPTION_KEY=${{ secrets.META_CREDENTIAL_ENCRYPTION_KEY }}
             TWILIO_CREDENTIAL_ENCRYPTION_KEY=${{ secrets.TWILIO_CREDENTIAL_ENCRYPTION_KEY }}
-            # 23/09/2026 — faltaba aquí desde que existe IntegrationCredential,
-            # y por eso guardar la clave de Google Places en
-            # /admin/portal/settings/integrations devolvía 500: sin esta
-            # variable, parseHexKey lanza y la ruta responde internal_error.
-            # Estaba correctamente puesta en docker-compose.yml, que es
-            # exactamente lo que hace que el fallo despiste: el despliegue de
-            # Hostinger reescribe el .env de la VPS entero desde ESTA lista,
-            # así que lo que no esté aquí no llega al contenedor.
             INTEGRATION_CREDENTIAL_ENCRYPTION_KEY=${{ secrets.INTEGRATION_CREDENTIAL_ENCRYPTION_KEY }}
             WEBSITE_PUBLISH_CREDENTIAL_ENCRYPTION_KEY=${{ secrets.WEBSITE_PUBLISH_CREDENTIAL_ENCRYPTION_KEY }}
             PUBLIC_DRAFT_IP_SALT=${{ secrets.PUBLIC_DRAFT_IP_SALT }}
@@ -420,34 +483,10 @@ jobs:
             TWILIO_AUTH_TOKEN=${{ secrets.TWILIO_AUTH_TOKEN }}
             TWILIO_BUNDLE_SID=${{ secrets.TWILIO_BUNDLE_SID }}
             TWILIO_ADDRESS_SID=${{ secrets.TWILIO_ADDRESS_SID }}
-            # BASE_URL is the origin only — resolveWebhookUrl (twilio-
-            # signature.ts) appends the request path itself. It already
-            # falls back to NEXT_PUBLIC_PORTAL_URL when unset, but pinning
-            # it explicitly makes a proxy misconfiguration fail loudly
-            # instead of silently rejecting every real webhook (see that
-            # function's own header comment). VOICE_WEBHOOK_URL, unlike
-            # BASE_URL, needs the full path: it's written verbatim as the
-            # Twilio number's VoiceUrl at purchase time (recall-numbers.ts).
             TWILIO_WEBHOOK_BASE_URL=${{ vars.NEXT_PUBLIC_PORTAL_URL }}
             TWILIO_VOICE_WEBHOOK_URL=${{ vars.NEXT_PUBLIC_PORTAL_URL }}/api/webhooks/twilio/voice
             N8N_BASE_URL=https://n8n.srv1170607.hstgr.cloud
-            # El widget web (public/widget/embed.js) lee esta URL de
-            # /api/public/channels/web/config y habla DIRECTO con n8n desde
-            # el navegador del visitante -- el portal nunca ve ese tráfico.
-            # No es secreta (se manda a cualquier web que pegue el snippet),
-            # así que va literal, igual que N8N_BASE_URL. Faltaba aquí desde
-            # siempre: sin ella el widget no se rompe (embed.js comprueba
-            # chatEndpoint y no se muestra), pero tampoco funciona jamás.
             N8N_WEBCHAT_URL=https://n8n.srv1170607.hstgr.cloud/webhook/kairikos-webchat-multitenant
-            # El portal usa esto para registrar el webhook de CADA bot de
-            # Telegram que un cliente conecta (telegram/connect/route.ts
-            # llama a setWebhook con esta URL mas el parametro connectionId
-            # en la query, no como segmento de ruta, porque asi es como el
-            # nodo Extract Input del flujo de n8n lo lee. Tambien faltaba
-            # aqui: confirmado contra una ejecucion real que Telegram SI
-            # llamaba al webhook pero sin query ni params, asi que todo
-            # mensaje de cualquier cliente conectado se descartaba en
-            # silencio antes de llegar al portal.
             N8N_TELEGRAM_WEBHOOK_BASE_URL=https://n8n.srv1170607.hstgr.cloud/webhook/kairikos-telegram
             DEPLOY_MODE=dev-ip-port
             APP_PORT=3001
@@ -567,3 +606,53 @@ jobs:
           done
           echo "::error::La VPS sigue sin servir ${ESPERADA} unos 12 minutos después; corre ${DESPLEGADA:-una versión desconocida (el portal no contesta)}. Hostinger aceptó el despliegue, pero no se ha aplicado: comprueba en la VPS la revisión de kairikos-portal-app antes de relanzar este workflow, porque puede seguir aplicándose."
           exit 1
+
+      # ---------------------------------------------------------------
+      # La clave que cifra los textos de las personas (18/12/2026).
+      #
+      # El .env de la VPS se reescribe entero en cada despliegue: si el
+      # secreto se borra o cambia, los textos ya cifrados dejan de leerse y
+      # nadie lo nota hasta abrir una conversación. El portal compara su clave
+      # con la de las filas cifradas y contesta:
+      #   ok              todo se puede leer.
+      #   not_configured  no hay clave y no hay nada cifrado: aviso, y sigue.
+      #   broken          clave mal escrita, o filas que no puede leer: falla.
+      # Falla DESPUÉS de desplegar: no impide el corte, avisa en el momento. El
+      # arreglo es restaurar el secreto y relanzar; las filas siguen intactas.
+      - name: Verificar la clave que cifra los textos
+        if: ${{ steps.guard.outputs.saltar != 'true' && steps.turno.outputs.saltar != 'true' }}
+        env:
+          PORTAL_URL: ${{ vars.NEXT_PUBLIC_PORTAL_URL }}
+          PORTAL_API_KEY: ${{ secrets.PORTAL_API_KEY }}
+        run: |
+          set -u
+          if [ -z "${PORTAL_API_KEY}" ] || [ -z "${PORTAL_URL}" ]; then
+            echo "::warning::Sin PORTAL_API_KEY o NEXT_PUBLIC_PORTAL_URL no se puede verificar; se omite."
+            exit 0
+          fi
+          RESPUESTA=''
+          VEREDICTO=''
+          for intento in $(seq 1 6); do
+            RESPUESTA=$(curl -sS --max-time 15 \
+              -H "x-kairikos-internal-key: ${PORTAL_API_KEY}" \
+              "${PORTAL_URL}/api/internal/personal-text-key" || true)
+            VEREDICTO=$(printf '%s' "${RESPUESTA}" | sed -n 's/.*"verdict":"\([a-z_]*\)".*/\1/p')
+            [ -n "${VEREDICTO}" ] && break
+            sleep 10
+          done
+          case "${VEREDICTO}" in
+            ok)
+              echo "✅ La clave de textos está y es la de todo lo cifrado: ${RESPUESTA}"
+              ;;
+            not_configured)
+              echo "::warning::Falta el secreto PERSONAL_TEXT_ENCRYPTION_KEY. No hay nada cifrado, así que el portal funciona con normalidad."
+              ;;
+            broken)
+              echo "::error::La clave de textos falta, está mal escrita o no es la que cifró los datos guardados: ${RESPUESTA}. Con la escritura cifrada encendida, sin clave el chat no puede guardar nada. Restaura el secreto PERSONAL_TEXT_ENCRYPTION_KEY con la copia del propietario y relanza. Si ya hay textos cifrados, NO generes una clave nueva."
+              exit 1
+              ;;
+            *)
+              echo "::error::No se pudo comprobar la clave de textos: /api/internal/personal-text-key no contesta. Mira los logs de kairikos-portal-app."
+              exit 1
+              ;;
+          esac

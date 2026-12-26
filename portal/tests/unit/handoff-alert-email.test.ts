@@ -15,6 +15,7 @@ const BASE = {
   channel: 'telegram',
   lastMessage: '¿Me podéis dar hora para el jueves?',
   reason: 'no hay agenda configurada',
+  omitPersonalData: false,
 };
 
 describe('buildHandoffAlertEmail', () => {
@@ -80,6 +81,7 @@ describe('buildWidgetContactEmail', () => {
     visitorName: 'Marta',
     contact: 'marta@example.com',
     lastMessage: '¿Hacéis urgencias los domingos?',
+    omitPersonalData: false,
   };
 
   it('pone el nombre en el asunto y el contacto en el cuerpo', () => {

@@ -7,6 +7,7 @@ import { sendMessage as sendTelegram } from './telegram-api';
 import { sendMessage as sendMessenger } from './messenger-api';
 import { sendMessage as sendInstagram } from './instagram-api';
 import { logError } from './observability';
+import { openJson, sealJson } from './personal-text-crypto';
 
 // =============================================================================
 // Fase 3 — bandeja de traspaso a humano: el envío saliente.
@@ -125,7 +126,11 @@ export async function sendAgentMessage(
   const recipient = parseRecipient(conversation.channel, conversation.externalSessionId);
   if (!recipient) return { ok: false, error: 'no_recipient' };
 
-  const delivery = await deliver(
+  // Antes de enviar: si el historial no se puede leer, lanza aquí y no sale un
+  // mensaje que después no se podría guardar.
+  const transcript = openJson(conversation.transcript);
+
+  const delivery = await deliverOnChannel(
     prisma,
     conversation.clientId,
     conversation.channel,
@@ -135,7 +140,7 @@ export async function sendAgentMessage(
   );
   if (!delivery.ok) return delivery;
 
-  const entries = Array.isArray(conversation.transcript) ? [...(conversation.transcript as unknown[])] : [];
+  const entries = Array.isArray(transcript) ? [...(transcript as unknown[])] : [];
   entries.push({
     // 'assistant' porque desde el lado del cliente final es la misma voz
     // del negocio, y porque así el motor lo lee como turno propio si la
@@ -151,7 +156,7 @@ export async function sendAgentMessage(
   await prisma.chatbotConversation.update({
     where: { id: conversation.id },
     data: {
-      transcript: entries as Prisma.InputJsonValue,
+      transcript: sealJson(entries as Prisma.InputJsonValue),
       duration: Math.max(0, Math.round((now.getTime() - conversation.startedAt.getTime()) / 1000)),
     },
   });
@@ -169,8 +174,12 @@ export async function sendAgentMessage(
  *
  * Una conversación sin chatbot atribuido (anterior a la conversión) se
  * entrega como siempre, por cliente y canal.
+ *
+ * Citas, fase C (04/12/2026): exportada para los avisos de cita
+ * (chatbot-booking-notices.ts), que salen por el mismo canal y la misma
+ * conexión. Una sola copia de «por qué número sale esto».
  */
-async function deliver(
+export async function deliverOnChannel(
   prisma: PrismaClient,
   clientId: string,
   channel: HandoffChannel,

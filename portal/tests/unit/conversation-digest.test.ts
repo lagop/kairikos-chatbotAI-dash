@@ -10,7 +10,7 @@
 // per-schedule error isolation in the sweep.
 // =============================================================================
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const mockState = vi.hoisted(() => ({
   conversationFindMany: vi.fn(),
@@ -18,6 +18,7 @@ const mockState = vi.hoisted(() => ({
   scheduleUpdate: vi.fn(),
   scheduleFindMany: vi.fn(),
   clientFindUnique: vi.fn(),
+  configStepFindMany: vi.fn(),
   generateConversationDigest: vi.fn(),
   sendConversationDigestEmail: vi.fn(),
   logError: vi.fn(),
@@ -32,6 +33,7 @@ vi.mock('@/lib/prisma', () => ({
       findMany: (...args: unknown[]) => mockState.scheduleFindMany(...args),
     },
     chatbotClient: { findUnique: (...args: unknown[]) => mockState.clientFindUnique(...args) },
+    chatbotConfigStep: { findMany: (...args: unknown[]) => mockState.configStepFindMany(...args) },
     // Fase 4 multi-instancia — el nombre del negocio de la cadencia sale del
     // sitio de su contratación.
     clientProduct: {
@@ -53,6 +55,7 @@ vi.mock('@/lib/observability', () => ({
 }));
 
 import { isDigestDue, mostRecentSlotBoundary, generateDigestForSchedule, generateDueDigests } from '@/lib/conversation-digest';
+import { isSealed, openJson, openText } from '@/lib/personal-text-crypto';
 
 function baseSchedule(overrides: Record<string, unknown> = {}) {
   return {
@@ -76,6 +79,7 @@ beforeEach(() => {
   mockState.scheduleUpdate.mockReset().mockResolvedValue({});
   mockState.scheduleFindMany.mockReset();
   mockState.clientFindUnique.mockReset().mockResolvedValue({ companyName: 'Clínica Orly', name: 'Orly', email: 'orly@example.com' });
+  mockState.configStepFindMany.mockReset().mockResolvedValue([{ payload: { vertical: 'clinica' } }]);
   mockState.generateConversationDigest.mockReset().mockResolvedValue({ ok: true, summaryText: 'Resumen IA', highlights: ['Atender a Ana'] });
   mockState.sendConversationDigestEmail.mockReset().mockResolvedValue({ ok: true, messageId: 'm1' });
   mockState.logError.mockReset();
@@ -203,7 +207,7 @@ describe('generateDigestForSchedule', () => {
     mockState.conversationFindMany.mockResolvedValueOnce([{ startedAt: new Date(), outcome: 'escalated', duration: 60, transcript: null }]);
     await generateDigestForSchedule(baseSchedule({ lastGeneratedAt: null }), new Date('2026-08-19T10:00:00Z'));
     expect(mockState.sendConversationDigestEmail).toHaveBeenCalledWith(
-      expect.objectContaining({ to: 'orly@example.com', totalConversations: 1, escalatedCount: 1 }),
+      expect.objectContaining({ to: 'orly@example.com', totalConversations: 1, escalatedCount: 1, omitPersonalData: true }),
     );
   });
 
@@ -279,6 +283,27 @@ describe('generateDigestForSchedule — un chatbot concreto', () => {
     expect(where).not.toHaveProperty('clientProductId');
     expect(mockState.generateConversationDigest).toHaveBeenCalledWith(
       expect.objectContaining({ businessName: 'Clínica Orly' }),
+    );
+  });
+});
+
+describe('generateDigestForSchedule — cifrado al guardar', () => {
+  beforeEach(() => {
+    vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_KEY', 'a1'.repeat(32));
+    vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_WRITES', 'on');
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('guarda el resumen cifrado y el correo lo lleva en claro', async () => {
+    mockState.conversationFindMany.mockResolvedValueOnce([{ startedAt: new Date(), outcome: 'answered', duration: 60, transcript: null }]);
+    await generateDigestForSchedule(baseSchedule({ lastGeneratedAt: null }), new Date('2026-08-19T10:00:00Z'));
+    const { data } = mockState.digestCreate.mock.calls[0][0];
+    expect(isSealed(data.summaryText)).toBe(true);
+    expect(isSealed(data.highlights)).toBe(true);
+    expect(openText(data.summaryText)).toBe('Resumen IA');
+    expect(openJson(data.highlights)).toEqual(['Atender a Ana']);
+    expect(mockState.sendConversationDigestEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ summaryText: 'Resumen IA', highlights: ['Atender a Ana'] }),
     );
   });
 });

@@ -4,6 +4,7 @@ import { classifyConversationForLead, type ClassifiedExample } from './lead-clas
 import { ingestClassifiedLead, LEADS_CLASSIFICATION_MONTHLY_CAP } from './leads';
 import { findLeadsEntitlement, LEADS_ENTITLEMENT_WHERE } from './lead-entitlement';
 import { logError } from './observability';
+import { openJson, readText } from './personal-text-crypto';
 
 // =============================================================================
 // "Sistema IA de captación" — the classify-leads cron sweep. Same shape as
@@ -131,10 +132,13 @@ async function loadClassifiedExamples(
     }),
   ]);
 
-  return [
-    ...converted.map((l) => ({ summary: l.summary as string, converted: true })),
-    ...discarded.map((l) => ({ summary: l.summary as string, converted: false })),
-  ];
+  // Uno que no se puede leer se salta: no enseña nada.
+  const examples = (rows: typeof converted, didConvert: boolean) =>
+    rows.flatMap((l) => {
+      const summary = readText(l.summary, 'Lead.summary', null);
+      return summary ? [{ summary, converted: didConvert }] : [];
+    });
+  return [...examples(converted, true), ...examples(discarded, false)];
 }
 
 async function incrementClassificationCount(prisma: PrismaClient, clientId: string): Promise<void> {
@@ -196,7 +200,8 @@ export async function sweepDueConversationsForClassification(
         businessName: client.companyName ?? client.name,
         qualification: qualification ?? null,
         outcome: conversation.outcome,
-        transcript: conversation.transcript,
+        // Lanza si no se puede leer, antes de gastar la llamada a la IA.
+        transcript: openJson(conversation.transcript),
         examples,
       });
 

@@ -25,6 +25,9 @@ import { perfilFromStep1, type PerfilPaso1 } from '@/lib/wizard-schemas';
 import { getCrossProductSeed } from '@/lib/cross-product-seed';
 import { WizardStepShell } from '@/components/portal/WizardStepShell';
 import { getDevMockClientById } from '@/lib/portal-data';
+import { getBookingLinkSettings } from '@/lib/chatbot-booking-link';
+import { getCalendarPanelState } from '@/lib/chatbot-calendar';
+import { calendarOAuthAvailability } from '@/lib/calendar-provider';
 
 // =============================================================================
 // WP-16 — product-scoped wizard step page. Adapted from the pre-WP-16
@@ -60,9 +63,18 @@ export async function generateMetadata(props: PageProps): Promise<Metadata> {
     };
   }
   const def = getStepDefinition(stepNumber);
+  // Citas, fase 0 (04/12/2026) — al paso 12 solo se llega desde el asistente
+  // cuando la tarifa incluye las citas, y entonces la página se titula
+  // «Citas: …» (WizardStepShell); la pestaña decía «Integraciones
+  // (Próximamente · v1.1)». Se queda en «Citas» a secas porque el título de
+  // la página cambia según lo que tenga conectado, y aquí no se repite la
+  // sesión ni la consulta de la página solo por el título. Quien no tiene
+  // citas y teclea /12 a mano ve «Citas» sobre el aviso de Próximamente:
+  // limitación aceptada.
+  const label = def.number === 12 ? 'Citas' : def.label;
   return {
-    title: `${def.label} · Configurar chatbot · Kairikos`,
-    description: `Paso ${def.number}: ${def.label}. Configura tu chatbot Kairikos.`,
+    title: `${label} · Configurar chatbot · Kairikos`,
+    description: `Paso ${def.number}: ${label}. Configura tu chatbot Kairikos.`,
     alternates: { canonical: `/portal/wizard/${CHATBOT_PRODUCT_CODE}/${def.key}` },
     robots: { index: false, follow: false },
   };
@@ -204,13 +216,21 @@ export default async function WizardStepPage(props: PageProps) {
 
   const def = getStepDefinition(stepNumber);
 
-  const [client, savedRows] = await Promise.all([
+  // Citas, fase 0 (04/12/2026) — si la tarifa de ESTE chatbot incluye el
+  // enlace de reservas. Nunca lanza: si falla, el asistente es el de siempre.
+  // Citas, fase A — y si incluye la agenda (también nunca lanza).
+  const [client, savedRows, booking, calendarPanel, calendarOAuth] = await Promise.all([
     prisma.chatbotClient.findUnique({
       where: { id: resolved.clientId },
       select: { tier: true },
     }),
     readLatestStepsForClient(prisma, resolved.clientId, CHATBOT_PRODUCT_CODE, chatbot.clientProductId),
+    getBookingLinkSettings(prisma, chatbot.clientProductId),
+    getCalendarPanelState(prisma, chatbot.clientProductId),
+    calendarOAuthAvailability().catch(() => ({ google: false, microsoft: false })),
   ]);
+  const bookingLink = booking.allowed ? { url: booking.url } : null;
+  const calendar = calendarPanel.allowed ? { oauthConfigured: calendarOAuth, connection: calendarPanel.connection } : null;
 
   // La tarifa de ESTE chatbot decide qué pasos se ven.
   const tier = normalizeTier(chatbot.tier ?? client?.tier ?? null);
@@ -249,6 +269,8 @@ export default async function WizardStepPage(props: PageProps) {
         isDatabaseConfigured={true}
         clientProductId={incomingChatbotId}
         steps={steps}
+        bookingLink={bookingLink}
+        calendar={calendar}
       />
     );
   }
@@ -328,6 +350,8 @@ export default async function WizardStepPage(props: PageProps) {
       clientProductId={incomingChatbotId}
       steps={steps}
       perfilPaso1={perfilPaso1}
+      bookingLink={bookingLink}
+      calendar={calendar}
     />
   );
 }

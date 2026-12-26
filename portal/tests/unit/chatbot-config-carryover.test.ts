@@ -79,6 +79,11 @@ interface Db {
   conversations: Row[];
   digests: Row[];
   audits: Row[];
+  /** Citas, fase 0 — opcional: los casos de antes no lo traen. */
+  bookingLinks?: Row[];
+  /** Citas, fase A — opcionales, igual. */
+  calendars?: Row[];
+  bookings?: Row[];
 }
 
 function makePrisma(db: Db) {
@@ -123,6 +128,9 @@ function makePrisma(db: Db) {
     chatWebEmbed: makeTable(db.embeds),
     telegramConnection: makeTable(db.telegram),
     metaChannelConnection: makeTable(db.meta),
+    chatbotBookingLink: makeTable((db.bookingLinks ??= [])),
+    chatbotCalendarConnection: makeTable((db.calendars ??= [])),
+    chatbotBooking: makeTable((db.bookings ??= [])),
     conversationDigestSchedule: {
       ...makeTable(db.schedules),
       findUnique: async ({ where }: { where: { clientProductId: string } }) =>
@@ -287,6 +295,50 @@ describe('carryOverChatbotConfigOnActivation', () => {
     await carryOverChatbotConfigOnActivation(makePrisma(db) as never, { clientProductId: 'cp_premium', actorId: 'op1' });
     expect(db.steps.find((s) => s.id === 'old')!.clientProductId).toBe('cp_basic');
     expect(db.steps.find((s) => s.id === 's2')!.clientProductId).toBe('cp_premium');
+  });
+
+  it('citas, fase 0: el enlace de reservas sigue al chatbot, y no pisa el que ya tenga el nuevo', async () => {
+    db.bookingLinks = [{ id: 'bl_pro', clientProductId: 'cp_pro', url: 'https://cal.com/clinica' }];
+    const result = await carryOverChatbotConfigOnActivation(makePrisma(db) as never, { clientProductId: 'cp_premium', actorId: 'op1' });
+    expect(result).toMatchObject({ moved: true, counts: { bookingLinks: 1 } });
+    expect(ownersOf(db.bookingLinks)).toEqual(['cp_premium']);
+
+    const other = realCase();
+    other.bookingLinks = [
+      { id: 'bl_pro', clientProductId: 'cp_pro', url: 'https://cal.com/vieja' },
+      { id: 'bl_own', clientProductId: 'cp_premium', url: 'https://cal.com/nueva' },
+    ];
+    const second = await carryOverChatbotConfigOnActivation(makePrisma(other) as never, { clientProductId: 'cp_premium', actorId: 'op1' });
+    expect(second).toMatchObject({ moved: true, counts: { bookingLinks: 0 } });
+    expect(other.bookingLinks.find((r) => r.id === 'bl_own')!.clientProductId).toBe('cp_premium');
+    expect(other.bookingLinks.find((r) => r.id === 'bl_pro')!.clientProductId).toBe('cp_pro');
+  });
+
+  it('citas, fase A: la agenda y las solicitudes vivas siguen al chatbot; las cerradas se quedan', async () => {
+    db.calendars = [{ id: 'cal_pro', clientProductId: 'cp_pro', calendarId: 'primary', enabled: true }];
+    db.bookings = [
+      { id: 'b_pend', clientProductId: 'cp_pro', status: 'solicitada' },
+      { id: 'b_conf', clientProductId: 'cp_pro', status: 'confirmada' },
+      { id: 'b_rech', clientProductId: 'cp_pro', status: 'rechazada' },
+    ];
+    const result = await carryOverChatbotConfigOnActivation(makePrisma(db) as never, { clientProductId: 'cp_premium', actorId: 'op1' });
+    expect(result).toMatchObject({ moved: true, counts: { calendarConnections: 1, bookings: 2 } });
+    expect(ownersOf(db.calendars)).toEqual(['cp_premium']);
+    expect(db.bookings.map((b) => [b.id, b.clientProductId])).toEqual([
+      ['b_pend', 'cp_premium'],
+      ['b_conf', 'cp_premium'],
+      ['b_rech', 'cp_pro'],
+    ]);
+
+    // Si el nuevo ya tiene su agenda, no se pisa.
+    const other = realCase();
+    other.calendars = [
+      { id: 'cal_pro', clientProductId: 'cp_pro', calendarId: 'vieja' },
+      { id: 'cal_own', clientProductId: 'cp_premium', calendarId: 'nueva' },
+    ];
+    const second = await carryOverChatbotConfigOnActivation(makePrisma(other) as never, { clientProductId: 'cp_premium', actorId: 'op1' });
+    expect(second).toMatchObject({ counts: { calendarConnections: 0 } });
+    expect(other.calendars.find((r) => r.id === 'cal_pro')!.clientProductId).toBe('cp_pro');
   });
 
   it('no pisa lo que el chatbot nuevo ya tiene: pasos y widget propios se quedan, lo demás llega', async () => {

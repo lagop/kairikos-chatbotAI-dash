@@ -54,6 +54,10 @@ vi.mock('@/lib/supabase', () => ({
 vi.stubGlobal('fetch', fetchMock);
 
 import { getBilling, getConversation, listConversations, MOCK_BILLING_EXPORT, MOCK_CONVERSATIONS } from '@/lib/portal-data';
+import { sealJson, UNREADABLE_TEXT } from '@/lib/personal-text-crypto';
+
+// Estos tests cifran: la configuración de vitest guarda en claro por defecto.
+beforeEach(() => vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_WRITES', 'on'));
 
 function resetAll() {
   conversationFindMany.mockReset();
@@ -104,11 +108,11 @@ describe('listConversations (WP-25 follow-up, prisma read when DB configured + r
   it.each([
     ['whatsapp-34600111222-1755000000000', 'whatsapp'],
     ['instagram-17800000000-1755000000000', 'instagram'],
-    ['telegram-987654321-1755000000000', 'other'],
-    ['messenger-123456789-1755000000000', 'other'],
+    ['telegram-987654321-1755000000000', 'telegram'],
+    ['messenger-123456789-1755000000000', 'messenger'],
     ['a1b2c3d4-widget-session-id', 'web'],
     [null, 'other'],
-  ])('infers channel %s -> %s from externalSessionId (no channel column exists on the row)', async (externalSessionId, expectedChannel) => {
+  ])('infers channel %s -> %s from externalSessionId when the row has no channel value (pre-Fase-1.5 rows)', async (externalSessionId, expectedChannel) => {
     resolveClientFromSession.mockResolvedValueOnce({
       clientId: 'client-real-1',
       email: 'owner@realclient.example.com',
@@ -120,6 +124,31 @@ describe('listConversations (WP-25 follow-up, prisma read when DB configured + r
 
     const result = await listConversations('any-token');
     expect(result[0].channel).toBe(expectedChannel);
+  });
+
+  // 09/12/2026 — el motor guarda channel = 'messenger'; el listado lo
+  // ignoraba y lo enseñaba como «Otro». Ahora la columna manda.
+  it('uses the stored channel column when present (Messenger no longer shows as "Otro")', async () => {
+    resolveClientFromSession.mockResolvedValueOnce({
+      clientId: 'client-real-1',
+      email: 'owner@realclient.example.com',
+      source: 'database',
+    });
+    conversationFindMany.mockResolvedValueOnce([
+      {
+        id: 'cnv-1',
+        startedAt: new Date('2026-08-10T09:00:00.000Z'),
+        duration: 0,
+        outcome: null,
+        externalSessionId: 'messenger-123456789-1755000000000',
+        channel: 'messenger',
+      },
+    ]);
+
+    const result = await listConversations('any-token');
+    expect(result[0].channel).toBe('messenger');
+    const arg = conversationFindMany.mock.calls[0][0] as { select: Record<string, boolean> };
+    expect(arg.select.channel).toBe(true);
   });
 
   it('returns [] (not the mock) when the real client has no conversations yet', async () => {
@@ -397,5 +426,34 @@ describe('getBilling (WP-25 follow-up, prisma read when DB configured + real ses
 
     const result = await getBilling('any-token');
     expect(result.tier).toBe('starter');
+  });
+});
+
+describe('getConversation — conversación cifrada', () => {
+  beforeEach(() => {
+    resetAll();
+    vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_KEY', 'a1'.repeat(32));
+    resolveClientFromSession.mockResolvedValueOnce({ clientId: 'client-real-1', email: 'a@b.example', source: 'database' });
+    conversationFindFirst.mockResolvedValueOnce({
+      id: 'cnv-1',
+      startedAt: new Date('2026-08-10T09:00:00.000Z'),
+      duration: 30,
+      outcome: null,
+      externalSessionId: 'whatsapp-34600111222-1755000000000',
+      transcript: sealJson([{ role: 'user', content: 'Hola', at: '2026-08-10T09:00:01.000Z' }]),
+    });
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('se lee', async () => {
+    expect((await getConversation('t', 'cnv-1'))?.messages.map((m) => m.content)).toEqual(['Hola']);
+  });
+
+  it('si no se puede leer lo dice, y nunca enseña la conversación de muestra', async () => {
+    vi.stubEnv('PERSONAL_TEXT_ENCRYPTION_KEY', '');
+    const result = await getConversation('t', 'cnv-1');
+    expect(result?.id).toBe('cnv-1');
+    expect(result?.messages.map((m) => m.content)).toEqual([UNREADABLE_TEXT]);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

@@ -34,10 +34,14 @@ import {
   htmlToParagraphs,
   extractTitle,
   fetchPageAsText,
+  decodeHtmlBody,
   sweepPendingKnowledgeCrawls,
   CRAWL_BATCH_SIZE,
 } from '@/lib/chatbot-knowledge-crawl';
 import { BlockedUrlError } from '@/lib/safe-fetch';
+
+// El rastreo lee bytes (arrayBuffer), no text(): ver decodeHtmlBody.
+const utf8 = (s: string) => new TextEncoder().encode(s).buffer;
 
 describe('isCrawlableUrl', () => {
   it('acepta una web pública', () => {
@@ -135,7 +139,7 @@ describe('fetchPageAsText', () => {
       vi.fn().mockResolvedValue({
         ok: true,
         headers: new Headers({ 'content-type': 'text/html; charset=utf-8' }),
-        text: async () => '<html><head><title>Servicios</title></head><body><p>Corte 20€.</p><p>Color 45€.</p></body></html>',
+        arrayBuffer: async () => utf8('<html><head><title>Servicios</title></head><body><p>Corte 20€.</p><p>Color 45€.</p></body></html>'),
       }),
     );
     expect(await fetchPageAsText('https://aurora.example/servicios')).toEqual({
@@ -150,7 +154,7 @@ describe('fetchPageAsText', () => {
       vi.fn().mockResolvedValue({
         ok: true,
         headers: new Headers({ 'content-type': 'text/html' }),
-        text: async () => '<html><body><div id="root"></div><script>render()</script></body></html>',
+        arrayBuffer: async () => utf8('<html><body><div id="root"></div><script>render()</script></body></html>'),
       }),
     );
     expect(await fetchPageAsText('https://aurora.example/')).toEqual({ ok: false, error: 'no_readable_text' });
@@ -172,10 +176,78 @@ describe('fetchPageAsText', () => {
   it('un PDF no es una página', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockResolvedValue({ ok: true, headers: new Headers({ 'content-type': 'application/pdf' }), text: async () => '' }),
+      vi.fn().mockResolvedValue({ ok: true, headers: new Headers({ 'content-type': 'application/pdf' }), arrayBuffer: async () => utf8('') }),
     );
     const result = await fetchPageAsText('https://aurora.example/tarifas.pdf');
     expect(result).toEqual({ ok: false, error: 'unsupported_content_type:application/pdf' });
+  });
+});
+
+// 09/12/2026 — caracteres «�» en conversaciones del chat web. Una web en
+// ISO-8859-1/windows-1252 entraba en la base de conocimiento con «�» en cada
+// tilde, porque `res.text()` decodifica siempre como UTF-8, y el bot contesta
+// con ese material.
+describe('decodeHtmlBody', () => {
+  // «Peluquería · mañana» en windows-1252: í = 0xED, ñ = 0xF1.
+  // U+FFFD, el «�»; escrito así para que se vea qué se busca.
+  const REPLACEMENT_CHAR = String.fromCharCode(0xfffd);
+  const latin1 = (s: string) => new Uint8Array(Buffer.from(s, 'latin1'));
+
+  it('reproduce el fallo: leer bytes latin1 como UTF-8 da «�»', () => {
+    const bytes = latin1('<p>Peluquería · mañana</p>');
+    expect(new TextDecoder('utf-8').decode(bytes)).toContain(REPLACEMENT_CHAR);
+  });
+
+  it('respeta el charset de la cabecera Content-Type', () => {
+    const html = decodeHtmlBody(latin1('<p>Peluquería · mañana</p>'), 'text/html; charset=ISO-8859-1');
+    expect(html).toBe('<p>Peluquería · mañana</p>');
+    expect(html).not.toContain(REPLACEMENT_CHAR);
+  });
+
+  it('sin charset en la cabecera, lo saca del <meta charset> del documento', () => {
+    const html = decodeHtmlBody(
+      latin1('<html><head><meta charset="windows-1252"><title>Peluquería</title></head></html>'),
+      'text/html',
+    );
+    expect(html).toContain('<title>Peluquería</title>');
+  });
+
+  it('también con la forma antigua <meta http-equiv="Content-Type">', () => {
+    const html = decodeHtmlBody(
+      latin1('<meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1"><p>Año</p>'),
+      '',
+    );
+    expect(html).toContain('<p>Año</p>');
+  });
+
+  it('sin declarar nada, UTF-8', () => {
+    expect(decodeHtmlBody(new TextEncoder().encode('<p>Corte 20€</p>'), 'text/html')).toBe('<p>Corte 20€</p>');
+  });
+
+  it('una etiqueta de charset inventada no rompe: cae a UTF-8', () => {
+    expect(decodeHtmlBody(new TextEncoder().encode('<p>Año</p>'), 'text/html; charset=utf8mb4')).toBe('<p>Año</p>');
+  });
+
+  it('un cuerpo cortado a mitad de carácter no deja un «�» al final', () => {
+    const full = new TextEncoder().encode('<p>Precio: 20€</p>');
+    const cut = full.subarray(0, full.indexOf(0xe2) + 2); // € = E2 82 AC: quedan dos de tres
+    expect(decodeHtmlBody(cut, 'text/html; charset=utf-8')).toBe('<p>Precio: 20');
+  });
+
+  it('fetchPageAsText guarda el texto bien decodificado de una web latin1', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        headers: new Headers({ 'content-type': 'text/html; charset=iso-8859-1' }),
+        arrayBuffer: async () => Buffer.from('<title>Peluquería Aurora</title><p>Abrimos mañana.</p>', 'latin1'),
+      }),
+    );
+    expect(await fetchPageAsText('https://aurora.example/')).toEqual({
+      ok: true,
+      data: { title: 'Peluquería Aurora', text: 'Abrimos mañana.' },
+    });
+    vi.unstubAllGlobals();
   });
 });
 
@@ -228,7 +300,7 @@ describe('sweepPendingKnowledgeCrawls', () => {
       vi.fn().mockResolvedValue({
         ok: true,
         headers: new Headers({ 'content-type': 'text/html' }),
-        text: async () => '<title>Nuestros servicios</title><p>Corte y color.</p>',
+        arrayBuffer: async () => utf8('<title>Nuestros servicios</title><p>Corte y color.</p>'),
       }),
     );
 
@@ -266,7 +338,7 @@ describe('sweepPendingKnowledgeCrawls', () => {
       vi.fn().mockResolvedValue({
         ok: true,
         headers: new Headers({ 'content-type': 'text/html' }),
-        text: async () => '<p>ok</p>',
+        arrayBuffer: async () => utf8('<p>ok</p>'),
       }),
     );
     mockState.ingest.mockResolvedValue({ ok: false, error: 'empty_content' });

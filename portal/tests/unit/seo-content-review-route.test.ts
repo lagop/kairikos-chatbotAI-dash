@@ -53,6 +53,8 @@ vi.mock('@/lib/prisma', () => ({
     seoProfile: {
       findUnique: (...a: unknown[]) => mockState.profileFindUnique(...a),
     },
+    // 15/12/2026 — sin foto destacada: attemptPublishDraft la busca siempre.
+    seoContentDraftImage: { findUnique: async () => null, update: async () => ({}) },
   },
 }));
 

@@ -1,5 +1,6 @@
 import 'server-only';
 import type { PrismaClient } from '@prisma/client';
+import { readText } from './personal-text-crypto';
 
 // =============================================================================
 // Fase 5b — el catálogo cerrado de consultas del asistente.
@@ -129,7 +130,7 @@ async function pendingQuotes(ctx: QueryContext): Promise<QueryResult> {
       items: rows.map((r) => ({
         id: r.id,
         title: r.contact?.name ?? r.contact?.e164 ?? 'Sin contacto',
-        subtitle: r.description ?? undefined,
+        subtitle: readText(r.description, 'ServiceQuote.description') ?? undefined,
         meta: `${r.amount ? euros(Number(r.amount)) : 'sin importe'} · hace ${daysSince(r.issuedAt, ctx.now)} días`,
       })),
     },
@@ -166,7 +167,7 @@ async function missedCallsOpen(ctx: QueryContext): Promise<QueryResult> {
       items: rows.map((r) => ({
         id: r.id,
         title: r.contact?.name ?? r.fromNumber ?? 'Número oculto',
-        subtitle: r.transcript?.slice(0, 120) ?? (r.outcome === 'no_message' ? 'Colgó sin dejar recado' : undefined),
+        subtitle: readText(r.transcript, 'CallEvent.transcript')?.slice(0, 120) ?? (r.outcome === 'no_message' ? 'Colgó sin dejar recado' : undefined),
         meta: `hace ${daysSince(r.startedAt, ctx.now)} días`,
       })),
     },

@@ -8,6 +8,9 @@ import { OnboardingTimeline } from '@/components/portal/OnboardingTimeline';
 import { EmptyState } from '@/components/portal/EmptyState';
 import { OperatorEditor } from '@/components/portal/OperatorEditor';
 import { prisma, isDatabaseConfigured } from '@/lib/prisma';
+import { getOpenEmailProblems, type OpenEmailProblem } from '@/lib/email-delivery';
+import { EMAIL_PROBLEM_LABEL } from '@/lib/operator-notify';
+import { logError } from '@/lib/observability';
 import { getSession } from '@/lib/session';
 import { MOCK_CLIENT, MOCK_SECONDARY_CLIENT, MOCK_TIMELINE } from '@/lib/portal-data';
 import type { OnboardingTimelineRow } from '@/types/portal';
@@ -40,6 +43,7 @@ import {
   type WebWidgetOriginsChange,
 } from '@/components/admin/WebWidgetOriginsCard';
 import { LeadsSummaryPanel, type LeadSummaryRow } from '@/components/admin/LeadsSummaryPanel';
+import { templateAudience } from '@/lib/site-template-structure';
 import { ClientWebsitePanel, type ClientWebsiteView } from '@/components/admin/ClientWebsitePanel';
 import { RecallOperatorPanel, type RecallPanelData } from '@/components/admin/RecallOperatorPanel';
 import { RecallContractSignButton } from '@/components/admin/RecallContractSignButton';
@@ -48,6 +52,7 @@ import { getContentGenerationMinIntervalDays } from '@/lib/seo-settings';
 import { SeoContentDraftsPanel, type SeoContentDraftData } from '@/components/admin/SeoContentDraftsPanel';
 import { computeAutoApproveDeadline } from '@/lib/seo-draft-auto-approve';
 import { computeAutoPublishDeadline } from '@/lib/seo-draft-auto-publish';
+import { parseStoredCandidates, summarizeDraftImage } from '@/lib/seo-draft-image';
 import { isStuck, stuckThresholdDays } from '@/lib/recall';
 import { loadRecallOwnerSettings, type RecallOwnerSettingsView } from '@/lib/recall-owner-settings';
 import { RecallOwnerSettingsCard } from '@/components/portal/RecallOwnerSettingsCard';
@@ -59,6 +64,7 @@ import { webFeedState } from '@/lib/review-feed-rules';
 import { parseCallerLanguages, type CallerLanguage } from '@/lib/recall-caller-language';
 import { resolvePortalChatbot, type PortalChatbotSelection } from '@/lib/portal-chatbot';
 import { ChatbotPicker } from '@/components/portal/ChatbotPicker';
+import { readText } from '@/lib/personal-text-crypto';
 
 export const dynamic = 'force-dynamic';
 
@@ -229,6 +235,7 @@ export default async function AdminClientDetailPage(props: PageProps) {
   let state = 'in-progress';
   let notes: string | null = null;
   let isInternal = false;
+  let isDemo = false;
   let goLiveAt: string | null = null;
   let conversationCount = 0;
   let timeline: OnboardingTimelineRow[] = [];
@@ -313,7 +320,8 @@ export default async function AdminClientDetailPage(props: PageProps) {
           tier: true,
           state: true,
           notes: true,
-        isInternal: true,
+          isInternal: true,
+          isDemo: true,
           goLiveAt: true,
         },
       });
@@ -324,6 +332,7 @@ export default async function AdminClientDetailPage(props: PageProps) {
         state = client.state;
         notes = client.notes;
         isInternal = client.isInternal;
+        isDemo = client.isDemo;
         goLiveAt = client.goLiveAt?.toISOString() ?? null;
         resolvedClientId = client.id;
         resolvedGoLiveAt = goLiveAt;
@@ -435,10 +444,17 @@ export default async function AdminClientDetailPage(props: PageProps) {
             })
           ).map((l) => ({ id: l.id, name: l.contactName ?? 'Sin nombre' }));
           // Webs con IA (27/10/2026): las plantillas que se le pueden poner.
-          approvedSiteTemplates = await prisma.siteTemplate.findMany({
-            where: { estado: 'aprobada' },
-            orderBy: { createdAt: 'desc' },
-            select: { id: true, nombre: true, sector: true },
+          // Las reservadas a un oficio, dichas en el nombre: aquí elige el
+          // operador y puede ponérsela a quien quiera, pero sabiéndolo.
+          approvedSiteTemplates = (
+            await prisma.siteTemplate.findMany({
+              where: { estado: 'aprobada' },
+              orderBy: { createdAt: 'desc' },
+              select: { id: true, nombre: true, sector: true, estructura: true },
+            })
+          ).map(({ estructura, ...t }) => {
+            const solo = templateAudience(estructura);
+            return solo ? { ...t, nombre: `${t.nombre} (solo ${solo})` } : t;
           });
           webProjects = await Promise.all(
             webCps.map(async (webCp, index) => {
@@ -475,6 +491,7 @@ export default async function AdminClientDetailPage(props: PageProps) {
                       id: invoiceRow.id,
                       status: invoiceRow.status,
                       hostInvoiceUrl: invoiceRow.hostInvoiceUrl,
+                      number: invoiceRow.number,
                       paymentChannel: invoiceRow.paymentChannel,
                       paymentReference: invoiceRow.paymentReference,
                     }
@@ -535,6 +552,8 @@ export default async function AdminClientDetailPage(props: PageProps) {
                       status: webQuoteRow.status,
                       amountCents: webQuoteRow.amountCents,
                       depositCents: webQuoteRow.depositCents,
+                      installmentPercents: webQuoteRow.installmentPercents,
+                      installmentsPaid: webQuoteRow.installmentsPaid,
                       currency: webQuoteRow.currency,
                       description: webQuoteRow.description,
                       monthlyCents: webQuoteRow.monthlyCents,
@@ -654,6 +673,8 @@ export default async function AdminClientDetailPage(props: PageProps) {
           });
           leads = rows.map((row) => ({
             ...row,
+            summary: readText(row.summary, 'Lead.summary'),
+            scoreReason: readText(row.scoreReason, 'Lead.scoreReason'),
             hasWebDraft: row.webDraft !== null,
             hasReport: row.competitorSnapshot !== null,
           }));
@@ -770,7 +791,7 @@ export default async function AdminClientDetailPage(props: PageProps) {
                 fromNumber: call.fromNumber,
                 withheld: call.withheld,
                 outcome: call.outcome,
-                transcript: call.transcript,
+                transcript: readText(call.transcript, 'CallEvent.transcript'),
                 recordingDurationSeconds: call.recordingDurationSeconds,
                 leadId: call.leadId,
                 callerNotifyChannel: call.callerNotifyChannel,
@@ -891,6 +912,9 @@ export default async function AdminClientDetailPage(props: PageProps) {
                 rejectionReason: true,
                 wordpressPostUrl: true,
                 publishError: true,
+                imageQuery: true,
+                imageCandidates: true,
+                image: { select: { sourceId: true, author: true, pageUrl: true, createdAt: true } },
               },
             });
             seoContentDrafts = draftRows.map((d) => ({
@@ -907,6 +931,11 @@ export default async function AdminClientDetailPage(props: PageProps) {
               rejectionReason: d.rejectionReason,
               wordpressPostUrl: d.wordpressPostUrl,
               publishError: d.publishError,
+              imageQuery: d.imageQuery,
+              imageCandidates: parseStoredCandidates(d.imageCandidates),
+              image: d.image
+                ? { ...summarizeDraftImage(d.image)!, version: d.image.createdAt.getTime() }
+                : null,
               // Fase 5 — null salvo que el borrador siga 'drafted' y
               // tenga generatedAt: computeAutoApproveDeadline es la
               // única fuente de esta fecha, para que la cuenta atrás que
@@ -1083,6 +1112,16 @@ export default async function AdminClientDetailPage(props: PageProps) {
     }
   }
 
+  // 18/12/2026 — direcciones del cliente a las que no llegan los correos.
+  let emailProblems: OpenEmailProblem[] = [];
+  if (resolvedClientId) {
+    try {
+      emailProblems = await getOpenEmailProblems(prisma, resolvedClientId);
+    } catch (err) {
+      logError('admin.client.email_problems_failed', err, { clientId: resolvedClientId }, 'warn');
+    }
+  }
+
   const status: 'live' | 'in-progress' = goLiveAt ? 'live' : 'in-progress';
 
   return (
@@ -1104,6 +1143,25 @@ export default async function AdminClientDetailPage(props: PageProps) {
         }
       />
 
+      {emailProblems.length > 0 ? (
+        <section className="card space-y-2" role="alert" data-testid="client-email-problems">
+          <h2 className="text-lg font-semibold text-kairikos-danger">Hay correos que no le llegan</h2>
+          <ul className="space-y-1 text-sm">
+            {emailProblems.map((problem) => (
+              <li key={problem.email}>
+                <strong className="break-all">{problem.email}</strong>: {EMAIL_PROBLEM_LABEL[problem.kind]}, desde el{' '}
+                {problem.since.toLocaleDateString('es-ES', { timeZone: 'Europe/Madrid' })}.
+                {problem.reason ? <span className="block text-xs text-kairikos-muted">{problem.reason}</span> : null}
+              </li>
+            ))}
+          </ul>
+          <p className="text-sm text-kairikos-muted">
+            Si la dirección está mal, corrígela. Si está bien y el buzón ya funciona, quítala de resend.com → Emails →
+            Suppressions. Este aviso desaparece con el siguiente correo que le llegue.
+          </p>
+        </section>
+      ) : null}
+
       <nav
         aria-label="Pestañas del cliente"
         className="card flex flex-wrap items-center gap-2 p-3"
@@ -1123,6 +1181,7 @@ export default async function AdminClientDetailPage(props: PageProps) {
           goLiveAt,
           notes,
           isInternal,
+          isDemo,
         }}
       />
 

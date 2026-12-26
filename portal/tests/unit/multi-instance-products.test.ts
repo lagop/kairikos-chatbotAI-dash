@@ -40,7 +40,12 @@ function latestPartialIndexMigration(): string {
     } catch {
       continue;
     }
-    if (/CREATE UNIQUE INDEX[\s\S]*?"ClientProduct"[\s\S]*?WHERE/i.test(sql)) found = sql;
+    // Dentro de UNA sentencia (sin cruzar un `;`) y sobre "ClientProduct".
+    // Antes bastaba con que las tres palabras salieran en ese orden en
+    // cualquier parte del archivo, y una migración con un índice único en
+    // otra tabla, una FK a "ClientProduct" y un UPDATE … WHERE detrás
+    // (20261204120000_citas_enlace_reservas) se tomaba por la del índice.
+    if (/CREATE UNIQUE INDEX[^;]*?ON\s+"ClientProduct"[^;]*?WHERE/i.test(sql)) found = sql;
   }
   if (!found) throw new Error('ninguna migración crea el índice único parcial de ClientProduct');
   return found;

@@ -3,23 +3,36 @@ import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { authenticateAdminRequest } from '@/lib/operator-session';
 import { requireTotpStepUp } from '@/lib/operator-totp-stepup';
 import { isStripeConfigured } from '@/lib/stripe';
-import { ensureCustomerForTenant, createWebQuoteInvoice, syncInvoiceFromStripe } from '@/lib/stripe-billing';
-import { resolveDepositPlan } from '@/lib/web-quotes';
-import { sendWebQuoteInvoiceEmail } from '@/lib/web-quote-email';
-import { logError } from '@/lib/observability';
+import { generateNextWebQuoteInvoice } from '@/lib/web-quote-invoicing';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
+const ERROR_STATUS: Record<string, number> = {
+  web_quote_not_found: 404,
+  not_deposit_paid: 409,
+  no_more_installments: 409,
+  invalid_installments: 409,
+  transfer_details_missing: 409,
+  no_tenant: 503,
+  stripe_customer_create_failed: 503,
+  stripe_error: 502,
+};
+
 /**
  * POST /api/admin/portal/web-quotes/[id]/generate-final-invoice
  *
- * WebQuote v2 — the second half of a two-part payment. Only valid once
- * the deposit has been confirmed paid (status==='deposit_paid'). Invoices
- * the remaining balance (amountCents - depositCents), role='final', so
- * that paying it (online or manually) activates the ClientProduct — see
- * activateClientProductFromWebQuotePayment's role branching. Requires a
- * fresh TOTP step-up, same standard as generate-invoice.
+ * La factura del pago siguiente. Nació (WebQuote v2) como la del saldo final
+ * tras el adelanto; desde el 17/12/2026, con los pagos por transferencia
+ * (50/25/25 por defecto), factura el pago que toca — el 2 de 3 «al aprobar el
+ * diseño», el 3 de 3 «antes de publicar» — y se pulsa una vez por pago. La
+ * ruta conserva el nombre para no romper enlaces ni pruebas.
+ *
+ * Solo desde 'deposit_paid' (el pago anterior ya cobrado). Pagar la factura
+ * del último pago (papel 'final') es lo que activa la web — ver
+ * activateClientProductFromWebQuotePayment. Requiere un TOTP fresco, igual
+ * que generate-invoice. La escritura vive en generateNextWebQuoteInvoice
+ * (lib/web-quote-invoicing.ts), compartida con la del primer pago.
  */
 export async function POST(req: NextRequest, props: { params: Promise<{ id: string }> }) {
   const params = await props.params;
@@ -34,89 +47,10 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
     return NextResponse.json({ error: 'service_unavailable', detail: 'stripe_not_configured' }, { status: 503 });
   }
 
-  const webQuote = await prisma.webQuote.findUnique({ where: { id: params.id } });
-  if (!webQuote) return NextResponse.json({ error: 'web_quote_not_found' }, { status: 404 });
-  if (webQuote.status !== 'deposit_paid') {
-    return NextResponse.json({ error: 'not_deposit_paid' }, { status: 409 });
+  const result = await generateNextWebQuoteInvoice(prisma, params.id, { type: 'operator', operatorId: stepUp.operatorId });
+  if (!result.ok) {
+    return NextResponse.json({ error: result.error }, { status: ERROR_STATUS[result.error] ?? 400 });
   }
 
-  const clientProduct = await prisma.clientProduct.findUnique({
-    where: { id: webQuote.clientProductId },
-    select: { id: true, tenantId: true },
-  });
-  if (!clientProduct || !clientProduct.tenantId) {
-    return NextResponse.json({ error: 'service_unavailable', detail: 'client_has_no_tenant' }, { status: 503 });
-  }
-
-  const stripeCustomerId = await ensureCustomerForTenant(clientProduct.tenantId);
-  if (!stripeCustomerId) {
-    return NextResponse.json({ error: 'service_unavailable', detail: 'stripe_customer_create_failed' }, { status: 503 });
-  }
-
-  const plan = resolveDepositPlan(webQuote);
-
-  try {
-    const invoice = await createWebQuoteInvoice({
-      stripeCustomerId,
-      amountCents: plan.finalCents,
-      currency: webQuote.currency,
-      description: `${webQuote.description} — saldo final`,
-      metadata: {
-        kairikos_tenant_id: clientProduct.tenantId,
-        kairikos_client_id: webQuote.clientId,
-        kairikos_client_product_id: clientProduct.id,
-        kairikos_web_quote_id: webQuote.id,
-        kairikos_product_code: 'web',
-        kairikos_invoice_role: 'final',
-      },
-      // Un doble clic no factura dos veces el saldo — ver createWebQuoteInvoice.
-      idempotencyKey: `web_quote_invoice:${webQuote.id}:final`,
-    });
-    await syncInvoiceFromStripe(invoice);
-
-    const updated = await prisma.$transaction(async (tx) => {
-      const row = await tx.webQuote.update({ where: { id: webQuote.id }, data: { status: 'invoiced_final' } });
-      await tx.webQuoteAudit.create({
-        data: {
-          webQuoteId: row.id,
-          action: 'invoiced_final',
-          before: { status: 'deposit_paid' },
-          after: { status: 'invoiced_final', stripeInvoiceId: invoice.id },
-          actorOperatorId: stepUp.operatorId,
-        },
-      });
-      return row;
-    });
-
-    const localInvoice = await prisma.invoice.findUnique({ where: { stripeId: invoice.id ?? '' } });
-
-    // Best-effort — an email failure never blocks the invoice actually
-    // being created, which already happened above.
-    const client = await prisma.chatbotClient.findUnique({
-      where: { id: updated.clientId },
-      select: { email: true, companyName: true, name: true },
-    });
-    if (client) {
-      const emailResult = await sendWebQuoteInvoiceEmail({
-        to: client.email,
-        businessName: client.companyName ?? client.name,
-        amountCents: plan.finalCents,
-        currency: updated.currency,
-        role: 'final',
-        hostInvoiceUrl: localInvoice?.hostInvoiceUrl ?? null,
-      });
-      if (!emailResult.ok) {
-        logError('web_quote_email.invoice_failed', new Error(emailResult.error), {
-          route: 'POST web-quotes/[id]/generate-final-invoice',
-          webQuoteId: updated.id,
-        });
-      }
-    }
-
-    return NextResponse.json({ ok: true, webQuote: updated, invoice: localInvoice });
-  } catch (err) {
-    // eslint-disable-next-line no-console
-    console.error('[POST web-quotes/[id]/generate-final-invoice] stripe call failed:', err);
-    return NextResponse.json({ error: 'stripe_error' }, { status: 502 });
-  }
+  return NextResponse.json({ ok: true, webQuote: result.webQuote, invoice: result.invoice });
 }

@@ -30,6 +30,19 @@
 # la local sigue igual. Si la subida falla, también. Una copia externa que
 # falla nunca rompe la local.
 #
+# COPIA LOCAL CIFRADA (18/12/2026). Los volcados de este volumen se
+# guardaban legibles: quien se llevara uno lo leía todo. Con
+# BACKUP_AGE_RECIPIENT puesta, el volcado se cifra al vuelo con la misma
+# clave pública y se guarda como .sql.gz.age, sin pasar nunca legible por el
+# disco; la copia externa sube ese mismo archivo.
+#
+#   - Para abrir CUALQUIER copia nueva hace falta la clave PRIVADA, que no
+#     está en la VPS: ver scripts/restore-postgres.sh.
+#   - Sin la clave pública, o si no vale, la copia local se guarda SIN cifrar
+#     y el log lo avisa: quedarse sin copia es peor.
+#   - Los volcados legibles de antes no se tocan: caducan con la retención.
+#   - Las fotos de la cartera siguen sin cifrar aquí: ya son públicas.
+#
 # FOTOS DE LA CARTERA (20/11/2026). Las fotos que suben las agencias no
 # están en Postgres: viven en el volumen cartera-fotos (decisión A de
 # docs/fase1-cartera.md de la plantilla), y hasta hoy no las copiaba nadie.
@@ -84,8 +97,21 @@ export RCLONE_CONFIG_EXTERNO_SECRET_ACCESS_KEY="${BACKUP_OFFSITE_SECRET_ACCESS_K
 # La clave puede no tener permiso para crear ni comprobar buckets.
 export RCLONE_CONFIG_EXTERNO_NO_CHECK_BUCKET=true
 
-# Cifra un volcado y lo sube. Nunca hace fallar el bucle: una copia externa
-# que falla se dice en el log y la local ya está hecha.
+# Vuelca la base de datos en $1, cifrada si $2 es «cifrar». pipefail dentro
+# de un subshell: sin él, un pg_dump que se corta a medias pasaba por bueno,
+# porque el resultado era el de gzip, el último de la tubería.
+volcar() (
+  set -o pipefail
+  volcado() { PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h postgres -U "$POSTGRES_USER" -d "$POSTGRES_DB" --format=plain | gzip; }
+  if [ "$2" = cifrar ]; then
+    volcado | age -r "$BACKUP_AGE_RECIPIENT" > "$1"
+  else
+    volcado > "$1"
+  fi
+)
+
+# Sube una copia, cifrándola antes si no lo está ya. Nunca hace fallar el
+# bucle: una copia externa que falla se dice en el log y la local ya está hecha.
 copia_externa() {
   origen="$1"
   # -z y no «está definida»: docker-compose.yml declara todas las variables,
@@ -97,12 +123,19 @@ copia_externa() {
     return 0
   fi
 
-  cifrado="/tmp/$(basename "$origen").age"
-  if ! age -r "$BACKUP_AGE_RECIPIENT" -o "$cifrado" "$origen"; then
-    echo "[backup] copia externa FALLÓ al cifrar (¿BACKUP_AGE_RECIPIENT es una clave pública age válida?)"
-    rm -f "$cifrado"
-    return 0
-  fi
+  temporal=""
+  case "$origen" in
+    *.age) cifrado="$origen" ;;
+    *)
+      cifrado="/tmp/$(basename "$origen").age"
+      temporal="$cifrado"
+      if ! age -r "$BACKUP_AGE_RECIPIENT" -o "$cifrado" "$origen"; then
+        echo "[backup] copia externa FALLÓ al cifrar (¿BACKUP_AGE_RECIPIENT es una clave pública age válida?)"
+        rm -f "$temporal"
+        return 0
+      fi
+      ;;
+  esac
 
   destino="externo:${BACKUP_OFFSITE_BUCKET}/kairikos-portal/$(basename "$cifrado")"
   if rclone copyto "$cifrado" "$destino" --retries 3 --low-level-retries 5 > /tmp/rclone.log 2>&1; then
@@ -111,7 +144,8 @@ copia_externa() {
     echo "[backup] copia externa FALLÓ al subir a $destino:"
     tail -n 5 /tmp/rclone.log | sed 's/^/[backup]   /'
   fi
-  rm -f "$cifrado"
+  # Solo el temporal: si la copia ya venía cifrada, $cifrado es la local.
+  if [ -n "$temporal" ]; then rm -f "$temporal"; fi
 }
 
 # La copia de las fotos de la cartera (ver la cabecera). Nunca hace fallar
@@ -194,10 +228,19 @@ echo "[backup] starting — dir=$BACKUP_DIR retention=${RETENTION_DAYS}d interva
 while :; do
   stamp="$(date -u +%Y%m%dT%H%M%SZ)"
   out="$BACKUP_DIR/kairikos-portal-${stamp}.sql.gz"
+  # Se prueba la clave antes de volcar: una clave mal puesta no puede dejar
+  # el portal sin copia.
+  if [ -n "${BACKUP_AGE_RECIPIENT:-}" ] && echo prueba | age -r "$BACKUP_AGE_RECIPIENT" > /dev/null 2>&1; then
+    modo=cifrar
+    out="${out}.age"
+  else
+    modo=legible
+    echo "[backup] AVISO: la copia local se guarda SIN CIFRAR (BACKUP_AGE_RECIPIENT falta o no es una clave pública age válida)"
+  fi
   tmp="${out}.tmp"
 
   echo "[backup] $(date -u +%Y-%m-%dT%H:%M:%SZ) dumping ${POSTGRES_DB} -> ${out}"
-  if PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h postgres -U "$POSTGRES_USER" -d "$POSTGRES_DB" --format=plain | gzip > "$tmp"; then
+  if volcar "$tmp" "$modo"; then
     mv "$tmp" "$out"
     echo "[backup] OK: $(du -h "$out" | cut -f1)"
     copia_externa "$out"
@@ -209,7 +252,7 @@ while :; do
   # Prune dumps older than RETENTION_DAYS. -mtime +N means "more than N
   # whole days old", so RETENTION_DAYS=14 keeps roughly the last 14 daily
   # dumps.
-  find "$BACKUP_DIR" -maxdepth 1 -name 'kairikos-portal-*.sql.gz' -mtime "+${RETENTION_DAYS}" -print -delete | sed 's/^/[backup] pruned: /'
+  find "$BACKUP_DIR" -maxdepth 1 \( -name 'kairikos-portal-*.sql.gz' -o -name 'kairikos-portal-*.sql.gz.age' \) -mtime "+${RETENTION_DAYS}" -print -delete | sed 's/^/[backup] pruned: /'
 
   copia_fotos
   podar_fotos

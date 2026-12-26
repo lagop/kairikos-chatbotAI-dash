@@ -96,7 +96,7 @@ describe('prospección propia', () => {
     await runRetentionPurge(prisma, NOW);
     expect(m.lead.findMany).toHaveBeenCalledTimes(2);
     for (const where of findManyWheres()) {
-      expect((where.AND as Where[])[0]).toEqual({ source: 'outbound', client: { isInternal: true } });
+      expect((where.AND as Where[])[0]).toEqual({ source: 'outbound', client: { OR: [{ isInternal: true }, { isDemo: true }] } });
     }
   });
 

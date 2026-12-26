@@ -3,8 +3,10 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 import { isProductContracted } from './client-product-access';
 import { hasLeadsProduct } from './lead-entitlement';
 import { sendNewLeadEmail } from './leads-email';
+import { omitPersonalDataInEmails } from './health-privacy';
 import { deliverLeadToCrm } from './lead-webhook';
 import { logError } from './observability';
+import { readText, sealText } from './personal-text-crypto';
 
 // =============================================================================
 // WP-XX — shared status-transition rules for Lead ("Captación con IA").
@@ -70,14 +72,16 @@ export async function applyLeadEnrichment(
     contactEmail: fields.contactEmail ?? existing.contactEmail,
     contactPhone: fields.contactPhone ?? existing.contactPhone,
     contactName: fields.contactName ?? existing.contactName,
-    scoreReason: fields.scoreReason ?? existing.scoreReason,
+    // Lo que no cambia se vuelve a guardar tal cual estaba, cifrado o no.
+    scoreReason: fields.scoreReason != null ? sealText(fields.scoreReason) : existing.scoreReason,
   };
 
   const changed =
     next.contactEmail !== existing.contactEmail ||
     next.contactPhone !== existing.contactPhone ||
     next.contactName !== existing.contactName ||
-    next.scoreReason !== existing.scoreReason;
+    // Lo guardado puede estar cifrado: se compara el texto, no la columna.
+    (fields.scoreReason != null && fields.scoreReason !== readText(existing.scoreReason, 'Lead.scoreReason'));
 
   await prisma.$transaction(async (tx) => {
     await tx.lead.update({ where: { id: existing.id }, data: next });
@@ -163,9 +167,9 @@ export async function ingestClassifiedLead(
           contactName: input.contactName ?? existing.contactName,
           contactPhone: input.contactPhone ?? existing.contactPhone,
           contactEmail: input.contactEmail ?? existing.contactEmail,
-          summary: input.summary ?? existing.summary,
+          summary: sealText(input.summary) ?? existing.summary,
           score: input.score ?? existing.score,
-          scoreReason: input.scoreReason ?? existing.scoreReason,
+          scoreReason: sealText(input.scoreReason) ?? existing.scoreReason,
           channel: input.channel ?? existing.channel,
         },
       });
@@ -194,9 +198,9 @@ export async function ingestClassifiedLead(
         contactName: input.contactName,
         contactPhone: input.contactPhone,
         contactEmail: input.contactEmail,
-        summary: input.summary,
+        summary: sealText(input.summary),
         score: input.score,
-        scoreReason: input.scoreReason,
+        scoreReason: sealText(input.scoreReason),
         channel: input.channel,
       },
     });
@@ -213,6 +217,10 @@ export async function ingestClassifiedLead(
     });
     return row;
   });
+
+  // La fila recién creada puede llevar estos dos cifrados.
+  const createdSummary = readText(created.summary, 'Lead.summary');
+  const createdScoreReason = readText(created.scoreReason, 'Lead.scoreReason');
 
   // Best-effort, never blocks the caller. Gated on the leads entitlement
   // (the 'leads' add-on or a Chatbot Premium, plan de precios 01/10/2026):
@@ -241,10 +249,12 @@ export async function ingestClassifiedLead(
           contactName: created.contactName,
           contactPhone: created.contactPhone,
           contactEmail: created.contactEmail,
-          summary: created.summary,
+          summary: createdSummary,
           score: created.score,
-          scoreReason: created.scoreReason,
+          scoreReason: createdScoreReason,
           channel: created.channel,
+          leadId: created.id,
+          omitPersonalData: await omitPersonalDataInEmails(prisma, created.clientId),
         });
         if (!emailResult.ok) {
           logError('leads.new_lead_email_failed', new Error(emailResult.error), { leadId: created.id }, 'warn');
@@ -274,8 +284,8 @@ export async function ingestClassifiedLead(
     source: created.source,
     channel: created.channel,
     score: created.score,
-    scoreReason: created.scoreReason,
-    summary: created.summary,
+    scoreReason: createdScoreReason,
+    summary: createdSummary,
   });
 
   return { leadId: created.id, created: true };

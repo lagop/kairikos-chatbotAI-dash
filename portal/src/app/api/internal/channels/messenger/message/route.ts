@@ -1,8 +1,10 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
+import type { Prisma } from '@prisma/client';
 import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { resolveChatbotForChannel } from '@/lib/client-product-access';
 import { authenticateInternalRequest, internalAuthFailureResponse } from '@/lib/internal-auth';
+import { openJson, sealJson } from '@/lib/personal-text-crypto';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -79,20 +81,22 @@ export async function POST(req: NextRequest) {
         startedAt: now,
         duration: 0,
         outcome: body.data.outcome ?? null,
-        transcript: [entry],
+        transcript: sealJson([entry]),
       },
     });
     return NextResponse.json({ ok: true, conversationId: created.id });
   }
 
-  const priorTranscript = Array.isArray(latest!.transcript) ? latest!.transcript : [];
+  // Lanza si no se puede leer: guardar encima borraría el historial.
+  const storedTranscript = openJson(latest!.transcript);
+  const priorTranscript = Array.isArray(storedTranscript) ? storedTranscript : [];
   const updated = await prisma.chatbotConversation.update({
     where: { id: latest!.id },
     data: {
       duration: Math.max(0, Math.round((now.getTime() - latest!.startedAt.getTime()) / 1000)),
       outcome: body.data.outcome ?? latest!.outcome,
       channel: 'messenger',
-      transcript: [...priorTranscript, entry],
+      transcript: sealJson([...priorTranscript, entry] as Prisma.InputJsonValue),
     },
   });
   return NextResponse.json({ ok: true, conversationId: updated.id });

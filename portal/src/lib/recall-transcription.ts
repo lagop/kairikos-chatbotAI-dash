@@ -2,6 +2,7 @@ import 'server-only';
 import type { PrismaClient } from '@prisma/client';
 import { transcribeRecording, isWhisperConfigured } from './whisper';
 import { logError } from './observability';
+import { sealText } from './personal-text-crypto';
 
 // =============================================================================
 // WP-XX — turn a recorded message into a transcript and a Lead.
@@ -89,7 +90,7 @@ export async function transcribeCallEvent(
   const leadId = await prisma.$transaction(async (tx) => {
     await tx.callEvent.update({
       where: { id: call.id },
-      data: { transcript: result.text, transcribedAt: new Date(), transcriptionError: null },
+      data: { transcript: sealText(result.text), transcribedAt: new Date(), transcriptionError: null },
     });
 
     // No lead for a call nobody can ring back, and none for a call that
@@ -110,7 +111,7 @@ export async function transcribeCallEvent(
         // que es larga, y dejaría la fila de contacto bloqueada mientras
         // tanto. El dato ya está resuelto desde que entró la llamada.
         contactId: call.contactId,
-        summary: summarise(result.text),
+        summary: sealText(summarise(result.text)),
         channel: 'phone',
       },
     });

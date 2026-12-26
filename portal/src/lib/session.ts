@@ -1,10 +1,11 @@
 import 'server-only';
-import { cookies } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 import { redirect, unstable_rethrow } from 'next/navigation';
 import { auth } from '../../auth';
 import { prisma } from './prisma';
 import { MOCK_CLIENT, MOCK_SECONDARY_CLIENT } from './portal-data';
 import { isPortalDevMock } from './portal-session';
+import { loginPathFor } from './login-return';
 import { SESSION_COOKIE_NAME, getValidSession, touchSession, type ValidOperatorSession } from './operator-session';
 
 /** Marca de uso como mucho cada 5 minutos: cada página del admin pasa por
@@ -190,7 +191,9 @@ export async function getSession(): Promise<PortalSession> {
 export async function requirePortalSession(): Promise<PortalSession> {
   const session = await getSession();
   if (!session.hasClientAccess) {
-    const target = session.reason === 'no_session' ? '/portal/login' : '/portal/sin-acceso';
+    // x-pathname lo pone middleware.ts en todo /portal/*.
+    const target =
+      session.reason === 'no_session' ? loginPathFor((await headers()).get('x-pathname')) : '/portal/sin-acceso';
     redirect(target);
   }
   return session;

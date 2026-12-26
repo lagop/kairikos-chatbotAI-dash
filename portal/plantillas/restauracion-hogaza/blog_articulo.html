@@ -1,0 +1,7 @@
+<article class="ancho articulo" id="{{ancla}}">
+<a class="navlink" style="color:#B84616;font-weight:700" href="{{blog.href}}">← {{blog.titulo}}</a>
+<h1>{{entrada.titulo}}</h1>
+<time datetime="{{entrada.fecha_iso}}">{{entrada.fecha}}</time>
+{{#entrada.foto}}<img src="{{entrada.foto}}" alt="{{entrada.foto_alt}}">{{/entrada.foto}}
+<div class="texto-rico">{{{entrada.texto_html}}}</div>
+</article>

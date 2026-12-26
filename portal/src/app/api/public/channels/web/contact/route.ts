@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
+import type { Prisma } from '@prisma/client';
 import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { isWidgetOriginAllowed } from '@/lib/web-widget-origin';
 import { buildChatbotContext } from '@/lib/chatbot-config';
@@ -7,8 +8,10 @@ import { resolveChatbotForChannel } from '@/lib/client-product-access';
 import { InMemoryRateLimiter } from '@/lib/operator-crypto';
 import { isReservedSessionId } from '@/lib/conversation-session-id';
 import { sendWidgetContactEmail } from '@/lib/handoff-alert-email';
+import { omitPersonalDataInEmails } from '@/lib/health-privacy';
 import { logError } from '@/lib/observability';
 import { isKnownWidgetContactNoticeVersion } from '@/lib/web-widget-context';
+import { openJson, sealJson } from '@/lib/personal-text-crypto';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -139,7 +142,9 @@ export async function POST(req: NextRequest) {
   }
 
   const now = new Date();
-  const priorTranscript = Array.isArray(conversation.transcript) ? [...(conversation.transcript as unknown[])] : [];
+  // Lanza si no se puede leer: guardar encima borraría el historial.
+  const storedTranscript = openJson(conversation.transcript);
+  const priorTranscript = Array.isArray(storedTranscript) ? [...(storedTranscript as unknown[])] : [];
   const entry = {
     role: 'user',
     content: visitorName
@@ -151,7 +156,7 @@ export async function POST(req: NextRequest) {
   await prisma.chatbotConversation.update({
     where: { id: conversation.id },
     data: {
-      transcript: [...priorTranscript, entry] as never,
+      transcript: sealJson([...priorTranscript, entry] as Prisma.InputJsonValue),
       duration: Math.max(0, Math.round((now.getTime() - conversation.startedAt.getTime()) / 1000)),
       // Sin versión (v1 o pestaña antigua) las columnas no se tocan: quedan a
       // NULL, y si un envío anterior de la misma conversación sí consintió,
@@ -194,6 +199,7 @@ export async function POST(req: NextRequest) {
         visitorName,
         contact,
         lastMessage: lastVisitorMessage,
+        omitPersonalData: await omitPersonalDataInEmails(prisma, embed.clientId),
       });
       if (!result.ok) {
         logError('widget_contact.email_failed', new Error(result.error), { conversationId: conversation.id }, 'warn');

@@ -40,6 +40,24 @@ export interface InspectedMetaToken {
   type: string | null;
   /** Permisos concedidos al token (vacío si Meta no los da). */
   scopes: string[];
+  /**
+   * 10/12/2026 — las cuentas de WhatsApp (WABA) a las que el token da acceso:
+   * los target_ids de whatsapp_business_management en granular_scopes. Son
+   * las que el cliente acaba de elegir en la ventana de Meta. complete-signup
+   * las usa para encontrar el número cuando el mensaje WA_EMBEDDED_SIGNUP no
+   * llega a la página (en el ensayo del 10/12 no llegó ninguno).
+   */
+  whatsappWabaIds: string[];
+}
+
+function grantedTargetIds(granular: unknown, scope: string): string[] {
+  if (!Array.isArray(granular)) return [];
+  const entry = granular.find(
+    (g): g is { scope: string; target_ids?: unknown } =>
+      Boolean(g) && typeof g === 'object' && (g as { scope?: unknown }).scope === scope,
+  );
+  if (!entry || !Array.isArray(entry.target_ids)) return [];
+  return entry.target_ids.map((id) => String(id)).filter((id) => /^[0-9]{1,32}$/.test(id));
 }
 
 /** La respuesta de GET /debug_token, reducida a lo que se usa. */
@@ -47,13 +65,14 @@ export function parseDebugTokenResponse(json: unknown): InspectedMetaToken | nul
   if (!json || typeof json !== 'object' || !('data' in json)) return null;
   const data = (json as { data?: unknown }).data;
   if (!data || typeof data !== 'object') return null;
-  const d = data as { is_valid?: unknown; expires_at?: unknown; type?: unknown; scopes?: unknown };
+  const d = data as { is_valid?: unknown; expires_at?: unknown; type?: unknown; scopes?: unknown; granular_scopes?: unknown };
   if (typeof d.expires_at !== 'number') return null;
   return {
     isValid: d.is_valid === true,
     expiresAt: d.expires_at === 0 ? null : new Date(d.expires_at * 1000),
     type: typeof d.type === 'string' ? d.type : null,
     scopes: Array.isArray(d.scopes) ? d.scopes.filter((s): s is string => typeof s === 'string') : [],
+    whatsappWabaIds: grantedTargetIds(d.granular_scopes, 'whatsapp_business_management'),
   };
 }
 

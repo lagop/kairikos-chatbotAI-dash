@@ -3,7 +3,9 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { EmptyState } from '@/components/portal/EmptyState';
 import { PageHeading } from '@/components/portal/PageHeading';
+import { loadActiveProductsByClient } from '@/lib/admin-client-products';
 import { listAdminClients } from '@/lib/portal-data';
+import { prisma } from '@/lib/prisma';
 import { getSession } from '@/lib/session';
 import { onboardingStatusLabel, onboardingStatusPillClass } from '@/lib/onboarding-status';
 
@@ -31,6 +33,7 @@ export default async function AdminClientsPage(
   // the search form below submitted a query string the query never used.
   const search = searchParams.search ?? '';
   const clients = await listAdminClients(search);
+  const productsByClient = await loadActiveProductsByClient(prisma, clients.map((c) => c.id));
   return (
     <div className="space-y-6">
       <PageHeading
@@ -75,12 +78,13 @@ export default async function AdminClientsPage(
       ) : (
         <section className="card overflow-hidden p-0" aria-label="Listado de clientes">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[640px] text-sm">
+            <table className="w-full min-w-[820px] text-sm">
               <thead className="bg-kairikos-surface2 text-left text-xs uppercase tracking-wider text-kairikos-muted">
                 <tr>
                   <th scope="col" className="px-4 py-3">Cliente</th>
                   <th scope="col" className="px-4 py-3">Email</th>
                   <th scope="col" className="px-4 py-3">Plan</th>
+                  <th scope="col" className="px-4 py-3">Productos activos</th>
                   <th scope="col" className="px-4 py-3">Estado</th>
                   <th scope="col" className="px-4 py-3 text-right">Acción</th>
                 </tr>
@@ -89,7 +93,28 @@ export default async function AdminClientsPage(
                 {clients.map((c) => (
                   <tr key={c.id} className="border-t border-kairikos-border/60" data-testid="client-row">
                     <td className="px-4 py-3 align-middle">
-                      <div className="font-semibold">{c.companyName}</div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold">{c.companyName}</span>
+                        {/* 26/12/2026 — «Cuenta de demo» y «Cuenta interna» de la ficha. */}
+                        {c.isDemo ? (
+                          <span
+                            className="pill-warning"
+                            title="Cuenta de demostración, no un cliente que paga. Se cambia en su ficha."
+                            data-testid="client-demo-badge"
+                          >
+                            Demo
+                          </span>
+                        ) : null}
+                        {c.isInternal ? (
+                          <span
+                            className="pill-muted"
+                            title="Cuenta nuestra, no un cliente que paga. Se cambia en su ficha."
+                            data-testid="client-internal-badge"
+                          >
+                            Interna
+                          </span>
+                        ) : null}
+                      </div>
                       <div className="text-xs text-kairikos-muted">/{c.slug}</div>
                     </td>
                     <td className="px-4 py-3 align-middle" data-testid="client-email">
@@ -101,6 +126,22 @@ export default async function AdminClientsPage(
                       </a>
                     </td>
                     <td className="px-4 py-3 align-middle capitalize">{c.tier}</td>
+                    <td className="px-4 py-3 align-middle" data-testid="client-products">
+                      {productsByClient === null ? (
+                        <span className="text-kairikos-muted">No disponible</span>
+                      ) : productsByClient.has(c.id) ? (
+                        <ul className="space-y-0.5">
+                          {productsByClient.get(c.id)?.map((p) => (
+                            <li key={p.key}>
+                              {p.label}
+                              {p.count > 1 ? ` ×${p.count}` : ''}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <span className="text-kairikos-muted">Ninguno</span>
+                      )}
+                    </td>
                     <td className="px-4 py-3 align-middle">
                       <span
                         className={onboardingStatusPillClass(c.onboardingStatus)}

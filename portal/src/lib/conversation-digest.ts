@@ -3,7 +3,9 @@ import type { ConversationDigestSchedule } from '@prisma/client';
 import { prisma } from './prisma';
 import { generateConversationDigest } from './conversation-summary-ai';
 import { sendConversationDigestEmail } from './conversation-digest-email';
+import { omitPersonalDataInEmails } from './health-privacy';
 import { logError } from './observability';
+import { openJson, sealJson, sealText } from './personal-text-crypto';
 
 // =============================================================================
 // Canales Fase 7 — resúmenes periódicos de conversaciones. Mismo patrón
@@ -150,7 +152,8 @@ export async function generateDigestForSchedule(
       startedAt: c.startedAt,
       outcome: c.outcome,
       duration: c.duration,
-      transcript: c.transcript,
+      // Lanza si no se puede leer: el barrido lo registra y lo reintenta.
+      transcript: openJson(c.transcript),
     })),
   });
   if (aiResult.ok && !('skipped' in aiResult)) {
@@ -173,8 +176,9 @@ export async function generateDigestForSchedule(
       totalConversations,
       escalatedCount,
       fallbackCount,
-      summaryText,
-      highlights,
+      // Cifrados al guardar; el correo de abajo lleva el texto.
+      summaryText: sealText(summaryText),
+      highlights: sealJson(highlights),
     },
   });
 
@@ -191,6 +195,7 @@ export async function generateDigestForSchedule(
       escalatedCount,
       summaryText,
       highlights,
+      omitPersonalData: await omitPersonalDataInEmails(prisma, schedule.clientId),
     }).catch((err) => {
       logError('conversation_digest.email_failed', err, { route: 'lib/conversation-digest.ts', clientId: schedule.clientId }, 'warn');
     });

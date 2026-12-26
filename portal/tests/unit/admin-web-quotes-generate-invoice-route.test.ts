@@ -19,6 +19,7 @@ const mockState = vi.hoisted(() => ({
   webQuoteUpdate: vi.fn(),
   webQuoteAuditCreate: vi.fn(),
   sendWebQuoteInvoiceEmail: vi.fn(),
+  findUniqueWebSalesSettings: vi.fn(),
 }));
 
 const mockTx = {
@@ -55,6 +56,7 @@ vi.mock('@/lib/prisma', () => ({
     clientProduct: { findUnique: (...args: unknown[]) => mockState.findUniqueClientProduct(...args) },
     invoice: { findUnique: (...args: unknown[]) => mockState.findUniqueInvoice(...args) },
     chatbotClient: { findUnique: (...args: unknown[]) => mockState.findUniqueChatbotClient(...args) },
+    webSalesSettings: { findUnique: (...args: unknown[]) => mockState.findUniqueWebSalesSettings(...args) },
   },
   isDatabaseConfigured: true,
 }));
@@ -68,6 +70,8 @@ const ACCEPTED_QUOTE = {
   status: 'accepted',
   amountCents: 99900,
   depositCents: null,
+  installmentPercents: [] as number[],
+  installmentsPaid: 0,
   currency: 'eur',
   description: 'Sitio web a medida',
 };
@@ -86,6 +90,10 @@ beforeEach(() => {
   mockState.webQuoteAuditCreate.mockReset().mockResolvedValue({});
   mockState.findUniqueChatbotClient.mockReset().mockResolvedValue({ email: 'aurora@example.com', companyName: 'Peluquería Aurora', name: 'Aurora' });
   mockState.sendWebQuoteInvoiceEmail.mockReset().mockResolvedValue({ ok: true, messageId: 'msg_1' });
+  // IBAN de ejemplo estándar (no es una cuenta real).
+  mockState.findUniqueWebSalesSettings
+    .mockReset()
+    .mockResolvedValue({ transferHolder: 'Kairikos Ejemplo', transferIban: 'ES9121000418450200051332' });
 });
 
 async function callRoute() {
@@ -160,7 +168,67 @@ describe('POST /api/admin/portal/web-quotes/[id]/generate-invoice', () => {
     expect(mockState.webQuoteUpdate).not.toHaveBeenCalled();
   });
 
-  it('with a depositCents set, invoices only the deposit and marks the quote invoiced_deposit', async () => {
+  it('lleva los datos de la transferencia en el pie de la factura y en el correo', async () => {
+    mockState.findUniqueInvoice.mockResolvedValueOnce({ id: 'inv_1', stripeId: 'in_1', number: 'KAI-0001', invoicePdfUrl: 'https://pay.stripe.com/pdf/1' });
+    const res = await callRoute();
+    expect(res.status).toBe(200);
+    expect(mockState.createWebQuoteInvoice).toHaveBeenCalledWith(
+      expect.objectContaining({
+        footer: 'Pago por transferencia a Kairikos Ejemplo, IBAN ES91 2100 0418 4502 0005 1332. En el concepto, indica el número de esta factura.',
+        metadata: expect.objectContaining({ kairikos_installment: '1', kairikos_installments: '1' }),
+        idempotencyKey: 'web_quote_invoice:wq_1:full',
+      }),
+    );
+    expect(mockState.sendWebQuoteInvoiceEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        installment: 1,
+        installments: 1,
+        invoiceNumber: 'KAI-0001',
+        invoicePdfUrl: 'https://pay.stripe.com/pdf/1',
+        transfer: { holder: 'Kairikos Ejemplo', iban: 'ES9121000418450200051332' },
+      }),
+    );
+  });
+
+  it.each([
+    ['sin fila de ajustes', null],
+    ['sin IBAN', { transferHolder: 'Kairikos Ejemplo', transferIban: null }],
+    ['sin titular', { transferHolder: '  ', transferIban: 'ES9121000418450200051332' }],
+  ])('409 transfer_details_missing %s, sin tocar Stripe ni el estado', async (_label, row) => {
+    mockState.findUniqueWebSalesSettings.mockResolvedValueOnce(row);
+    const res = await callRoute();
+    expect(res.status).toBe(409);
+    expect((await res.clone().json()).error).toBe('transfer_details_missing');
+    expect(mockState.ensureCustomerForTenant).not.toHaveBeenCalled();
+    expect(mockState.createWebQuoteInvoice).not.toHaveBeenCalled();
+    expect(mockState.webQuoteUpdate).not.toHaveBeenCalled();
+  });
+
+  it('con 50/25/25, factura el pago 1 de 3 (50 %) y deja el presupuesto en invoiced_deposit', async () => {
+    mockState.findUniqueWebQuote.mockResolvedValueOnce({ ...ACCEPTED_QUOTE, amountCents: 285000, installmentPercents: [50, 25, 25] });
+    mockState.webQuoteUpdate.mockResolvedValueOnce({ ...ACCEPTED_QUOTE, status: 'invoiced_deposit' });
+
+    const res = await callRoute();
+
+    expect(res.status).toBe(200);
+    expect(mockState.createWebQuoteInvoice).toHaveBeenCalledWith(
+      expect.objectContaining({
+        amountCents: 142500,
+        description: 'Sitio web a medida — Pago 1 de 3 (50 %)',
+        metadata: expect.objectContaining({
+          kairikos_invoice_role: 'deposit',
+          kairikos_installment: '1',
+          kairikos_installments: '3',
+        }),
+        idempotencyKey: 'web_quote_invoice:wq_1:deposit',
+      }),
+    );
+    expect(mockState.webQuoteUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { status: 'invoiced_deposit' } }),
+    );
+  });
+
+  it('with a legacy depositCents set, invoices only the deposit and marks the quote invoiced_deposit', async () => {
     mockState.findUniqueWebQuote.mockResolvedValueOnce({ ...ACCEPTED_QUOTE, depositCents: 30000 });
     mockState.webQuoteUpdate.mockResolvedValueOnce({ ...ACCEPTED_QUOTE, depositCents: 30000, status: 'invoiced_deposit' });
 
