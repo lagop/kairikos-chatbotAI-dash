@@ -70,6 +70,11 @@ jobs:
 
       - run: npm ci
 
+      # Una migración de junio da permisos a dos roles de Supabase. Es el mismo script
+      # que los crea en la VPS al nacer la base (docker-compose.yml, `postgres`).
+      - name: Roles heredados de Supabase
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f ../scripts/postgres-init/01-legacy-supabase-roles.sql
+
       # Migraciones antiguas usan cuid() como valor por defecto y Postgres no la
       # tiene. No se corrigen porque ya están aplicadas en producción.
       - name: Función cuid() provisional
