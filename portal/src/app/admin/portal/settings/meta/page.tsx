@@ -9,6 +9,7 @@ import { MetaWebhookSetup } from '@/components/admin/MetaWebhookSetup';
 import { MetaCredentialsPanel } from '@/components/portal/MetaCredentialsPanel';
 import { MetaSignupDiagnosticPanel } from '@/components/admin/MetaSignupDiagnosticPanel';
 import { recallSignupConfigId } from '@/lib/meta-signup-extras';
+import { adminLoginPathFor } from '@/lib/login-return';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,7 +23,7 @@ export const metadata: Metadata = {
 export default async function AdminMetaSettingsPage() {
   const session = await getSession();
   if (!session.isOperator) {
-    redirect('/portal/login?next=/admin/portal/settings/meta');
+    redirect(adminLoginPathFor('/admin/portal/settings/meta'));
   }
 
   const status = await getMetaCredentialStatus();

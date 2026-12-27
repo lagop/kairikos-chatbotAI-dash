@@ -176,6 +176,7 @@ export function NewClientForm({ products }: { products: CreatableProduct[] }) {
               <li key={line.key} className="flex flex-wrap items-center gap-2 rounded-xl border border-kairikos-border bg-kairikos-surface2 px-3 py-2">
                 <select
                   className="input flex-1 min-w-[200px]"
+                  aria-label="Producto"
                   value={line.productId}
                   onChange={(e) => updateLine(line.key, { productId: e.target.value })}
                 >
@@ -187,6 +188,7 @@ export function NewClientForm({ products }: { products: CreatableProduct[] }) {
                 </select>
                 <select
                   className="input w-auto"
+                  aria-label="Cómo se activa"
                   value={line.mode}
                   onChange={(e) => updateLine(line.key, { mode: e.target.value as ProductLine['mode'] })}
                 >

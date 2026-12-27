@@ -2,6 +2,7 @@ import 'server-only';
 import { parseJsonObject } from './ai-json';
 import { logError } from './observability';
 import { resolveActiveAnthropicCredentials } from './anthropic-credentials';
+import { fetchAi } from './outbound-fetch';
 
 // =============================================================================
 // Fase A de Prospección — proponerle al cliente A QUIÉN buscar.
@@ -141,7 +142,7 @@ export async function suggestProspectingTargets(
 
   const model = process.env.ANTHROPIC_PROSPECTING_BRIEF_MODEL ?? resolved.model;
   try {
-    const res = await fetch(`${resolved.baseUrl}/v1/messages`, {
+    const res = await fetchAi(`${resolved.baseUrl}/v1/messages`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',

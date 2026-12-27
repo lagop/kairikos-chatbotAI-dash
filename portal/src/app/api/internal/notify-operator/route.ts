@@ -17,6 +17,7 @@ import {
   type NotificationKind,
   type OperatorRecipient,
 } from '@/lib/operator-notify';
+import { portalBaseUrl } from '@/lib/portal-base-url';
 
 // =============================================================================
 // POST /api/internal/notify-operator
@@ -376,7 +377,7 @@ async function enrichWithClient(
     clientIdForLog = '__unassigned__';
   }
 
-  const portalUrl = process.env.NEXT_PUBLIC_PORTAL_URL ?? undefined;
+  const portalUrl = portalBaseUrl();
 
   let rendered: { subject: string; text: string; html: string };
   if (parsed.kind === 'stuck') {

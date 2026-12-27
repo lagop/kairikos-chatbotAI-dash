@@ -94,7 +94,7 @@ export default async function PortalLeadsPage(
     if (isDatabaseConfigured && resolved.source === 'database') {
       const [leadsProducts, leadsPendingRow, prospectingProducts, prospectingPendingRow] = await Promise.all([
         prisma.product.findMany({
-          where: { code: 'leads', isActive: true },
+          where: { code: 'leads', isActive: true, selfServeEligible: true },
           orderBy: { priceCents: 'asc' },
           select: { id: true, tier: true, priceCents: true, setupFeeCents: true, currency: true, stripeAnnualPriceId: true },
         }),
@@ -108,7 +108,7 @@ export default async function PortalLeadsPage(
         // que la puerta de entrada económica ('leads') y la de más
         // valor ('prospecting') tienen sentido en la misma pitch.
         prisma.product.findMany({
-          where: { code: 'prospecting', isActive: true },
+          where: { code: 'prospecting', isActive: true, selfServeEligible: true },
           orderBy: { priceCents: 'asc' },
           select: { id: true, tier: true, priceCents: true, setupFeeCents: true, currency: true, stripeAnnualPriceId: true },
         }),
@@ -172,6 +172,16 @@ export default async function PortalLeadsPage(
             ) : (
               <SelfServeProductCard code="leads" label="Captación con IA" status="available" tiers={leadsTiers} />
             )
+          ) : isDatabaseConfigured && resolved.source === 'database' ? (
+            <EmptyState
+              title="Habla con nosotros"
+              description="Todavía no se puede contratar solo desde el portal. Escríbenos y lo dejamos montado."
+              action={
+                <Link href="/portal/support" className="btn-primary">
+                  Quiero información
+                </Link>
+              }
+            />
           ) : (
             <EmptyState
               title="No disponible en modo demo"
@@ -184,9 +194,9 @@ export default async function PortalLeadsPage(
           <ProductPitch
             tagline="¿Y si además saliéramos a buscarte clientes nuevos? Prospección con IA."
             features={[
-              'Encontramos negocios reales en tu zona y tu rubro — no solo priorizamos, buscamos.',
+              'Encontramos negocios reales en tu zona y de tu sector: no solo priorizamos, buscamos.',
               'Los prospectos aparecen aquí mismo, en la misma lista, junto a los que ya te escriben.',
-              'Tú decides el rubro y la zona desde tu propio panel — sin esperar a nadie.',
+              'Tú decides el sector y la zona desde tu propio panel, sin esperar a nadie.',
             ]}
           >
             {prospectingPendingProductId ? (

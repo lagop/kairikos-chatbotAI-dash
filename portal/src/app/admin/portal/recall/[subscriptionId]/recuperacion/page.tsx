@@ -14,6 +14,7 @@ import { getSession } from '@/lib/session';
 import { findRecoveryCandidates, type RecoveryTrigger } from '@/lib/recovery-triggers';
 import { listCampaignsForSubscription } from '@/lib/recovery-campaigns';
 import { loadRecallSubscription } from '@/lib/recall-recovery-admin';
+import { adminLoginPathFor } from '@/lib/login-return';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -51,7 +52,7 @@ export default async function RecallRecoveryPage(props: Params) {
   const params = await props.params;
   const session = await getSession();
   if (!session.isOperator) {
-    redirect(`/portal/login?next=/admin/portal/recall/${params.subscriptionId}/recuperacion`);
+    redirect(adminLoginPathFor(`/admin/portal/recall/${params.subscriptionId}/recuperacion`));
   }
 
   if (!isDatabaseConfigured) {

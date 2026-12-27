@@ -40,6 +40,17 @@ const updateMany = vi.fn();
 const transaction = vi.fn();
 const verifyPassword = vi.fn();
 const hashPassword = vi.fn();
+const emailChangeUpdateMany = vi.fn();
+const emailChangeCreate = vi.fn();
+const sendConfirmation = vi.fn();
+const sendNotice = vi.fn();
+const sendTaken = vi.fn();
+
+vi.mock('@/lib/auth-email', () => ({
+  sendEmailChangeConfirmation: (...args: unknown[]) => sendConfirmation(...args),
+  sendEmailChangeNotice: (...args: unknown[]) => sendNotice(...args),
+  sendEmailChangeTaken: (...args: unknown[]) => sendTaken(...args),
+}));
 
 vi.mock('@/lib/portal-session', () => ({
   resolveClientFromSession: (...args: unknown[]) => resolveClientFromSession(...args),
@@ -64,6 +75,10 @@ vi.mock('@/lib/prisma', () => ({
     user: {
       findUnique: (...args: unknown[]) => findUnique(...args),
       update: (...args: unknown[]) => update(...args),
+    },
+    clientEmailChange: {
+      updateMany: (...args: unknown[]) => emailChangeUpdateMany(...args),
+      create: (...args: unknown[]) => emailChangeCreate(...args),
     },
     passwordResetToken: {
       updateMany: (...args: unknown[]) => updateMany(...args),
@@ -117,6 +132,11 @@ beforeEach(() => {
   transaction.mockReset();
   verifyPassword.mockReset();
   hashPassword.mockReset();
+  emailChangeUpdateMany.mockReset().mockResolvedValue({ count: 0 });
+  emailChangeCreate.mockReset().mockResolvedValue({});
+  sendConfirmation.mockReset().mockResolvedValue(undefined);
+  sendNotice.mockReset().mockResolvedValue(undefined);
+  sendTaken.mockReset().mockResolvedValue(undefined);
   // Default: $transaction resolves each op in order, mirroring Prisma.
   transaction.mockImplementation((ops: Promise<unknown>[]) => Promise.all(ops));
 });
@@ -278,31 +298,80 @@ describe('PATCH /api/portal/me', () => {
     });
   });
 
-  it('updates primaryContactEmail (lowercased) for the session clientId', async () => {
-    resolveClientFromSession.mockResolvedValueOnce({
-      clientId: KNOWN_CLIENT_ID,
-      email: KNOWN_EMAIL,
-      source: 'database',
-    });
-    update.mockResolvedValueOnce({
+  // 26/12/2026 — el email ya no se escribe al guardar el perfil.
+  describe('cambio del email de contacto', () => {
+    const ROW = {
       id: KNOWN_CLIENT_ID,
-      email: 'new-aurora@example.com',
+      email: KNOWN_EMAIL,
       name: 'Aurora Owner',
       companyName: 'Aurora S.L.',
       tier: 'pro',
       stripeCustomerId: 'cus_aurora',
       goLiveAt: new Date('2026-05-29T09:00:00.000Z'),
       createdAt: new Date('2026-05-22T10:00:00.000Z'),
+    };
+
+    /** `takenBy`: de quién es la dirección nueva, si es de alguien. */
+    function givenClient(takenBy: string | null = null) {
+      resolveClientFromSession.mockResolvedValue({ clientId: KNOWN_CLIENT_ID, email: KNOWN_EMAIL, source: 'database' });
+      update.mockResolvedValue({ ...ROW, name: 'Nuevo Nombre' });
+      findUnique.mockImplementation(async ({ where }: { where: Record<string, string> }) => {
+        if (where.id) return ROW;
+        if (where.email) return takenBy ? { id: takenBy } : null;
+        return null;
+      });
+    }
+
+    it('guarda el resto del perfil, deja el email como estaba y manda el enlace a la dirección nueva', async () => {
+      givenClient();
+      const res = await updateProfile(
+        makeRequest({ name: 'Nuevo Nombre', primaryContactEmail: 'New-Aurora@Example.com' }),
+      );
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ primaryContactEmail: KNOWN_EMAIL, contactName: 'Nuevo Nombre', emailChangePending: true });
+      expect(update).toHaveBeenCalledTimes(1);
+      expect(update.mock.calls[0][0].data).toEqual({ name: 'Nuevo Nombre' });
+
+      const { to, confirmUrl } = sendConfirmation.mock.calls[0][0];
+      expect(to).toBe('new-aurora@example.com');
+      const token = new URL(confirmUrl).searchParams.get('token')!;
+      expect(token).toMatch(/^[0-9a-f]{64}$/);
+      // En la base de datos solo queda el hash.
+      const stored = emailChangeCreate.mock.calls[0][0].data;
+      expect(JSON.stringify(stored)).not.toContain(token);
+      expect(stored).toMatchObject({ clientId: KNOWN_CLIENT_ID, previousEmail: KNOWN_EMAIL, newEmail: 'new-aurora@example.com' });
+      expect(sendNotice).toHaveBeenCalledWith({ to: KNOWN_EMAIL, stage: 'requested' });
     });
 
-    const res = await updateProfile(
-      makeRequest({ primaryContactEmail: 'New-Aurora@Example.com' }),
-    );
-    expect(res.status).toBe(200);
-    expect(update).toHaveBeenCalledWith({
-      where: { id: KNOWN_CLIENT_ID },
-      data: { email: 'new-aurora@example.com' },
-      select: expect.any(Object),
+    it('contesta exactamente lo mismo si la dirección es de otro cliente, y no crea ningún enlace', async () => {
+      givenClient();
+      const free = await (await updateProfile(makeRequest({ primaryContactEmail: 'otro@example.com' }))).json();
+      emailChangeCreate.mockClear();
+      sendConfirmation.mockClear();
+      givenClient('otro_cliente');
+      const res = await updateProfile(makeRequest({ primaryContactEmail: 'otro@example.com' }));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual(free);
+      expect(emailChangeCreate).not.toHaveBeenCalled();
+      expect(sendConfirmation).not.toHaveBeenCalled();
+      expect(sendTaken).toHaveBeenCalledWith({ to: 'otro@example.com' });
+    });
+
+    it('no hace nada con el email si es el mismo de siempre (el formulario lo manda igual)', async () => {
+      givenClient();
+      const res = await updateProfile(makeRequest({ name: 'Nuevo Nombre', primaryContactEmail: 'AURORA@example.com' }));
+      expect(res.status).toBe(200);
+      expect(await res.json()).not.toHaveProperty('emailChangePending');
+      expect(emailChangeUpdateMany).not.toHaveBeenCalled();
+      expect(sendNotice).not.toHaveBeenCalled();
+    });
+
+    it('un fallo de envío no rompe la respuesta ni delata nada', async () => {
+      givenClient();
+      sendConfirmation.mockRejectedValue(new Error('resend caído'));
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const res = await updateProfile(makeRequest({ primaryContactEmail: 'nuevo@example.com' }));
+      expect(res.status).toBe(200);
     });
   });
 

@@ -1,6 +1,7 @@
 import 'server-only';
 import { logError } from './observability';
 import { resolveIntegrationSecret } from './integration-credentials';
+import { fetchApi } from './outbound-fetch';
 
 // =============================================================================
 // Prospección con IA, Fase A — thin fetch-direct client for the Google
@@ -60,7 +61,7 @@ async function callPlacesApi<T>(
     return { ok: false, error: 'GOOGLE_PLACES_API_KEY not configured' };
   }
   try {
-    const res = await fetch(`${API_BASE}${path}`, {
+    const res = await fetchApi(`${API_BASE}${path}`, {
       method,
       headers: {
         'Content-Type': 'application/json',

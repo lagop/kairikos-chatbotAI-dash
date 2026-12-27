@@ -193,7 +193,7 @@ Exit code 0 = all assertions passed.
       based leak.
 - [x] No plaintext secrets logged; no token, password, or Resend message
       id in any log line.
-- [x] Email dispatch failure → 500 `{"error":"email_send_failed"}`
+- [x] Email dispatch failure → 200 `{"ok":true}` like any other case, logged (since 2026-12-26: a 500 revealed that the operator exists)
       with the token row burned so a retry does not silently succeed.
 - [x] Rate-limit: in-memory IP (20 / 15 min) + email (5 / 15 min)
       rate limiter on `/api/operator/forgot-password` matches the

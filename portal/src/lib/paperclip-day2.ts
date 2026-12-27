@@ -1,4 +1,5 @@
 import 'server-only';
+import { fetchApi } from './outbound-fetch';
 
 // =============================================================================
 // KAIA-2913 — Paperclip issue creation for the onboarding Day-2 task.
@@ -111,7 +112,7 @@ export async function createDay2OnboardingIssue(
   }
 
   try {
-    const res = await fetch(url, {
+    const res = await fetchApi(url, {
       method: 'POST',
       headers: {
         authorization: `Bearer ${env.apiKey}`,

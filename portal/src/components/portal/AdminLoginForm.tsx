@@ -2,6 +2,7 @@
 
 import { useSearchParams } from 'next/navigation';
 import { useId, useState } from 'react';
+import { afterAdminLoginPath } from '@/lib/login-return';
 
 // Entrada del operador en varios pasos (22/09/2026): contraseña, y después
 // SIEMPRE un segundo factor. La sesión solo existe cuando el segundo paso
@@ -90,7 +91,7 @@ export function AdminLoginForm() {
       setStep('recovery_codes');
       return;
     }
-    window.location.href = '/admin/portal/clients';
+    window.location.href = afterAdminLoginPath(params.get('next'));
   }
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
@@ -125,7 +126,7 @@ export function AdminLoginForm() {
           type="button"
           className="btn-primary w-full"
           onClick={() => {
-            window.location.href = '/admin/portal/clients';
+            window.location.href = afterAdminLoginPath(params.get('next'));
           }}
         >
           Ya los he guardado

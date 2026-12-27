@@ -50,17 +50,17 @@ export default async function PortalWebPage() {
   if (projects.length === 0) {
     return (
       <div className="space-y-6">
-        <PageHeading eyebrow="Portal" title="Plataforma web profesional" />
+        <PageHeading eyebrow="Portal" title="Web" />
         <ProductPitch
-          tagline="Un sitio hecho a tu medida, no una plantilla genérica."
+          tagline="Una web hecha a tu medida, no una plantilla genérica."
           features={[
             'Páginas a tu medida: inicio, servicios, sobre nosotros, contacto, blog, precios, testimonios y más.',
-            'Integraciones reales: WhatsApp, calendario de citas, CRM, formulario de contacto, pagos online.',
-            'Vos elegís quién escribe los textos — los enviás vos, los redactamos nosotros, o un poco de cada uno.',
+            'Integraciones reales: WhatsApp, calendario de citas, CRM, formulario de contacto, pagos en línea.',
+            'Tú eliges quién escribe los textos: los envías tú, los redactamos nosotros, o un poco de cada.',
           ]}
           priceNote="Proyectos desde 799 €, según el alcance."
         >
-          <RequestWebQuoteCard label="Plataforma web profesional" />
+          <RequestWebQuoteCard label="Web" />
         </ProductPitch>
       </div>
     );
@@ -76,7 +76,7 @@ export default async function PortalWebPage() {
     <div className="space-y-6">
       <PageHeading
         eyebrow="Portal"
-        title="Plataforma web profesional"
+        title="Web"
         description="Tienes varios proyectos web — elige uno para ver su detalle."
       />
       <ul className="space-y-3" data-testid="web-project-list">

@@ -2,6 +2,7 @@ import 'server-only';
 import { notifyFromAddress } from './email-sender';
 import type { PrismaClient } from '@prisma/client';
 import { logError } from './observability';
+import { portalBaseUrl } from './portal-base-url';
 
 // =============================================================================
 // Fase 2.2 — aviso inmediato cuando entra una reseña negativa.
@@ -23,7 +24,7 @@ import { logError } from './observability';
 // =============================================================================
 
 const FROM_ADDRESS = notifyFromAddress();
-const PORTAL_BASE_URL = process.env.NEXT_PUBLIC_PORTAL_URL ?? 'https://portal.kairikos.com';
+const PORTAL_BASE_URL = portalBaseUrl();
 const PORTAL_REVIEWS_URL = `${PORTAL_BASE_URL}/portal/resenas`;
 
 /** Una reseña con más de esto a la espalda se marca como avisada sin

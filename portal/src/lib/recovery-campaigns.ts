@@ -65,6 +65,19 @@ export interface CampaignSendResult {
 }
 
 /**
+ * 26/12/2026 — cada destinatario se reclama ('pending' → 'sending') antes de
+ * escribirle. Una campaña de 200 mensajes puede durar más que los 120 s que
+ * espera el scheduler, y la vuelta siguiente leía los mismos 'pending' que la
+ * anterior todavía estaba enviando. Mientras está en 'sending', sentAt guarda
+ * cuándo se reclamó.
+ *
+ * Uno que se quede en 'sending' más de este rato es de un proceso que murió. No
+ * se sabe si salió, así que no se repite: pasa a 'failed' con su motivo.
+ */
+const SENDING_STALE_MINUTES = 30;
+const INTERRUPTED_ERROR = 'interrumpido: no se sabe si salió, no se repite';
+
+/**
  * Crea una campaña en borrador a partir de un disparador.
  *
  * Nace en 'draft' siempre. No hay parámetro para crearla ya aprobada, por
@@ -210,6 +223,15 @@ export async function sendApprovedCampaign(
     return { ...empty, skipped: 'not_approved' };
   }
 
+  await prisma.recoveryCampaignMember.updateMany({
+    where: {
+      campaignId,
+      state: 'sending',
+      sentAt: { lt: new Date(now.getTime() - SENDING_STALE_MINUTES * 60_000) },
+    },
+    data: { state: 'failed', sentAt: null, error: INTERRUPTED_ERROR },
+  });
+
   const members = await prisma.recoveryCampaignMember.findMany({
     where: { campaignId, state: 'pending' },
     take: opts.limit ?? 200,
@@ -223,6 +245,10 @@ export async function sendApprovedCampaign(
     },
   });
   if (members.length === 0) {
+    // Sin pendientes pero con alguno a medio enviar en otra pasada: todavía no
+    // ha terminado.
+    const inFlight = await prisma.recoveryCampaignMember.count({ where: { campaignId, state: 'sending' } });
+    if (inFlight > 0) return { ...empty, skipped: 'no_members' };
     await prisma.recoveryCampaign.update({
       where: { id: campaignId },
       data: { status: 'completed', completedAt: now },
@@ -281,6 +307,14 @@ export async function sendApprovedCampaign(
       continue;
     }
 
+    // La campaña también se comprueba aquí: si alguien la cancela a mitad, los
+    // que quedan ya no salen.
+    const claimed = await prisma.recoveryCampaignMember.updateMany({
+      where: { id: member.id, state: 'pending', campaign: { status: 'approved' } },
+      data: { state: 'sending', sentAt: now },
+    });
+    if (claimed.count === 0) continue;
+
     const sent = await sendTemplate(sender.token, sender.phoneNumberId, member.e164, {
       name: template.name,
       languageCode: template.languageCode,
@@ -310,7 +344,7 @@ export async function sendApprovedCampaign(
       where: { id: member.id },
       data: sent.ok
         ? { state: 'sent', sentAt: now, error: null }
-        : { state: 'failed', error: sent.error.slice(0, 500) },
+        : { state: 'failed', sentAt: null, error: sent.error.slice(0, 500) },
     });
 
     if (sent.ok) result.sent += 1;
@@ -331,11 +365,12 @@ export async function sendApprovedCampaign(
   }
 
   const remaining = await prisma.recoveryCampaignMember.count({
-    where: { campaignId, state: 'pending' },
+    where: { campaignId, state: { in: ['pending', 'sending'] } },
   });
   if (remaining === 0) {
-    await prisma.recoveryCampaign.update({
-      where: { id: campaignId },
+    // Solo desde 'approved': si la cancelaron a mitad, sigue cancelada.
+    await prisma.recoveryCampaign.updateMany({
+      where: { id: campaignId, status: 'approved' },
       data: { status: 'completed', completedAt: now },
     });
   }
@@ -442,8 +477,10 @@ export async function listCampaignsForSubscription(
   return campaigns.map((c) => {
     const counts = { pending: 0, sent: 0, failed: 0, excluded: 0 };
     for (const g of grouped) {
-      if (g.campaignId === c.id && g.state in counts) {
-        counts[g.state as keyof typeof counts] = g._count._all;
+      // 'sending' dura lo que tarda un envío: para el operador sigue pendiente.
+      const state = g.state === 'sending' ? 'pending' : g.state;
+      if (g.campaignId === c.id && state in counts) {
+        counts[state as keyof typeof counts] += g._count._all;
       }
     }
     return {
@@ -460,7 +497,7 @@ export async function listCampaignsForSubscription(
         e164: m.e164,
         name: m.contact?.name ?? null,
         reason: m.reason,
-        state: m.state,
+        state: m.state === 'sending' ? 'pending' : m.state,
         excludedReason: m.excludedReason,
         error: m.error,
       })),

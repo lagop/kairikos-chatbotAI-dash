@@ -59,7 +59,13 @@ describe('POST /api/portal/forgot-password', () => {
     expect(await existe.json()).toEqual({ ok: true });
     expect(noExiste.status).toBe(200);
     expect(await noExiste.json()).toEqual({ ok: true });
-    expect(mockState.logError).toHaveBeenCalled();
+    await vi.waitFor(() => expect(mockState.logError).toHaveBeenCalled());
+  });
+
+  it('responde sin esperar al envío: el reloj no dice si la cuenta existe', async () => {
+    mockState.sendEmail.mockReturnValue(new Promise(() => undefined));
+    expect((await POST(req('lento@ejemplo.es'))).status).toBe(200);
+    await vi.waitFor(() => expect(mockState.sendEmail).toHaveBeenCalled());
   });
 
   it('a partir del sexto intento al mismo correo en 15 min, 429 — exista o no', async () => {

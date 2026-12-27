@@ -333,6 +333,7 @@ describe('ensureConversationDigestSchedule', () => {
         tenantId: 'tenant_1',
         enabled: true,
         preset: 'morning_noon_evening',
+        timezone: 'Europe/Madrid',
       },
     });
   });

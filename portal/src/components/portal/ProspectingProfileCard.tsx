@@ -12,6 +12,7 @@ import {
   rellenarPlantilla,
   SEGUIMIENTOS,
 } from '@/lib/prospecting-presentacion';
+import { NETWORK_ERROR_TEXT } from '@/lib/error-text';
 
 // =============================================================================
 // Prospección con IA, Fase A — the client's own target-profile settings:
@@ -22,8 +23,8 @@ import {
 // =============================================================================
 
 const ERROR_LABEL: Record<string, string> = {
-  invalid_body: 'Revisa los datos — falta el rubro o la zona.',
-  busqueda_a_medias: 'Cada búsqueda necesita un rubro y una zona. Completa o quita la que está a medias.',
+  invalid_body: 'Revisa los datos — falta el sector o la zona.',
+  busqueda_a_medias: 'Cada búsqueda necesita un sector y una zona. Completa o quita la que está a medias.',
   demasiadas_busquedas: 'Puedes tener hasta 10 búsquedas a la vez.',
   forbidden: 'Este producto no está disponible en tu cuenta ahora mismo.',
   internal_error: 'Algo falló al guardar. Si persiste, contacta con el equipo técnico.',
@@ -73,7 +74,7 @@ interface Suggestion {
 
 const SUGGEST_NOTE: Record<string, string> = {
   not_enough_context: 'Cuéntanos algo más de tu negocio, o dinos tu web, y te proponemos a quién buscar.',
-  no_api_key: 'Las sugerencias no están disponibles ahora mismo. Puedes rellenar el rubro y la zona a mano.',
+  no_api_key: 'Las sugerencias no están disponibles ahora mismo. Puedes rellenar el sector y la zona a mano.',
   suggestion_failed: 'No hemos podido proponerte nada esta vez. Inténtalo de nuevo o rellénalo a mano.',
   invalid_url: 'Esa dirección web no parece válida — lo hemos hecho sin ella.',
   crawl_failed: 'No pudimos leer tu web — lo hemos hecho con lo que nos has contado.',
@@ -178,8 +179,8 @@ export function ProspectingProfileCard({
       }
       setSuggestion(body.suggestion as Suggestion);
       if (body.websiteError) setSuggestNote(SUGGEST_NOTE[body.websiteError as string] ?? null);
-    } catch (err) {
-      setSuggestNote(`Error de red: ${err instanceof Error ? err.message : 'desconocido'}`);
+    } catch {
+      setSuggestNote(NETWORK_ERROR_TEXT);
     } finally {
       setSuggesting(false);
     }
@@ -230,8 +231,8 @@ export function ProspectingProfileCard({
       setSaved(true);
       router.refresh();
       return true;
-    } catch (err) {
-      setError(`Error de red: ${err instanceof Error ? err.message : 'desconocido'}`);
+    } catch {
+      setError(NETWORK_ERROR_TEXT);
       return false;
     } finally {
       setSaving(false);
@@ -263,8 +264,8 @@ export function ProspectingProfileCard({
       setConsentGiven(next);
       setAutoPaused(false);
       router.refresh();
-    } catch (err) {
-      setConsentError(`Error de red: ${err instanceof Error ? err.message : 'desconocido'}`);
+    } catch {
+      setConsentError(NETWORK_ERROR_TEXT);
     } finally {
       setConsentBusy(false);
     }
@@ -287,7 +288,7 @@ export function ProspectingProfileCard({
         </summary>
         <div className="mt-3 space-y-3">
           <p className="text-xs text-kairikos-muted">
-            Con esto te proponemos rubros y zonas concretos. Tú decides cuáles usar: no cambiamos nada sin que lo
+            Con esto te proponemos sectores y zonas concretos. Tú decides cuáles usar: no cambiamos nada sin que lo
             guardes.
           </p>
           <label className="block space-y-1 text-sm">
@@ -356,7 +357,7 @@ export function ProspectingProfileCard({
               ) : null}
               {suggestion.categories.length > 0 ? (
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-medium text-kairikos-muted">Rubros:</span>
+                  <span className="text-xs font-medium text-kairikos-muted">Sectores:</span>
                   {suggestion.categories.map((item) => (
                     <button
                       key={item}
@@ -402,7 +403,7 @@ export function ProspectingProfileCard({
             data-testid="prospecting-search-row"
           >
             <label className="flex min-w-0 basis-full flex-col gap-1 text-sm sm:flex-1 sm:basis-0">
-              <span className="text-xs font-medium text-kairikos-muted">Rubro</span>
+              <span className="text-xs font-medium text-kairikos-muted">Sector</span>
               <input
                 type="text"
                 className="input w-full"

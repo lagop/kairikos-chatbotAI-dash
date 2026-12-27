@@ -309,10 +309,14 @@ describe('rutas /api/admin/portal/settings/promotions', () => {
     expect((await res.json()).codes).toHaveLength(1);
   });
 
-  it('DELETE desactiva sin TOTP', async () => {
+  it('DELETE desactiva, y sin TOTP reciente no', async () => {
     const ok = await DELETE(req(), { params: { promotionCodeId: 'promo_1' } });
     expect(ok.status).toBe(200);
-    expect(mockState.requireTotpStepUp).not.toHaveBeenCalled();
+    mockState.promotionCodesRetrieve.mockClear();
+    mockState.requireTotpStepUp.mockResolvedValue({ ok: false, status: 403, error: 'totp_step_up_required' });
+    const blocked = await DELETE(req(), { params: { promotionCodeId: 'promo_1' } });
+    expect(blocked.status).toBe(403);
+    expect(mockState.promotionCodesRetrieve).not.toHaveBeenCalled();
   });
 
   it('DELETE rechaza un id con forma rara sin llamar a Stripe', async () => {

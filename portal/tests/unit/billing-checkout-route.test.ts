@@ -25,8 +25,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const mockState = vi.hoisted(() => ({
   authenticateAdminRequest: vi.fn(),
   findUniqueClientProduct: vi.fn(),
-  subscriptionUpsert: vi.fn(),
-  ensureCustomerForTenant: vi.fn(),
+  subscriptionFindUnique: vi.fn(),
+  subscriptionFindUniqueOrThrow: vi.fn(),
+  syncSubscriptionFromStripe: vi.fn(),
+  invoiceFindFirst: vi.fn(),
+  ensureCustomerForClient: vi.fn(),
   createOneTimeInvoice: vi.fn(),
   syncInvoiceFromStripe: vi.fn(),
   findUniqueOrThrowInvoice: vi.fn(),
@@ -34,6 +37,9 @@ const mockState = vi.hoisted(() => ({
   subscriptionsCreate: vi.fn(),
 }));
 
+vi.mock('@/lib/operator-totp-stepup', () => ({
+  requireTotpStepUp: async () => ({ ok: true, operatorId: 'op_1', sessionId: 's' }),
+}));
 vi.mock('@/lib/operator-session', () => ({
   authenticateAdminRequest: (...args: unknown[]) => mockState.authenticateAdminRequest(...args),
 }));
@@ -44,26 +50,23 @@ vi.mock('@/lib/prisma', () => ({
       findUnique: (...args: unknown[]) => mockState.findUniqueClientProduct(...args),
     },
     subscription: {
-      upsert: (...args: unknown[]) => mockState.subscriptionUpsert(...args),
+      findUnique: (...args: unknown[]) => mockState.subscriptionFindUnique(...args),
+      findUniqueOrThrow: (...args: unknown[]) => mockState.subscriptionFindUniqueOrThrow(...args),
     },
     invoice: {
+      findFirst: (...args: unknown[]) => mockState.invoiceFindFirst(...args),
       findUniqueOrThrow: (...args: unknown[]) => mockState.findUniqueOrThrowInvoice(...args),
     },
   },
   isDatabaseConfigured: true,
 }));
 
-vi.mock('@/lib/stripe-billing', async (importOriginal) => {
-  // toDate is a pure function — import it for real so the null-date
-  // assertions exercise the actual fix, not a mock standing in for it.
-  const actual = await importOriginal<typeof import('@/lib/stripe-billing')>();
-  return {
-    toDate: actual.toDate,
-    ensureCustomerForTenant: (...args: unknown[]) => mockState.ensureCustomerForTenant(...args),
-    createOneTimeInvoice: (...args: unknown[]) => mockState.createOneTimeInvoice(...args),
-    syncInvoiceFromStripe: (...args: unknown[]) => mockState.syncInvoiceFromStripe(...args),
-  };
-});
+vi.mock('@/lib/stripe-billing', () => ({
+  ensureCustomerForClient: (...args: unknown[]) => mockState.ensureCustomerForClient(...args),
+  createOneTimeInvoice: (...args: unknown[]) => mockState.createOneTimeInvoice(...args),
+  syncInvoiceFromStripe: (...args: unknown[]) => mockState.syncInvoiceFromStripe(...args),
+  syncSubscriptionFromStripe: (...args: unknown[]) => mockState.syncSubscriptionFromStripe(...args),
+}));
 
 vi.mock('@/lib/stripe', () => ({
   isStripeConfigured: () => mockState.isStripeConfigured(),
@@ -86,8 +89,11 @@ const BASE_CLIENT_PRODUCT = {
 beforeEach(() => {
   mockState.authenticateAdminRequest.mockReset().mockResolvedValue({ ok: true, operatorId: 'op_1' });
   mockState.findUniqueClientProduct.mockReset();
-  mockState.subscriptionUpsert.mockReset().mockResolvedValue({ id: 'sub_row_1', status: 'incomplete' });
-  mockState.ensureCustomerForTenant.mockReset().mockResolvedValue('cus_123');
+  mockState.subscriptionFindUnique.mockReset().mockResolvedValue(null);
+  mockState.subscriptionFindUniqueOrThrow.mockReset().mockResolvedValue({ id: 'sub_row_1', status: 'incomplete' });
+  mockState.syncSubscriptionFromStripe.mockReset().mockResolvedValue(undefined);
+  mockState.invoiceFindFirst.mockReset().mockResolvedValue(null);
+  mockState.ensureCustomerForClient.mockReset().mockResolvedValue('cus_123');
   mockState.createOneTimeInvoice.mockReset();
   mockState.syncInvoiceFromStripe.mockReset().mockResolvedValue(undefined);
   mockState.findUniqueOrThrowInvoice.mockReset();
@@ -151,6 +157,7 @@ describe('POST /api/admin/portal/billing/checkout — setup fee handling (WP-12)
         items: [{ price: 'price_recurring_1' }],
         add_invoice_items: [{ price: 'price_setup_1' }],
       }),
+      { idempotencyKey: 'kairikos_operator_subscription:cp_1:month:first' },
     );
   });
 
@@ -227,65 +234,41 @@ describe('POST /api/admin/portal/billing/checkout — setup fee handling (WP-12)
   });
 });
 
-describe('POST /api/admin/portal/billing/checkout — recurring subscription date bug (WP-19)', () => {
-  it('writes null (not 1970-01-01) for current_period_start/end when Stripe has not populated them yet', async () => {
-    mockState.findUniqueClientProduct.mockResolvedValueOnce({
-      ...BASE_CLIENT_PRODUCT,
-      product: {
-        id: 'prod_1',
-        code: 'chatbot',
-        tier: 'pro',
-        stripeRecurringPriceId: 'price_recurring_1',
-        stripeSetupPriceId: null,
-        setupFeeCents: 0,
-        priceCents: 24900,
-        currency: 'EUR',
-      },
-    });
-
+describe('POST /api/admin/portal/billing/checkout — no cobrar dos veces (26/12/2026)', () => {
+  const RECURRING = {
+    ...BASE_CLIENT_PRODUCT,
+    product: {
+      id: 'prod_1',
+      code: 'chatbot',
+      tier: 'pro',
+      stripeRecurringPriceId: 'price_recurring_1',
+      stripeSetupPriceId: null,
+      setupFeeCents: 0,
+      priceCents: 24900,
+      currency: 'EUR',
+    },
+  };
+  const post = async () => {
+    mockState.findUniqueClientProduct.mockResolvedValueOnce(RECURRING);
     const { POST } = await import('@/app/api/admin/portal/billing/checkout/route');
-    const res = await POST(makeRequest({ clientProductId: '11111111-1111-1111-1111-111111111111' }));
+    return POST(makeRequest({ clientProductId: '11111111-1111-1111-1111-111111111111' }));
+  };
 
-    expect(res.status).toBe(201);
-    expect(mockState.subscriptionUpsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        create: expect.objectContaining({
-          currentPeriodStart: null,
-          currentPeriodEnd: null,
-        }),
-      }),
-    );
+  it('con una suscripción viva contesta 409 y no llama a Stripe', async () => {
+    mockState.subscriptionFindUnique.mockResolvedValueOnce({ stripeId: 'sub_old', status: 'active' });
+    const res = await post();
+    expect(res.status).toBe(409);
+    expect(mockState.subscriptionsCreate).not.toHaveBeenCalled();
   });
 
-  it('still converts a populated current_period_end to a real Date', async () => {
-    mockState.subscriptionsCreate.mockResolvedValueOnce({
-      id: 'sub_stripe_2',
-      status: 'active',
-      cancel_at_period_end: false,
-      metadata: {},
-      current_period_start: 1723600000,
-      current_period_end: 1726192000,
+  it('tras una baja sí deja contratar, con otra clave, y guarda por el camino del webhook', async () => {
+    mockState.subscriptionFindUnique.mockResolvedValueOnce({ stripeId: 'sub_old', status: 'canceled' });
+    const res = await post();
+    expect(res.status).toBe(201);
+    expect(mockState.subscriptionsCreate.mock.calls[0][1]).toEqual({
+      idempotencyKey: 'kairikos_operator_subscription:cp_1:month:sub_old',
     });
-    mockState.findUniqueClientProduct.mockResolvedValueOnce({
-      ...BASE_CLIENT_PRODUCT,
-      product: {
-        id: 'prod_1',
-        code: 'chatbot',
-        tier: 'pro',
-        stripeRecurringPriceId: 'price_recurring_1',
-        stripeSetupPriceId: null,
-        setupFeeCents: 0,
-        priceCents: 24900,
-        currency: 'EUR',
-      },
-    });
-
-    const { POST } = await import('@/app/api/admin/portal/billing/checkout/route');
-    await POST(makeRequest({ clientProductId: '11111111-1111-1111-1111-111111111111' }));
-
-    const call = mockState.subscriptionUpsert.mock.calls[0][0];
-    expect(call.create.currentPeriodStart).toEqual(new Date(1723600000 * 1000));
-    expect(call.create.currentPeriodEnd).toEqual(new Date(1726192000 * 1000));
+    expect(mockState.syncSubscriptionFromStripe).toHaveBeenCalledWith(expect.objectContaining({ id: 'sub_stripe_1' }));
   });
 });
 
@@ -335,6 +318,7 @@ describe('POST /api/admin/portal/billing/checkout — one-time-purchase products
       stripeCustomerId: 'cus_123',
       stripeSetupPriceId: 'price_setup_web_1',
       metadata: expect.objectContaining({ kairikos_client_product_id: 'cp_1' }),
+      idempotencyKey: 'kairikos_operator_invoice:cp_1',
     });
     expect(mockState.syncInvoiceFromStripe).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'in_stripe_1' }),

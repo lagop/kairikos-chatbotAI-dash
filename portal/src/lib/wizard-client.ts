@@ -39,7 +39,14 @@ export interface WizardClientWriteRequest {
 export type WizardClientErrorCode =
   | { code: 'invalid_step_key' }
   | { code: 'invalid_status' }
-  | { code: 'invalid_data' };
+  | { code: 'invalid_data' }
+  | { code: 'payload_too_large' };
+
+/** Lo que cabe en un paso, ya en JSON. Cada guardado (y el autoguardado guarda
+ *  mucho) es una fila nueva con el paso entero, y además entra en el prompt del
+ *  bot en cada respuesta: sin tope, una cuenta llenaba la base de datos y nos
+ *  subía la factura de IA. Los pasos reales están muy por debajo. */
+export const MAX_WIZARD_STEP_BYTES = 64 * 1024;
 
 export class WizardClientError extends Error {
   constructor(public readonly error: WizardClientErrorCode) {
@@ -64,6 +71,9 @@ function assertValidStatus(status: string): WizardStepStatus {
 function assertValidData(data: unknown): Record<string, unknown> {
   if (data === null || typeof data !== 'object' || Array.isArray(data)) {
     throw new WizardClientError({ code: 'invalid_data' });
+  }
+  if (Buffer.byteLength(JSON.stringify(data), 'utf8') > MAX_WIZARD_STEP_BYTES) {
+    throw new WizardClientError({ code: 'payload_too_large' });
   }
   return data as Record<string, unknown>;
 }

@@ -1,7 +1,6 @@
-import { NextResponse, type NextRequest } from 'next/server';
-import { prisma, isDatabaseConfigured } from '@/lib/prisma';
+import { prisma } from '@/lib/prisma';
 import { sweepInboundFollowUps } from '@/lib/inbound-follow-up';
-import { isAuthorizedCronRequest } from '@/lib/cron-auth';
+import { cronRoute } from '@/lib/cron-route';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -17,13 +16,7 @@ export const maxDuration = 60;
  * antes de mandarse, así que llamarla de más no manda nada dos veces.
  * Añadida a scripts/scheduler.sh en el mismo commit.
  */
-export async function GET(req: NextRequest) {
-  if (!isAuthorizedCronRequest(req)) {
-    return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
-  }
-  if (!isDatabaseConfigured) {
-    return NextResponse.json({ error: 'service_unavailable' }, { status: 503 });
-  }
+export const GET = cronRoute('inbound-follow-up', async () => {
   const result = await sweepInboundFollowUps(prisma);
-  return NextResponse.json(result);
-}
+  return result;
+});

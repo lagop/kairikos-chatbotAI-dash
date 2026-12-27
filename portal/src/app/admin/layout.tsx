@@ -5,6 +5,8 @@ import { PortalFooter } from '@/components/portal/PortalFooter';
 import { AdminShell } from '@/components/admin/AdminShell';
 import { ADMIN_SIDEBAR_COOKIE } from '@/lib/admin-nav';
 import { ThemeToggle } from '@/components/portal/ThemeToggle';
+import { AdminSignedIn } from '@/components/admin/AdminSignedIn';
+import { SkipLink } from '@/components/portal/SkipLink';
 
 export const metadata: Metadata = {
   title: 'Admin',
@@ -25,6 +27,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   const mini = (await cookies()).get(ADMIN_SIDEBAR_COOKIE)?.value === 'mini';
   return (
     <div className="flex min-h-screen flex-col">
+      <SkipLink />
       <header className="border-b border-kairikos-border bg-kairikos-bg">
         <div className="mx-auto flex max-w-page items-center justify-between px-4 py-3 sm:px-6">
           <Link href="/admin/portal" className="flex items-center gap-2">
@@ -40,11 +43,13 @@ export default async function AdminLayout({ children }: { children: React.ReactN
           </Link>
           <nav aria-label="Acciones" className="flex items-center gap-2 text-sm">
             <ThemeToggle />
-            <form action="/admin/logout" method="post" className="inline">
-              <button type="submit" className="text-kairikos-muted hover:text-kairikos-text">
-                Salir del modo soporte
-              </button>
-            </form>
+            <AdminSignedIn>
+              <form action="/admin/logout" method="post" className="inline">
+                <button type="submit" className="text-kairikos-muted hover:text-kairikos-text">
+                  Salir del modo soporte
+                </button>
+              </form>
+            </AdminSignedIn>
           </nav>
         </div>
       </header>

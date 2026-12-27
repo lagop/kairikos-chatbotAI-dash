@@ -12,9 +12,11 @@ const mockState = vi.hoisted(() => ({
   resolveContractedInstance: vi.fn(),
   assignSiteToNewContract: vi.fn(),
   createProductCheckoutSession: vi.fn(),
-  ensureCustomerForTenant: vi.fn(),
+  ensureCustomerForClient: vi.fn(),
   findCustomCareOffer: vi.fn(),
   sessionsCreate: vi.fn(),
+  closeCheckoutSession: vi.fn(),
+  claimCheckoutSession: vi.fn(),
 }));
 
 vi.mock('@/lib/client-product-access', () => ({
@@ -25,7 +27,9 @@ vi.mock('@/lib/client-site', () => ({
 }));
 vi.mock('@/lib/stripe-billing', () => ({
   createProductCheckoutSession: (...a: unknown[]) => mockState.createProductCheckoutSession(...a),
-  ensureCustomerForTenant: (...a: unknown[]) => mockState.ensureCustomerForTenant(...a),
+  ensureCustomerForClient: (...a: unknown[]) => mockState.ensureCustomerForClient(...a),
+  closeCheckoutSession: (...a: unknown[]) => mockState.closeCheckoutSession(...a),
+  claimCheckoutSession: (...a: unknown[]) => mockState.claimCheckoutSession(...a),
 }));
 vi.mock('@/lib/stripe', () => ({
   isStripeConfigured: async () => true,
@@ -55,8 +59,10 @@ beforeEach(() => {
   mockState.resolveContractedInstance.mockResolvedValue(WEB);
   mockState.createProductCheckoutSession.mockResolvedValue({ ok: true, url: 'https://checkout.stripe.com/c/pay/x' });
   mockState.findCustomCareOffer.mockResolvedValue(null);
-  mockState.ensureCustomerForTenant.mockResolvedValue('cus_1');
-  mockState.sessionsCreate.mockResolvedValue({ url: 'https://checkout.stripe.com/c/pay/custom' });
+  mockState.ensureCustomerForClient.mockResolvedValue('cus_1');
+  mockState.sessionsCreate.mockResolvedValue({ id: 'cs_new', url: 'https://checkout.stripe.com/c/pay/custom' });
+  mockState.closeCheckoutSession.mockResolvedValue('closed');
+  mockState.claimCheckoutSession.mockImplementation(async (_id: string, _prev: unknown, session: { url: string }) => session.url);
 });
 
 describe('createWebCareCheckout', () => {
@@ -175,8 +181,9 @@ describe('customCareTrialEnd', () => {
 
 describe('createCustomCareCheckout', () => {
   const OFFER = { clientProductId: 'cp_offer', priceCents: 8900, trialMonths: 12, currency: 'EUR' };
-  function prismaFor(product: unknown = { id: 'prod_care', stripeProductId: 'prod_stripe_care', tier: 'standard' }) {
+  function prismaFor(product: unknown = { id: 'prod_care', stripeProductId: 'prod_stripe_care', tier: 'standard' }, checkoutSessionId: string | null = null) {
     return {
+      clientProduct: { findUnique: vi.fn().mockResolvedValue({ checkoutSessionId }) },
       product: { findFirst: vi.fn().mockResolvedValue(product) },
       chatbotClient: { findUnique: vi.fn().mockResolvedValue({ tenantId: 't1' }) },
       clientProductAudit: { create: vi.fn().mockResolvedValue({}) },
@@ -242,6 +249,19 @@ describe('createCustomCareCheckout', () => {
       actorId: 'client:c1',
     });
     expect(res).toEqual({ ok: false, error: 'care_not_on_sale' });
+  });
+
+  it('con la página anterior ya pagada no abre otra: no se cobra dos veces', async () => {
+    mockState.findCustomCareOffer.mockResolvedValue(OFFER);
+    mockState.closeCheckoutSession.mockResolvedValue('paid');
+    const res = await createCustomCareCheckout(prismaFor(undefined, 'cs_old') as never, {
+      clientId: 'c1',
+      webClientProductId: 'cp_web_1',
+      actorId: 'client:c1',
+    });
+    expect(res.ok).toBe(false);
+    expect(mockState.closeCheckoutSession).toHaveBeenCalledWith('cs_old');
+    expect(mockState.sessionsCreate).not.toHaveBeenCalled();
   });
 
   it('si Stripe falla, stripe_error sin lanzar', async () => {

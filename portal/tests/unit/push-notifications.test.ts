@@ -127,7 +127,7 @@ describe('sendPushToClient', () => {
   });
 
   it('un dispositivo que falla no impide avisar a los demás', async () => {
-    state.findMany.mockResolvedValue([SUB, { ...SUB, id: 's2', endpoint: 'https://x.example/2' }]);
+    state.findMany.mockResolvedValue([SUB, { ...SUB, id: 's2', endpoint: 'https://web.push.apple.com/2' }]);
     const send = vi
       .fn()
       .mockRejectedValueOnce(Object.assign(new Error('busy'), { statusCode: 503 }))

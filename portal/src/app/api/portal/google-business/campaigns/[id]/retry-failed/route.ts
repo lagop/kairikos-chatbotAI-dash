@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { resolveClientFromSession } from '@/lib/portal-session';
 import { getSession } from '@/lib/session';
+import { hasGoogleBusinessConnectAccess } from '@/lib/google-business';
 import { retryFailedRequests } from '@/lib/review-request-campaign';
 
 export const dynamic = 'force-dynamic';
@@ -25,6 +26,12 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
     return NextResponse.json({ error: 'service_unavailable', detail: 'not_available_in_dev_mode' }, { status: 503 });
   }
 
+  // Igual que al crear: sin el producto no se tocan campañas, tampoco las de
+  // cuando lo tenía — reintentar es mandar correo.
+  if (!(await hasGoogleBusinessConnectAccess(resolved.clientId))) {
+    return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+  }
+
   const campaign = await prisma.reviewRequestCampaign.findUnique({ where: { id: params.id } });
   if (!campaign || campaign.clientId !== resolved.clientId) {
     return NextResponse.json({ error: 'not_found' }, { status: 404 });
@@ -36,6 +43,6 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   });
   const businessName = client?.companyName ?? client?.name ?? 'Nuestro negocio';
 
-  const result = await retryFailedRequests(campaign.id, businessName);
+  const result = await retryFailedRequests(campaign, businessName);
   return NextResponse.json(result);
 }

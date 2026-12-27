@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { COEXISTENCE_SIGNUP_EXTRAS } from '@/lib/meta-signup-extras';
 import { loadFacebookSdk, describeSdkLoadError, type FBLoginResponse } from '@/lib/meta-embedded-signup-sdk';
+import { NETWORK_ERROR_TEXT } from '@/lib/error-text';
 
 // =============================================================================
 // Fase 8 ('recall') — the client-facing half of the Coexistence connect.
@@ -124,8 +125,8 @@ export function RecallMetaConnectCard({
                 return;
               }
               router.refresh();
-            } catch (err) {
-              setError(`Error de red: ${err instanceof Error ? err.message : 'desconocido'}`);
+            } catch {
+              setError(NETWORK_ERROR_TEXT);
             } finally {
               setBusy(false);
             }

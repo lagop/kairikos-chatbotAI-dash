@@ -1,6 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { useModalFocus } from '@/components/portal/useModalFocus';
+import { errorText, NETWORK_ERROR_TEXT } from '@/lib/error-text';
 
 export interface TotpStepUpModalProps {
   onCancel: () => void;
@@ -19,8 +21,8 @@ async function safeReadError(res: Response): Promise<string> {
 }
 
 /**
- * Step-up confirmation for the two most sensitive admin actions (saving a
- * Stripe key, confirming a price change) — see src/lib/operator-totp-stepup.ts.
+ * Step-up confirmation for the sensitive admin actions — see
+ * src/lib/operator-totp-stepup.ts.
  * Structural clone of OperatorEditor.tsx's ConfirmModal, with a 6-digit
  * code input instead of a yes/no confirmation.
  */
@@ -28,6 +30,11 @@ export function TotpStepUpModal({ onCancel, onVerified }: TotpStepUpModalProps) 
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  // Mientras verifica no se cierra: igual que el botón Cancelar.
+  useModalFocus(dialogRef, () => {
+    if (!busy) onCancel();
+  });
 
   async function submit() {
     if (code.length !== 6) return;
@@ -53,6 +60,8 @@ export function TotpStepUpModal({ onCancel, onVerified }: TotpStepUpModalProps) 
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-labelledby="totp-stepup-title"
@@ -65,12 +74,12 @@ export function TotpStepUpModal({ onCancel, onVerified }: TotpStepUpModalProps) 
           Verificación en dos pasos
         </h3>
         <p id="totp-stepup-desc" className="mt-2 text-sm text-kairikos-muted">
-          Esta acción puede crear cargos reales en Stripe. Confirma con el código de tu app autenticadora.
+          Es una acción delicada. Confírmala con el código de tu app autenticadora; vale para los próximos cinco minutos.
         </p>
 
         {error === 'totp_not_enrolled' ? (
           <p className="mt-3 text-sm text-kairikos-danger" data-testid="totp-stepup-error">
-            Todavía no activaste la verificación en dos pasos.{' '}
+            Todavía no has activado la verificación en dos pasos.{' '}
             <a href="/admin/portal/settings/security" className="underline">
               Activarla ahora
             </a>
@@ -94,7 +103,7 @@ export function TotpStepUpModal({ onCancel, onVerified }: TotpStepUpModalProps) 
             />
             {error ? (
               <p role="alert" className="mt-2 text-sm text-kairikos-danger" data-testid="totp-stepup-error">
-                {error === 'invalid_code' ? 'Código incorrecto — inténtalo de nuevo.' : 'No se pudo verificar el código.'}
+                {error === 'invalid_code' ? 'Código incorrecto. Inténtalo de nuevo.' : error === 'network_error' ? NETWORK_ERROR_TEXT : errorText(error, 'No se pudo verificar el código.')}
               </p>
             ) : null}
           </div>

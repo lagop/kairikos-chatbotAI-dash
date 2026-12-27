@@ -254,6 +254,14 @@ export async function rollUpUsage(
         expectedMinutes: EXPECTED_MONTHLY_MINUTES,
         calls: metrics.calls,
       });
+      // Reclamado antes de enviar y devuelto si el correo falla: un fallo
+      // retrasa el aviso, no gasta el único que hay este mes.
+      const claimed = await prisma.recallUsageMonth.updateMany({
+        where: { id: row.id, alertedAt: null },
+        data: { alertedAt: now },
+      });
+      if (claimed.count === 0) continue;
+
       const sent = await sendOperatorNotification({
         kind: 'usage-spike',
         to: recipients,
@@ -261,11 +269,10 @@ export async function rollUpUsage(
         text: rendered.text,
         html: rendered.html,
       });
-      if (!sent.ok) continue;
-
-      // Stamped only after a successful send, so a mail outage delays the
-      // warning rather than consuming the single one this month gets.
-      await prisma.recallUsageMonth.update({ where: { id: row.id }, data: { alertedAt: now } });
+      if (!sent.ok) {
+        await prisma.recallUsageMonth.update({ where: { id: row.id }, data: { alertedAt: null } });
+        continue;
+      }
       result.alerted += 1;
     } catch (err) {
       result.failed += 1;
@@ -356,6 +363,14 @@ export async function sendMonthlyReports(
         continue;
       }
 
+      // Se reclama moviendo el cursor desde el valor leído: dos pasadas a la vez
+      // (el scheduler se rinde a los 120 s, el barrido no) mandan UN informe.
+      const claimed = await prisma.recallSubscription.updateMany({
+        where: { id: subscription.id, lastReportAt: subscription.lastReportAt },
+        data: { lastReportAt: now },
+      });
+      if (claimed.count === 0) continue;
+
       const sent = await sendTemplate(sender.token, sender.phoneNumberId, subscription.ownerWhatsapp, {
         ...REPORT_TEMPLATE,
         bodyParams: [
@@ -367,16 +382,18 @@ export async function sendMonthlyReports(
         ],
       });
       if (!sent.ok) {
-        // Cursor NOT advanced: the next tick retries, and the client gets
-        // his month rather than silently losing it.
+        // Cursor put back: the next tick retries, and the client gets his
+        // month rather than silently losing it. Unless Meta never answered —
+        // then it may well have arrived, and it is not sent twice.
+        if (!sent.maybeSent) {
+          await prisma.recallSubscription.update({
+            where: { id: subscription.id },
+            data: { lastReportAt: subscription.lastReportAt },
+          });
+        }
         result.failed += 1;
         continue;
       }
-
-      await prisma.recallSubscription.update({
-        where: { id: subscription.id },
-        data: { lastReportAt: now },
-      });
       result.sent += 1;
     } catch (err) {
       result.failed += 1;

@@ -8,20 +8,8 @@ import { getProductCatalog, type ProductCode } from './catalogs';
 import { CHATBOT_PRODUCT_CODE } from './wizard-catalog';
 import type { ResolvedClient } from './portal-session';
 import type { OnboardingTimelineRow } from '@/types/portal';
-
-// Two products' portal pages predate the generic `/portal/[product]`
-// route (this WP) and keep their own, differently-named folders: the
-// chatbot's is `/portal/status` (WP-17) and reviews' is `/portal/resenas`
-// (WP-22a, Spanish — matches the KAIA-11956-pinned nav label). Every
-// other product's live CTA lands on `/portal/${code}` directly.
-const PRODUCT_HOME_HREF: Readonly<Partial<Record<string, string>>> = {
-  chatbot: '/portal/status',
-  reviews: '/portal/resenas',
-};
-
-function productHomeHref(productCode: string): string {
-  return PRODUCT_HOME_HREF[productCode] ?? `/portal/${productCode}`;
-}
+import { portalProductName, productHomeHref, productStep } from './product-home';
+import { milestoneLabel } from './onboarding-milestones';
 
 // =============================================================================
 // WP-08 / WP-17 — one data function for the client-facing summary screen
@@ -99,13 +87,6 @@ export interface DashboardData {
   products: ProductCardSummary[];
 }
 
-const MILESTONE_LABEL: Record<string, string> = {
-  'T+0': 'Bienvenida y acceso al portal',
-  'T+3': 'Configuración inicial',
-  'T+7': 'Puesta en producción',
-  'T+14': 'Revisión y optimización',
-};
-
 const MILESTONE_STEP: Record<string, 't_plus_0' | 't_plus_3' | 't_plus_7' | 't_plus_14'> = {
   'T+0': 't_plus_0',
   'T+3': 't_plus_3',
@@ -126,7 +107,7 @@ function toTimeline(activities: ActivityRow[]): OnboardingTimelineRow[] {
   return activities.map((a, i) => ({
     id: a.id,
     step: MILESTONE_STEP[a.milestone] ?? 't_plus_0',
-    label: MILESTONE_LABEL[a.milestone] ?? a.milestone,
+    label: milestoneLabel(a.milestone),
     description: a.notes ?? '',
     occurredAt: a.completedAt?.toISOString() ?? null,
     status: a.completedAt ? 'done' : i === firstPendingIndex ? 'current' : 'pending',
@@ -169,6 +150,7 @@ async function computeChatbotActivity(clientId: string): Promise<ProductActivity
 }
 
 interface ClientProductRow {
+  id: string;
   productCode: ProductCode;
   productLabel: string;
   onboardingState: string;
@@ -202,7 +184,10 @@ async function resolveWizardProgress(
   // 'activeForBot' (approved) does NOT block — it's waiting on Kairikos.
   const firstUnsubmitted = requiredStepKeys.find((k) => {
     const latest = latestByStep.get(k);
-    return !latest || latest.status === 'draft';
+    // 'needs_revision': Kairikos lo ha devuelto con un comentario. Se quedaba
+    // fuera de aquí, y la tarjeta decía «En revisión de Kairikos» a quien
+    // tenía que corregirlo.
+    return !latest || latest.status === 'draft' || latest.status === 'needs_revision';
   });
 
   if (firstUnsubmitted) {
@@ -222,12 +207,66 @@ async function resolveWizardProgress(
   };
 }
 
+/**
+ * Si el cliente ya ha dado el primer paso de un producto sin asistente, para
+ * no seguir pidiéndole que conecte su ficha de Google cuando ya la conectó.
+ * Una lectura que falla cuenta como «sin hacer»: la tarjeta le lleva igual a su
+ * pantalla, que es la que sabe de verdad qué falta.
+ */
+async function isFirstStepDone(clientId: string, cp: ClientProductRow): Promise<boolean> {
+  try {
+    switch (cp.productCode) {
+      case 'reviews': {
+        const row = await prisma.googleBusinessConnection.findFirst({
+          where: { clientId, status: 'active' },
+          select: { id: true },
+        });
+        return row !== null;
+      }
+      case 'recall': {
+        const row = await prisma.recallSubscription.findUnique({
+          where: { clientProductId: cp.id },
+          select: { metaConnectedAt: true, ownerWhatsapp: true },
+        });
+        return Boolean(row?.metaConnectedAt && row.ownerWhatsapp);
+      }
+      case 'leads': {
+        const row = await prisma.leadQualificationProfile.findUnique({
+          where: { clientId },
+          select: { perfilClienteIdeal: true },
+        });
+        return Boolean(row?.perfilClienteIdeal?.trim());
+      }
+      case 'prospecting': {
+        const row = await prisma.prospectingCampaign.findUnique({
+          where: { clientProductId: cp.id },
+          select: { category: true, locationQuery: true },
+        });
+        return Boolean(row?.category?.trim() && row.locationQuery?.trim());
+      }
+      case 'web': {
+        const row = await prisma.webBrief.findUnique({ where: { clientProductId: cp.id }, select: { status: true } });
+        return row?.status === 'submitted';
+      }
+      case 'seo': {
+        const row = await prisma.seoProfile.findUnique({ where: { clientProductId: cp.id }, select: { siteUrl: true } });
+        return Boolean(row?.siteUrl?.trim());
+      }
+      default:
+        return false;
+    }
+  } catch (err) {
+    logError('dashboard.first_step', err, { route: '/portal', clientId, productCode: cp.productCode }, 'warn');
+    return false;
+  }
+}
+
 async function buildProductCard(clientId: string, cp: ClientProductRow): Promise<ProductCardSummary> {
   const catalog = getProductCatalog(cp.productCode);
   const goLiveAt = cp.goLiveAt?.toISOString() ?? null;
   const base = {
     productCode: cp.productCode,
-    label: cp.productLabel || catalog.label,
+    label: portalProductName(cp.productCode, cp.productLabel),
     onboardingState: cp.onboardingState,
     goLiveAt,
   };
@@ -252,40 +291,20 @@ async function buildProductCard(clientId: string, cp: ClientProductRow): Promise
         activity: null,
       };
     }
-    // 'web' has real content at /portal/web (its own brief form) even
-    // before the site itself goes live — unlike leads, which still has
-    // nothing but the generic placeholder, so "Próximamente" with no
-    // link stays honest for that one. 'seo' joins 'web' here as of its
-    // own Fase A: /portal/seo's SeoProfile onboarding form is real
-    // pre-live content too, same "already paid, no dead end" reasoning.
-    if (cp.productCode === 'web') {
-      return {
-        ...base,
-        progressPercent: null,
-        turn: 'client',
-        ctaLabel: 'Completa el brief',
-        ctaHref: '/portal/web',
-        timeline: [],
-        activity: null,
-      };
-    }
-    if (cp.productCode === 'seo') {
-      return {
-        ...base,
-        progressPercent: null,
-        turn: 'client',
-        ctaLabel: 'Completa tu perfil de SEO',
-        ctaHref: '/portal/seo',
-        timeline: [],
-        activity: null,
-      };
-    }
+    // Pagado y todavía sin poner en marcha. Hasta el 26/12/2026 solo web y SEO
+    // llevaban a su pantalla; llamadas, captación, reseñas y prospección decían
+    // «Próximamente» sin enlace a quien ya los había pagado.
+    const step = productStep(cp.productCode);
+    const firstStepDone = await isFirstStepDone(clientId, cp);
     return {
       ...base,
       progressPercent: null,
-      turn: null,
-      ctaLabel: 'Próximamente',
-      ctaHref: null,
+      // Hecho el primer paso, la web hay que diseñarla y en las llamadas falta
+      // que Kairikos asigne el número y compruebe el desvío; en el resto nadie
+      // espera a nadie.
+      turn: !firstStepDone ? 'client' : cp.productCode === 'recall' || cp.productCode === 'web' ? 'kairikos' : null,
+      ctaLabel: firstStepDone ? step.done : step.pending,
+      ctaHref: productHomeHref(cp.productCode),
       timeline: [],
       activity: null,
     };
@@ -385,6 +404,7 @@ async function buildRealProducts(clientId: string): Promise<ProductCardSummary[]
     where: { clientId, status: { in: ['active', 'paused'] }, product: { kind: 'plan' } },
     orderBy: { subscribedAt: 'asc' },
     select: {
+      id: true,
       onboardingState: true,
       goLiveAt: true,
       product: { select: { code: true, name: true } },
@@ -393,6 +413,7 @@ async function buildRealProducts(clientId: string): Promise<ProductCardSummary[]
   return Promise.all(
     clientProducts.map((cp) =>
       buildProductCard(clientId, {
+        id: cp.id,
         productCode: cp.product.code as ProductCode,
         productLabel: cp.product.name,
         onboardingState: cp.onboardingState,
@@ -405,7 +426,7 @@ async function buildRealProducts(clientId: string): Promise<ProductCardSummary[]
 function mockChatbotCard(): ProductCardSummary {
   return {
     productCode: CHATBOT_PRODUCT_CODE,
-    label: getProductCatalog(CHATBOT_PRODUCT_CODE).label,
+    label: portalProductName(CHATBOT_PRODUCT_CODE),
     onboardingState: MOCK_CHATBOT.status,
     goLiveAt: MOCK_CHATBOT.goLiveDate,
     progressPercent: MOCK_CHATBOT.status === 'live' ? 100 : 50,
@@ -508,7 +529,7 @@ export async function getDashboardData(resolved: ResolvedClient): Promise<Dashbo
       products = [
         {
           productCode: CHATBOT_PRODUCT_CODE,
-          label: getProductCatalog(CHATBOT_PRODUCT_CODE).label,
+          label: portalProductName(CHATBOT_PRODUCT_CODE),
           onboardingState: profile.goLiveDate ? 'live' : 'in-progress',
           goLiveAt: profile.goLiveDate ?? null,
           progressPercent: null,

@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { useStepUpFetch } from '@/components/portal/useStepUpFetch';
 
 // =============================================================================
 // 26/11/2026 — liberar el número de llamadas de un cliente dado de baja.
@@ -24,10 +25,12 @@ const ERROR_LABEL: Record<string, string> = {
   provider_failed: 'Twilio no lo ha liberado. Sigue asignado; prueba más tarde.',
   service_unavailable: 'La telefonía no está configurada en este portal.',
   unauthorized: 'Tu sesión de operador ha caducado. Vuelve a entrar.',
+  totp_step_up_required: 'Hace falta el código de tu aplicación de autenticación.',
 };
 
 export function RecallReleaseNumberButton({ numberId, e164 }: { numberId: string; e164: string }) {
   const router = useRouter();
+  const { stepUpFetch, stepUpModal } = useStepUpFetch();
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -36,7 +39,7 @@ export function RecallReleaseNumberButton({ numberId, e164 }: { numberId: string
     setError(null);
     setBusy(true);
     try {
-      const res = await fetch(`/api/admin/portal/recall/numbers/${encodeURIComponent(numberId)}/release`, { method: 'POST' });
+      const res = await stepUpFetch(`/api/admin/portal/recall/numbers/${encodeURIComponent(numberId)}/release`, { method: 'POST' });
       if (!res.ok) {
         const body = await res.json().catch(() => null);
         setError(ERROR_LABEL[body?.error] ?? 'No se pudo liberar. Inténtalo de nuevo.');
@@ -53,6 +56,7 @@ export function RecallReleaseNumberButton({ numberId, e164 }: { numberId: string
 
   return (
     <div className="flex flex-wrap items-center gap-2" data-testid="recall-release-number">
+      {stepUpModal}
       {confirming ? (
         <>
           <span className="text-xs text-kairikos-text">

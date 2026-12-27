@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { authenticateAdminRequest } from '@/lib/operator-session';
+import { requireTotpStepUp } from '@/lib/operator-totp-stepup';
 import { logError } from '@/lib/observability';
 import { parseExportFormat, recordClientDataAudit } from '@/lib/client-data-audit';
 import { loadRecallExportScope, recallExportResponse } from '@/lib/recall-export';
@@ -21,6 +22,8 @@ export const maxDuration = 300;
 export async function GET(req: NextRequest, props: { params: Promise<{ subscriptionId: string }> }) {
   const auth = await authenticateAdminRequest(req);
   if (!auth.ok) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  const stepUp = await requireTotpStepUp(req);
+  if (!stepUp.ok) return NextResponse.json({ error: stepUp.error }, { status: stepUp.status });
   if (!isDatabaseConfigured) return NextResponse.json({ error: 'service_unavailable' }, { status: 503 });
 
   const { subscriptionId } = await props.params;

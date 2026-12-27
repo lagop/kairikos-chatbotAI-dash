@@ -11,6 +11,7 @@ import {
   resolveInstallmentPercents,
   resolveInstallments,
 } from '@/lib/web-quote-installments';
+import { NETWORK_ERROR_TEXT } from '@/lib/error-text';
 
 export interface ClientWebQuoteData {
   status: string;
@@ -152,8 +153,8 @@ export function WebQuoteCard({
         return;
       }
       router.refresh();
-    } catch (err) {
-      setError(`Error de red: ${err instanceof Error ? err.message : 'desconocido'}`);
+    } catch {
+      setError(NETWORK_ERROR_TEXT);
       setBusy(false);
     }
   }

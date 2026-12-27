@@ -10,22 +10,18 @@ import { resolveClientFromSession } from '@/lib/portal-session';
 import { isDatabaseConfigured, prisma } from '@/lib/prisma';
 import { getDashboardData } from '@/lib/dashboard-data';
 import { CHATBOT_PRODUCT_CODE } from '@/lib/wizard-catalog';
-import { PRODUCT_CODES, PRODUCT_CATALOGS, type ProductCode } from '@/lib/catalogs';
+import { portalProductName } from '@/lib/product-home';
 import { logError } from '@/lib/observability';
 import { findRentalForOwner } from '@/lib/villas/rental';
 import { findWidgetWithoutAllowedOrigins } from '@/lib/web-widget-origin';
 import { WidgetOriginsNotice } from '@/components/portal/WidgetOriginsNotice';
 import type { OnboardingStatus } from '@/types/portal';
 
-function isProductCode(value: string): value is ProductCode {
-  return (PRODUCT_CODES as readonly string[]).includes(value);
-}
-
 export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
   title: 'Resumen',
-  description: 'Estado de tus productos Kairikos y próximos pasos del onboarding.',
+  description: 'Estado de tus productos Kairikos y próximos pasos.',
   alternates: { canonical: '/portal' },
   robots: { index: false, follow: false },
 };
@@ -84,7 +80,12 @@ export default async function PortalHome(
   if (isDatabaseConfigured && resolved.source === 'database') {
     try {
       const contractedCodes = new Set<string>(data.products.map((p) => p.productCode));
-      const allActiveProducts = await prisma.product.findMany({ where: { isActive: true, kind: 'plan' }, select: { code: true } });
+      // selfServeEligible, como en /portal/productos: si no, aquí se ofrecía un
+      // producto que allí no aparece. La web va aparte, por presupuesto.
+      const allActiveProducts = await prisma.product.findMany({
+        where: { isActive: true, kind: 'plan', OR: [{ selfServeEligible: true }, { code: 'web' }] },
+        select: { code: true },
+      });
       // Bug found 2026-08-22 via manual QA: 'web' kept appearing here as
       // "available" for a client who had already requested a quote
       // (ClientProduct.status: 'quote_pending') — data.products only
@@ -221,7 +222,7 @@ export default async function PortalHome(
       <PageHeading
         eyebrow="Resumen"
         title={data.client.name}
-        description="Aquí verás el estado de tus productos Kairikos y los próximos pasos del onboarding."
+        description="Aquí verás el estado de tus productos Kairikos y lo que toca ahora."
         actions={
           <Link href="/portal/support" className="btn-ghost">Contactar soporte</Link>
         }
@@ -242,8 +243,10 @@ export default async function PortalHome(
           aria-label="Tus productos"
           data-testid="product-grid"
         >
-          {data.products.map((product) => (
-            <ProductSummaryCard key={product.productCode} product={product} />
+          {/* El índice en la clave: se pueden tener dos del mismo producto
+              (dos webs, dos chatbots) y con el código solo se repetía. */}
+          {data.products.map((product, i) => (
+            <ProductSummaryCard key={`${product.productCode}-${i}`} product={product} />
           ))}
         </div>
       )}
@@ -282,9 +285,9 @@ export default async function PortalHome(
       {chatbotSummary ? (
         <>
           <ChatbotStatusCard summary={chatbotSummary} previous7Days={chatbot?.activity?.previous7Days} />
-          <section className="card" aria-label="Progreso del onboarding del chatbot">
+          <section className="card" aria-label="Puesta en marcha del chatbot">
             <header className="mb-4 flex items-center justify-between">
-              <h2 className="text-lg font-semibold">Onboarding del chatbot</h2>
+              <h2 className="text-lg font-semibold">Puesta en marcha del chatbot</h2>
               <Link href="/portal/onboarding" className="text-sm text-kairikos-accent2 hover:underline">
                 Ver todo
               </Link>
@@ -336,7 +339,7 @@ export default async function PortalHome(
                   className="pill-muted"
                   data-testid={`available-product-${code}`}
                 >
-                  {isProductCode(code) ? PRODUCT_CATALOGS[code].label : code}
+                  {portalProductName(code)}
                 </Link>
               </li>
             ))}

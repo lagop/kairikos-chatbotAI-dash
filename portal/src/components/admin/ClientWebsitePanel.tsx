@@ -2,7 +2,8 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { TotpStepUpModal } from '@/components/portal/TotpStepUpModal';
+import { useStepUpFetch } from '@/components/portal/useStepUpFetch';
+import { NETWORK_ERROR_TEXT } from '@/lib/error-text';
 
 // =============================================================================
 // Producto Web, Fase 1 — el panel con el que el operador entrega una web.
@@ -16,10 +17,10 @@ import { TotpStepUpModal } from '@/components/portal/TotpStepUpModal';
 // - Guardar NO publica. Se corrigen textos las veces que haga falta y el
 //   cliente sigue viendo lo último publicado hasta que alguien pulsa el
 //   botón. Una errata a medias no sale a producción sola.
-// - La credencial pide segundo factor; publicar, no. La credencial es la
-//   llave del servidor de un tercero; publicar es el día a día, y exigir el
-//   código cada vez que se corrige una coma acabaría con el operador
-//   apuntándoselo en un papel.
+// - Guardar la credencial y publicar piden segundo factor reciente. Publicar
+//   también desde el 26/12/2026 (auditoría previa al lanzamiento): es escribir
+//   en la web de un tercero. Para que no canse, un código vale cinco minutos,
+//   así que una tanda de correcciones se publica con uno solo.
 // =============================================================================
 
 const ERROR_LABEL: Record<string, string> = {
@@ -28,8 +29,8 @@ const ERROR_LABEL: Record<string, string> = {
   website_not_found: 'No se encontró el sitio. Recarga la página.',
   build_failed: 'No se pudo generar la página. Revisa los textos.',
   invalid_body: 'Revisa los campos del formulario.',
-  totp_required: 'Hace falta el código de tu aplicación de autenticación.',
-  unauthorized: 'Tu sesión expiró — vuelve a iniciar sesión.',
+  totp_step_up_required: 'Hace falta el código de tu aplicación de autenticación.',
+  unauthorized: 'Tu sesión ha caducado. Vuelve a entrar.',
   internal_error: 'Algo falló en el servidor.',
 };
 
@@ -89,8 +90,13 @@ function WebsiteDesignControls({
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
-    });
-    setBusy(false);
+    })
+      .catch(() => null)
+      .finally(() => setBusy(false));
+    if (!res) {
+      setError(NETWORK_ERROR_TEXT);
+      return;
+    }
     if (!res.ok) {
       const code = (await safeJson(res)).error;
       setError(code === 'template_not_approved' ? 'Esa plantilla no está aprobada.' : `No se pudo cambiar el diseño (${String(code ?? 'error')}).`);
@@ -161,7 +167,11 @@ export function ClientWebsitePanel({
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [totpOpen, setTotpOpen] = useState(false);
+  // Hasta el 26/12/2026 este panel abría el modal con los códigos
+  // 'totp_required' / 'totp_stale', que la ruta nunca devuelve (es
+  // 'totp_step_up_required'): pasados cinco minutos desde la entrada, guardar la
+  // credencial fallaba sin pedir el código. El hook compartido sí lo conoce.
+  const { stepUpFetch, stepUpModal } = useStepUpFetch();
   const [form, setForm] = useState({
     host: website?.credential?.host ?? '',
     port: '22',
@@ -177,8 +187,13 @@ export function ClientWebsitePanel({
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ clientProductId, fromLeadId, businessName: fromLeadId ? undefined : 'Nuevo sitio' }),
-    });
-    setBusy(null);
+    })
+      .catch(() => null)
+      .finally(() => setBusy(null));
+    if (!res) {
+      setError(NETWORK_ERROR_TEXT);
+      return;
+    }
     if (!res.ok) {
       setError(errorText((await safeJson(res)).error));
       return;
@@ -189,7 +204,7 @@ export function ClientWebsitePanel({
   async function saveCredential() {
     setBusy('credential');
     setError(null);
-    const res = await fetch(`/api/admin/portal/websites/${website?.id}/credential`, {
+    const res = await stepUpFetch(`/api/admin/portal/websites/${website?.id}/credential`, {
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
@@ -199,13 +214,14 @@ export function ClientWebsitePanel({
         password: form.password,
         remotePath: form.remotePath,
       }),
-    });
-    setBusy(null);
-    const body = await safeJson(res);
-    if (res.status === 401 || body.error === 'totp_required' || body.error === 'totp_stale') {
-      setTotpOpen(true);
+    })
+      .catch(() => null)
+      .finally(() => setBusy(null));
+    if (!res) {
+      setError(NETWORK_ERROR_TEXT);
       return;
     }
+    const body = await safeJson(res);
     if (!res.ok) {
       setError(errorText(body.error));
       return;
@@ -221,8 +237,13 @@ export function ClientWebsitePanel({
     setBusy('publish');
     setError(null);
     setMessage(null);
-    const res = await fetch(`/api/admin/portal/websites/${website?.id}/publish`, { method: 'POST' });
-    setBusy(null);
+    const res = await stepUpFetch(`/api/admin/portal/websites/${website?.id}/publish`, { method: 'POST' })
+      .catch(() => null)
+      .finally(() => setBusy(null));
+    if (!res) {
+      setError(NETWORK_ERROR_TEXT);
+      return;
+    }
     const body = await safeJson(res);
     if (!res.ok) {
       setError(errorText(body.error));
@@ -375,18 +396,7 @@ export function ClientWebsitePanel({
       {message ? <p className="text-sm text-kairikos-success">{message}</p> : null}
       {error ? <p className="text-sm text-kairikos-danger">{error}</p> : null}
 
-      {totpOpen ? (
-        <TotpStepUpModal
-          onCancel={() => setTotpOpen(false)}
-          onVerified={() => {
-            // El modal verifica el código contra /api/operator/totp/verify y
-            // eso sella la sesión; requireTotpStepUp mira ese sello, no una
-            // cabecera. Por eso aquí solo se reintenta.
-            setTotpOpen(false);
-            void saveCredential();
-          }}
-        />
-      ) : null}
+      {stepUpModal}
     </div>
   );
 }

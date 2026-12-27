@@ -6,6 +6,7 @@ import { SITE_TEMPLATE_BASE } from '@/lib/site-template-base';
 import { validateSiteTemplate } from '@/lib/site-template-validate';
 import { renderSiteMarkdown } from '@/lib/site-markdown';
 import { publicSiteUrl } from '@/lib/website-publish';
+import { rewriteRelativeUrls } from '@/lib/hosted-site-paths';
 
 // Webs con IA, entrega 5 (27/10/2026) — varias páginas, blog, mapa del sitio
 // y datos estructurados.
@@ -200,6 +201,41 @@ describe('lo que Google necesita de una web publicada', () => {
     expect(f['sitemap.xml']).toContain('<loc>https://fontaneria-ejemplo.es/blog/termo-o-calentador/</loc><lastmod>2026-09-02</lastmod>');
     expect(f['sitemap.xml']).not.toContain('aviso-legal');
     expect(f['robots.txt']).toContain('Sitemap: https://fontaneria-ejemplo.es/sitemap.xml');
+  });
+
+  // 26/12/2026 — en /sitios/<slug> Next redirige la barra final (308): la
+  // canónica y el mapa apuntaban a direcciones que no contestan 200.
+  it('en nuestro alojamiento, todas las direcciones van sin barra final', () => {
+    const base = 'https://portal.kairikos.cloud/sitios/suarez';
+    const f = files(normal(), published({ siteUrl: `${base}/`, sinBarraFinal: true, legales: true }));
+
+    const locs = [...f['sitemap.xml'].matchAll(/<loc>(.*?)<\/loc>/g)].map((m) => m[1]);
+    expect(locs).toContain(base);
+    expect(locs).toContain(`${base}/blog/termo-o-calentador`);
+    expect(locs.filter((u) => u.endsWith('/'))).toEqual([]);
+
+    const servedAt: Record<string, string> = { 'index.html': base, 'blog/index.html': `${base}/blog`, 'blog/termo-o-calentador/index.html': `${base}/blog/termo-o-calentador` };
+    for (const [path, url] of Object.entries(servedAt)) {
+      expect(f[path]).toContain(`<link rel="canonical" href="${url}">`);
+      expect(f[path]).toContain(`<meta property="og:url" content="${url}">`);
+      // Los enlaces internos, tal como los sirve la ruta: a las mismas direcciones.
+      const dir = path.includes('/') ? path.slice(0, path.lastIndexOf('/') + 1) : '';
+      const html = rewriteRelativeUrls(f[path], `/sitios/suarez/${dir}`);
+      const links = [...html.matchAll(/\shref="(\/sitios\/[^"#]*)/g)].map((m) => m[1]);
+      expect(links).toContain('/sitios/suarez/blog');
+      expect(links.filter((u) => u.endsWith('/'))).toEqual([]);
+    }
+    const ld = (html: string) => JSON.parse(/<script type="application\/ld\+json">(.*?)<\/script>/.exec(html)?.[1] ?? '{}');
+    expect(ld(f['index.html']).url).toBe(base);
+    expect(ld(f['blog/termo-o-calentador/index.html'])).toMatchObject({ url: `${base}/blog/termo-o-calentador`, author: { url: base } });
+    // Los archivos cuelgan de la carpeta, como siempre.
+    expect(f['index.html']).toContain(`content="${base}/assets/portada.jpg"`);
+  });
+
+  it('con dominio propio apuntando a nosotros, la portada es la raíz con su barra', () => {
+    const f = files(normal(), published({ siteUrl, sinBarraFinal: true }));
+    expect(f['index.html']).toContain('<link rel="canonical" href="https://fontaneria-ejemplo.es/">');
+    expect(f['blog/index.html']).toContain('<link rel="canonical" href="https://fontaneria-ejemplo.es/blog">');
   });
 
   it('sin dirección conocida, ni canónica ni mapa; en el borrador, nada de eso', () => {

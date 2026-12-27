@@ -228,7 +228,7 @@ export default async function GuestRequestPage(props: {
         <form method="post" action={`/api/public/villas/solicitud/${token}/checkout`} className="mt-6">
           <button
             type="submit"
-            className="w-full rounded-lg bg-kairikos-accent px-4 py-3 font-semibold text-white hover:bg-kairikos-accent/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kairikos-accent"
+            className="w-full rounded-lg bg-kairikos-accent-solid px-4 py-3 font-semibold text-white hover:bg-kairikos-accent-solid/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kairikos-accent"
           >
             {t.pay} · {money(request.depositCents)}
           </button>

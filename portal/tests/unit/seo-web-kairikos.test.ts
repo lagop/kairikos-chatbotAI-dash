@@ -101,7 +101,7 @@ describe('publishSeoDraftToWebsite', () => {
   it('guarda la entrada, publica la web y devuelve la dirección del artículo', async () => {
     const { prisma, state } = fakePrisma(content());
     const r = await publishSeoDraftToWebsite(prisma, 'w1', DRAFT, new Date('2026-10-27T10:00:00Z'));
-    expect(r).toEqual({ ok: true, slug: 'como-evitar-atascos-en-casa', url: 'https://suarez.es/blog/como-evitar-atascos-en-casa/' });
+    expect(r).toEqual({ ok: true, slug: 'como-evitar-atascos-en-casa', url: 'https://suarez.es/blog/como-evitar-atascos-en-casa' });
     expect((state.content as SiteContent).blog.entradas[0].seoDraftId).toBe(DRAFT.id);
     expect(state.audits[0]).toMatchObject({ action: 'seo_entry_published', actorType: 'system' });
     expect(mock.publishWebsite).toHaveBeenCalledWith(prisma, 'w1', { type: 'system', email: 'system:seo' }, expect.any(Date));
@@ -141,7 +141,7 @@ describe('attemptPublishDraft con una web de Kairikos', () => {
     const { prisma, updates } = reviewPrisma({ cmsType: 'kairikos', websiteId: 'w1', wordpressUrl: null });
     expect(await attemptPublishDraft(prisma, DRAFT.id, 'c1', { fromStatus: 'pending_client_review' })).toEqual({ ok: true });
     expect(mock.publishDraftToWordPress).not.toHaveBeenCalled();
-    expect(updates.at(-1)).toMatchObject({ status: 'published', wordpressPostUrl: 'https://suarez.es/blog/como-evitar-atascos-en-casa/', wordpressPostId: null });
+    expect(updates.at(-1)).toMatchObject({ status: 'published', wordpressPostUrl: 'https://suarez.es/blog/como-evitar-atascos-en-casa', wordpressPostId: null });
   });
 
   it('sin web enlazada, falla con un motivo claro', async () => {

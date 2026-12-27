@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { NETWORK_ERROR_TEXT } from '@/lib/error-text';
 
 // =============================================================================
 // SEO con IA — the property-picker shown when a GoogleAnalyticsConnection
@@ -39,8 +40,8 @@ export function SeoAnalyticsPicker({ clientProductId }: { clientProductId: strin
         const body = await res.json();
         setProperties(body.properties ?? []);
         if (body.properties?.length > 0) setSelected(body.properties[0].propertyId);
-      } catch (err) {
-        if (!cancelled) setLoadError(`Error de red: ${err instanceof Error ? err.message : 'desconocido'}`);
+      } catch {
+        if (!cancelled) setLoadError(NETWORK_ERROR_TEXT);
       }
     }
     load();
@@ -66,8 +67,8 @@ export function SeoAnalyticsPicker({ clientProductId }: { clientProductId: strin
         return;
       }
       router.refresh();
-    } catch (err) {
-      setSaveError(`Error de red: ${err instanceof Error ? err.message : 'desconocido'}`);
+    } catch {
+      setSaveError(NETWORK_ERROR_TEXT);
     } finally {
       setSaving(false);
     }
@@ -101,7 +102,7 @@ export function SeoAnalyticsPicker({ clientProductId }: { clientProductId: strin
   return (
     <div className="space-y-2" data-testid="seo-analytics-picker">
       <p className="text-sm">Elige qué propiedad de Analytics es la de tu sitio:</p>
-      <select className="input" value={selected} onChange={(e) => setSelected(e.target.value)} data-testid="seo-analytics-picker-select">
+      <select className="input" aria-label="Propiedad de Analytics" value={selected} onChange={(e) => setSelected(e.target.value)} data-testid="seo-analytics-picker-select">
         {properties.map((p) => (
           <option key={p.propertyId} value={p.propertyId}>
             {p.displayName} ({p.accountDisplayName})

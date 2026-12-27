@@ -15,8 +15,23 @@
 //    siempre en cada tick.
 // =============================================================================
 
-import { describe, it, expect } from 'vitest';
-import { nextDripStep, buildDripEmail, isTooOldForDrip, DRIP_STEPS } from '@/lib/client-onboarding-drip';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import type { PrismaClient } from '@prisma/client';
+
+const { send } = vi.hoisted(() => ({ send: vi.fn() }));
+vi.mock('resend', () => ({
+  Resend: class {
+    emails = { send };
+  },
+}));
+
+import {
+  nextDripStep,
+  buildDripEmail,
+  isTooOldForDrip,
+  sweepOnboardingDrip,
+  DRIP_STEPS,
+} from '@/lib/client-onboarding-drip';
 
 const ALTA = new Date('2026-09-01T10:00:00Z');
 const dias = (n: number) => new Date(ALTA.getTime() + n * 24 * 60 * 60 * 1000);
@@ -96,5 +111,66 @@ describe('altas demasiado viejas', () => {
 
   it('dentro del plazo la secuencia sigue funcionando', () => {
     expect(nextDripStep(ALTA, 3, dias(15))?.key).toBe('primer_mes');
+  });
+});
+
+// =============================================================================
+// 26/12/2026 — el barrido: el paso se gasta solo si el correo sale, y el fallo
+// de un cliente es solo suyo.
+// =============================================================================
+describe('sweepOnboardingDrip', () => {
+  const NOW = new Date('2026-09-24T10:00:00Z');
+
+  function db(ids: string[]) {
+    const rows = ids.map((id) => ({
+      id,
+      clientId: `cliente_${id}`,
+      subscribedAt: NOW,
+      onboardingDripStep: 0,
+      product: { code: 'chatbot' },
+      client: { name: id, email: `${id}@x.es` },
+    }));
+    const count = vi.fn(async () => 0);
+    const prisma = {
+      clientProduct: {
+        findMany: async () => rows.map((r) => ({ ...r })),
+        update: async (a: { where: { id: string }; data: object }) => Object.assign(rows.find((r) => r.id === a.where.id)!, a.data),
+        updateMany: async (a: { where: { id: string; onboardingDripStep: number }; data: object }) => {
+          const row = rows.find((r) => r.id === a.where.id && r.onboardingDripStep === a.where.onboardingDripStep);
+          if (row) Object.assign(row, a.data);
+          return { count: row ? 1 : 0 };
+        },
+      },
+      callEvent: { count },
+      lead: { count },
+      googleReview: { count },
+    } as unknown as PrismaClient;
+    return { rows, prisma, count };
+  }
+
+  beforeEach(() => {
+    vi.stubEnv('RESEND_API_KEY', 're_test');
+    send.mockReset().mockResolvedValue({ data: { id: 'm' } });
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('sale y se sella', async () => {
+    const { rows, prisma } = db(['ok']);
+    await expect(sweepOnboardingDrip(prisma, NOW)).resolves.toMatchObject({ sent: 1, failed: 0 });
+    expect(rows[0].onboardingDripStep).toBe(1);
+  });
+
+  it('si no sale, el paso no se gasta', async () => {
+    send.mockResolvedValue({ error: { message: 'rate limit' } });
+    const { rows, prisma } = db(['rechazado']);
+    await expect(sweepOnboardingDrip(prisma, NOW)).resolves.toMatchObject({ sent: 0, failed: 1 });
+    expect(rows[0].onboardingDripStep).toBe(0);
+  });
+
+  it('un fallo con uno no para a los demás', async () => {
+    const { rows, prisma, count } = db(['roto', 'sano']);
+    count.mockRejectedValueOnce(new Error('db'));
+    await expect(sweepOnboardingDrip(prisma, NOW)).resolves.toMatchObject({ sent: 1, failed: 1 });
+    expect(rows.map((r) => r.onboardingDripStep)).toEqual([0, 1]);
   });
 });

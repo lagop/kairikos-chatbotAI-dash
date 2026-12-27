@@ -24,6 +24,7 @@ const mockState = vi.hoisted(() => ({
   webhookEventCreate: vi.fn(),
   webhookEventUpdate: vi.fn(),
   webhookEventUpdateMany: vi.fn(),
+  webhookEventFindUnique: vi.fn(),
   syncSubscriptionFromStripe: vi.fn(),
   syncInvoiceFromStripe: vi.fn(),
   deleteSubscriptionFromStripe: vi.fn(),
@@ -47,7 +48,9 @@ vi.mock('@/lib/prisma', () => ({
       create: (...args: unknown[]) => mockState.webhookEventCreate(...args),
       update: (...args: unknown[]) => mockState.webhookEventUpdate(...args),
       updateMany: (...args: unknown[]) => mockState.webhookEventUpdateMany(...args),
+      findUnique: (...args: unknown[]) => mockState.webhookEventFindUnique(...args),
     },
+    chatbotClient: { findFirst: async () => ({ id: 'client_1' }) },
   },
 }));
 
@@ -218,6 +221,7 @@ beforeEach(() => {
   mockState.webhookEventCreate.mockReset().mockResolvedValue({ eventId: 'evt_test_1' });
   mockState.webhookEventUpdate.mockReset().mockResolvedValue({});
   mockState.webhookEventUpdateMany.mockReset().mockResolvedValue({ count: 0 });
+  mockState.webhookEventFindUnique.mockReset().mockResolvedValue({ status: 'processed' });
   mockState.syncSubscriptionFromStripe.mockReset().mockResolvedValue(undefined);
   mockState.syncInvoiceFromStripe.mockReset().mockResolvedValue(undefined);
   mockState.deleteSubscriptionFromStripe.mockReset().mockResolvedValue(undefined);
@@ -458,7 +462,8 @@ describe('handleStripeEvent — handler failure (WP-19 status-body fix)', () => 
     const result = await handleStripeEvent(RAW_BODY, SIG_HEADER);
     expect(result.statusCode).toBe(500);
     expect(result.body.status).toBe('error');
-    expect(result.body.detail).toContain('db unavailable');
+    // El mensaje interno se queda en los logs: esta respuesta sale de casa.
+    expect(result.body.detail).toBe('handler_error');
   });
 
   it('logs the failure and notifies the operator', async () => {
@@ -481,6 +486,36 @@ describe('handleStripeEvent — handler failure (WP-19 status-body fix)', () => 
     await handleStripeEvent(RAW_BODY, SIG_HEADER);
     expect(mockState.webhookEventUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ status: 'failed' }) }),
+    );
+  });
+});
+
+describe('auditoría del 26/12/2026', () => {
+  it('si otra entrega lo está procesando, contesta 409 para que Stripe insista', async () => {
+    mockState.constructEvent.mockReturnValue(RECORDED_CHECKOUT_COMPLETED);
+    mockState.webhookEventCreate.mockRejectedValue(Object.assign(new Error('dup'), { code: 'P2002' }));
+    mockState.webhookEventFindUnique.mockResolvedValue({ status: 'pending' });
+    const res = await handleStripeEvent(RAW_BODY, SIG_HEADER);
+    expect(res.statusCode).toBe(409);
+    expect(mockState.activateClientProductFromCheckout).not.toHaveBeenCalled();
+  });
+
+  it('un cobro diferido que se confirma activa el producto', async () => {
+    mockState.constructEvent.mockReturnValue({ ...RECORDED_CHECKOUT_COMPLETED, type: 'checkout.session.async_payment_succeeded' });
+    await handleStripeEvent(RAW_BODY, SIG_HEADER);
+    expect(mockState.activateClientProductFromCheckout).toHaveBeenCalledTimes(1);
+  });
+
+  it('un reembolso avisa al operador', async () => {
+    mockState.constructEvent.mockReturnValue({
+      id: 'evt_ref',
+      type: 'charge.refunded',
+      data: { object: { id: 'ch_1', amount_refunded: 4900, currency: 'eur', customer: 'cus_1' } },
+    });
+    const res = await handleStripeEvent(RAW_BODY, SIG_HEADER);
+    expect(res.statusCode).toBe(200);
+    expect(mockState.notifyOperatorOfExecutionFailure).toHaveBeenCalledWith(
+      expect.objectContaining({ clientId: 'client_1', error: expect.stringContaining('49.00 EUR') }),
     );
   });
 });

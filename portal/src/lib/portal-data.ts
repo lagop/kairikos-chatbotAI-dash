@@ -10,8 +10,8 @@ import type {
 } from '@/types/portal';
 import { isBackendConfigured, PORTAL_API_BASE_URL, SUPABASE_ANON_KEY } from './supabase';
 import { prisma, isDatabaseConfigured } from './prisma';
+import { fetchApi } from '@/lib/outbound-fetch';
 import { TIER_LABEL } from './billing-tier';
-import { getBillingForClient } from './stripe-billing';
 import { resolveConversationChannel } from './conversation-channel';
 // WP-25 — portal-session.ts imports MOCK_CLIENT / DEV_MOCK_CLIENT_BY_EMAIL
 // back from this module, so this is a deliberate circular import. Safe here
@@ -201,7 +201,7 @@ async function portalFetch<T>(path: string, accessToken: string): Promise<T | nu
         // Outside a request context (background work, build): no cookies.
       }
     }
-    const res = await fetch(buildApiUrl(path), {
+    const res = await fetchApi(buildApiUrl(path), {
       headers,
       cache: 'no-store',
     });
@@ -211,6 +211,12 @@ async function portalFetch<T>(path: string, accessToken: string): Promise<T | nu
     return null;
   }
 }
+
+// Auditoría del 26/12/2026 — con la base configurada, un fallo de lectura enseñaba
+// al cliente las conversaciones, los hitos y la cuota de una empresa inventada.
+// Ahora el error sube hasta portal/error.tsx, que lo dice y deja reintentar. Las
+// muestras quedan para desarrollo.
+const mocksAllowed = !isDatabaseConfigured || process.env.NODE_ENV !== 'production';
 
 export async function getClientProfile(accessToken: string): Promise<ChatbotClient | null> {
   const fromApi = await portalFetch<ChatbotClient>('/portal/me', accessToken);
@@ -267,7 +273,8 @@ export async function getOnboarding(accessToken: string): Promise<OnboardingTime
       }
     } catch (err) {
       // eslint-disable-next-line no-console
-      console.error('[getOnboarding] Prisma read failed, falling back to legacy portalFetch/mocks:', err);
+      console.error('[getOnboarding] Prisma read failed:', err);
+      throw err;
     }
   }
   // KAIA-11955 — the GET route is /portal/onboarding (see
@@ -281,7 +288,7 @@ export async function getOnboarding(accessToken: string): Promise<OnboardingTime
     '/portal/onboarding',
     accessToken,
   );
-  return fromApi?.timeline ?? MOCK_TIMELINE_INTERNAL;
+  return fromApi?.timeline ?? (mocksAllowed ? MOCK_TIMELINE_INTERNAL : []);
 }
 
 export async function getOnboardingFor(
@@ -361,14 +368,15 @@ export async function listConversations(accessToken: string): Promise<Conversati
       }
     } catch (err) {
       // eslint-disable-next-line no-console
-      console.error('[listConversations] Prisma read failed, falling back to legacy portalFetch/mocks:', err);
+      console.error('[listConversations] Prisma read failed:', err);
+      throw err;
     }
   }
   const fromApi = await portalFetch<{ conversations: ConversationSummary[] }>(
     '/portal/conversations',
     accessToken,
   );
-  return fromApi?.conversations ?? MOCK_CONVERSATIONS;
+  return fromApi?.conversations ?? (mocksAllowed ? MOCK_CONVERSATIONS : []);
 }
 
 export async function getConversation(
@@ -414,11 +422,13 @@ export async function getConversation(
       }
     } catch (err) {
       // eslint-disable-next-line no-console
-      console.error('[getConversation] Prisma read failed, falling back to legacy portalFetch/mocks:', err);
+      console.error('[getConversation] Prisma read failed:', err);
+      throw err;
     }
   }
   const fromApi = await portalFetch<ConversationTranscript>(`/portal/conversations/${id}`, accessToken);
   if (fromApi) return fromApi;
+  if (!mocksAllowed) return null;
   const summary = MOCK_CONVERSATIONS.find((c) => c.id === id);
   if (!summary) return null;
   return {
@@ -453,56 +463,7 @@ export async function getConversation(
   };
 }
 
-// WP-25 follow-up — same root cause as getOnboarding()/listConversations()
-// above. Reuses getBillingForClient() (src/lib/stripe-billing.ts), the
-// exact helper the already-correct GET /api/portal/billing route calls,
-// for the Stripe-derived figures (customer portal URL, upcoming invoice —
-// summed across all of the client's active subscriptions, matching what
-// that route already does). The single "Plan" / "Cuota mensual" the
-// billing page renders is projected from ChatbotClient.tier (the
-// canonical per-client tier column — see its schema.prisma comment),
-// same as MOCK_BILLING was derived from MOCK_CLIENT.tier, since the flat
-// BillingSummary shape here predates multi-product billing and this fix
-// is scoped to "stop serving Acme's data to real customers", not to
-// redesign the page for multiple simultaneous product subscriptions.
-export async function getBilling(accessToken: string): Promise<BillingSummary> {
-  if (isDatabaseConfigured) {
-    try {
-      const resolved = await resolveClientFromSession();
-      if (resolved && resolved.source === 'database') {
-        const [client, summary] = await Promise.all([
-          prisma.chatbotClient.findUnique({
-            where: { id: resolved.clientId },
-            select: { tier: true },
-          }),
-          getBillingForClient(resolved.clientId),
-        ]);
-        if (client && summary) {
-          const rawTier = client.tier;
-          const tier: BillingSummary['tier'] =
-            rawTier === 'starter' || rawTier === 'pro' || rawTier === 'premium' ? rawTier : 'starter';
-          return {
-            tier,
-            tierLabel: TIER_LABEL[tier],
-            monthlyFeeCents: TIER_PRICE_CENTS[tier],
-            currency: 'EUR',
-            nextInvoiceDate: summary.upcomingInvoice?.dueAt ?? null,
-            nextInvoiceAmountCents: summary.upcomingInvoice?.amountDueCents ?? null,
-            stripeCustomerPortalUrl: summary.customer.portalUrl,
-            stripeCustomerId: summary.customer.stripeCustomerId,
-          };
-        }
-      }
-    } catch (err) {
-      // eslint-disable-next-line no-console
-      console.error('[getBilling] Prisma read failed, falling back to legacy portalFetch/mocks:', err);
-    }
-  }
-  const fromApi = await portalFetch<BillingSummary>('/portal/billing', accessToken);
-  return fromApi ?? MOCK_BILLING;
-}
-
-// Unlike getOnboarding/listConversations/getConversation/getBilling above,
+// Unlike getOnboarding/listConversations/getConversation above,
 // this one is NOT the same bug class: there is no ChannelSupportLink model,
 // no /api/portal/support-link route, and no per-client field to read — the
 // support contact (WhatsApp number, business hours) is genuinely the same

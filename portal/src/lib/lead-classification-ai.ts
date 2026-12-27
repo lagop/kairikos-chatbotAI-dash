@@ -2,6 +2,7 @@ import 'server-only';
 import { parseJsonObject } from './ai-json';
 import { logError } from './observability';
 import { resolveActiveAnthropicCredentials } from './anthropic-credentials';
+import { fetchAi } from './outbound-fetch';
 
 // =============================================================================
 // "Sistema IA de captación" — decide si una ChatbotConversation cerrada es
@@ -191,7 +192,7 @@ export async function classifyConversationForLead(
   const model = process.env.ANTHROPIC_LEAD_CLASSIFICATION_MODEL ?? resolved.model;
 
   try {
-    const res = await fetch(`${baseUrl}/v1/messages`, {
+    const res = await fetchAi(`${baseUrl}/v1/messages`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',

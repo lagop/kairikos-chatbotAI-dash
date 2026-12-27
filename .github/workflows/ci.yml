@@ -18,9 +18,9 @@ jobs:
     name: Typecheck, lint, unit tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
@@ -36,6 +36,57 @@ jobs:
 
       - run: npx vitest run
 
+  migrations:
+    name: Migraciones sobre un Postgres real
+    # Auditoría del 26/12/2026 — los tests unitarios mockean Prisma, así que una
+    # migración rota solo se veía al aplicarla en la VPS. Aquí se aplican todas en
+    # una base vacía y se comprueba que dejan las tablas y columnas del esquema.
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
+      DIRECT_URL: postgresql://ci:ci@localhost:5432/ci
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: portal/package-lock.json
+
+      - run: npm ci
+
+      # Migraciones antiguas usan cuid() como valor por defecto y Postgres no la
+      # tiene. No se corrigen porque ya están aplicadas en producción.
+      - name: Función cuid() provisional
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE FUNCTION cuid() RETURNS text LANGUAGE sql VOLATILE AS 'SELECT gen_random_uuid()::text'"
+
+      - run: npx prisma migrate deploy
+
+      # Solo lo que FALTA: hay diferencias viejas e inocuas de índices, columnas y
+      # valores por defecto que sobran o que Prisma no sabe expresar.
+      - name: El esquema coincide con las migraciones
+        run: |
+          npx prisma migrate diff --from-schema-datasource prisma/schema.prisma --to-schema-datamodel prisma/schema.prisma --script > /tmp/diff.sql
+          if grep -E "CREATE TABLE|ADD COLUMN" /tmp/diff.sql; then
+            echo "El esquema tiene tablas o columnas que ninguna migración crea." >&2
+            exit 1
+          fi
+
   playwright-smoke:
     name: Playwright smoke (auth-free, required)
     # 09/11/2026 — ubuntu-latest pasó a 26.04 y Playwright 1.60 no instala Chromium
@@ -50,9 +101,9 @@ jobs:
       DIRECT_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
       PORTAL_URL: http://localhost:3001
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
@@ -83,7 +134,7 @@ jobs:
       # non-@staging suite isn't required yet.
       - run: npx playwright test tests/specs/smoke.spec.ts --project=chromium
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: failure()
         with:
           name: playwright-smoke-report
@@ -112,9 +163,9 @@ jobs:
       DIRECT_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
       PORTAL_URL: http://localhost:3001
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
@@ -142,7 +193,7 @@ jobs:
       - run: npx playwright test --grep-invert @staging --project=chromium
         continue-on-error: true
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: playwright-non-staging-report

@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { isBackendConfigured, PORTAL_API_BASE_URL } from './supabase';
 import { MOCK_CLIENT, MOCK_SECONDARY_CLIENT } from './portal-data';
+import { fetchApi } from './outbound-fetch';
 
 export interface AuthResult {
   ok: boolean;
@@ -42,7 +43,7 @@ export async function authenticateRequest(req: NextRequest): Promise<AuthResult>
       if (base.endsWith('/portal')) {
         base = base.slice(0, -'/portal'.length);
       }
-      const res = await fetch(`${base}/api/portal/me`, {
+      const res = await fetchApi(`${base}/api/portal/me`, {
         headers: { Authorization: `Bearer ${token}` },
         cache: 'no-store',
       });

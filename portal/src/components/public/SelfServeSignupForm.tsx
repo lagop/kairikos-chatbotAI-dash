@@ -1,6 +1,7 @@
 'use client';
 
 import { useId, useMemo, useState } from 'react';
+import { errorText, NETWORK_ERROR_TEXT } from '@/lib/error-text';
 
 // =============================================================================
 // WP-31 — the public signup form.
@@ -31,7 +32,18 @@ export interface SignupTierOption {
 }
 
 function formatPrice(cents: number, currency: string): string {
-  return new Intl.NumberFormat('es-ES', { style: 'currency', currency }).format(cents / 100);
+  return new Intl.NumberFormat('es-ES', {
+    style: 'currency',
+    currency,
+    minimumFractionDigits: cents % 100 === 0 ? 0 : 2,
+  }).format(cents / 100);
+}
+
+/** Lo que cabe en un <option>: el plan y su cuota. Un <select> cerrado corta el
+ *  texto sin avisar, y lo que cortaba era el alta. El precio entero va fuera. */
+function optionLabel(tier: SignupTierOption): string {
+  if (tier.priceCents <= 0) return tier.tierLabel;
+  return `${tier.tierLabel} · ${formatPrice(tier.priceCents, tier.currency)}/mes`;
 }
 
 function priceSummary(tier: SignupTierOption): string {
@@ -150,14 +162,14 @@ export function SelfServeSignupForm({
         setError(
           signupRes.status === 429
             ? 'Demasiados intentos. Espera unos minutos y vuelve a intentarlo.'
-            : `No se pudo crear la cuenta. ${detail?.error ?? signupRes.statusText}`,
+            : `No se pudo crear la cuenta. ${errorText(detail?.error)}`,
         );
         setStep('idle');
         return;
       }
       setStep('check_email');
-    } catch (err) {
-      setError(`Error de red: ${err instanceof Error ? err.message : 'desconocido'}`);
+    } catch {
+      setError(NETWORK_ERROR_TEXT);
       setStep('idle');
     }
   }
@@ -192,7 +204,12 @@ export function SelfServeSignupForm({
       <fieldset className="space-y-3">
         <legend className="label">Producto</legend>
         {Array.from(byCode.entries()).map(([code, codeTiers]) => (
-          <label
+          // En columna por debajo de `sm`: el <select> lleva dentro el nombre
+          // del escalón y sus dos precios, y al lado del nombre desbordaba la
+          // página 158 px en un móvil de 375 (visto en producción). El <label>
+          // solo envuelve el radio y el nombre: con el <select> dentro, los dos
+          // controles compartían etiqueta y el desplegable se quedaba sin la suya.
+          <div
             key={code}
             // has-[input[type=radio]:checked], not the broader
             // has-[:checked]: `:checked` also matches a <select>'s
@@ -201,9 +218,9 @@ export function SelfServeSignupForm({
             // not — so the generic selector highlighted every card
             // with a tier dropdown (Chatbot, Prospección, Reseñas)
             // regardless of which product was actually selected.
-            className="flex items-center justify-between gap-3 rounded-lg border border-kairikos-border p-3 has-[input[type=radio]:checked]:border-kairikos-accent2"
+            className="flex flex-col gap-2 rounded-lg border border-kairikos-border p-3 has-[input[type=radio]:checked]:border-kairikos-accent2 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
           >
-            <span className="flex items-center gap-3">
+            <label className="flex min-w-0 cursor-pointer items-center gap-3">
               <input
                 type="radio"
                 name="product"
@@ -212,24 +229,30 @@ export function SelfServeSignupForm({
                 onChange={() => setSelectedProductId(codeTiers[0].productId)}
               />
               <span className="text-sm font-medium">{codeTiers[0].label}</span>
-            </span>
+            </label>
             {codeTiers.length > 1 ? (
-              <select
-                className="input w-auto"
-                value={codeTiers.some((t) => t.productId === selectedProductId) ? selectedProductId : codeTiers[0].productId}
-                onChange={(e) => setSelectedProductId(e.target.value)}
-                data-testid={`empezar-tier-select-${code}`}
-              >
-                {codeTiers.map((t) => (
-                  <option key={t.productId} value={t.productId}>
-                    {t.tierLabel} · {priceSummary(t)}
-                  </option>
-                ))}
-              </select>
+              <div className="space-y-1.5 sm:text-right">
+                <select
+                  className="input w-full max-w-full sm:w-auto"
+                  aria-label={`Plan de ${codeTiers[0].label}`}
+                  value={codeTiers.some((t) => t.productId === selectedProductId) ? selectedProductId : codeTiers[0].productId}
+                  onChange={(e) => setSelectedProductId(e.target.value)}
+                  data-testid={`empezar-tier-select-${code}`}
+                >
+                  {codeTiers.map((t) => (
+                    <option key={t.productId} value={t.productId}>
+                      {optionLabel(t)}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-xs text-kairikos-muted">
+                  {priceSummary(codeTiers.find((t) => t.productId === selectedProductId) ?? codeTiers[0])}
+                </p>
+              </div>
             ) : (
               <span className="text-xs text-kairikos-muted">{priceSummary(codeTiers[0])}</span>
             )}
-          </label>
+          </div>
         ))}
       </fieldset>
 

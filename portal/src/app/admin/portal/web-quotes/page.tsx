@@ -7,6 +7,7 @@ import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { getSession } from '@/lib/session';
 import { listWebQuoteQueue, type WebQuoteQueueRow } from '@/lib/web-quotes';
 import { resolveInstallments, webQuoteStatusLabel } from '@/lib/web-quote-installments';
+import { adminLoginPathFor } from '@/lib/login-return';
 
 export const dynamic = 'force-dynamic';
 
@@ -105,7 +106,7 @@ function WebQuoteQueueCard({ row }: { row: WebQuoteQueueRow }) {
 export default async function AdminWebQuotesInboxPage() {
   const session = await getSession();
   if (!session.isOperator) {
-    redirect('/portal/login?next=/admin/portal/web-quotes');
+    redirect(adminLoginPathFor('/admin/portal/web-quotes'));
   }
 
   let rows: WebQuoteQueueRow[] = [];

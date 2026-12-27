@@ -577,6 +577,7 @@ export function StripeCatalogSettingsPanel({
                 <input
                   type="password"
                   className="input flex-1"
+                  aria-label={`Clave secreta de Stripe (${mode})`}
                   placeholder={mode === 'test' ? 'sk_test_...' : 'sk_live_...'}
                   value={value}
                   onChange={(e) => setValue(e.target.value)}

@@ -25,6 +25,21 @@
 //   - URL with a custom port / path         → preserved.
 // =============================================================================
 
+// Auditoría del 26/12/2026 — esto se aplicaba a CUALQUIER Postgres, y producción
+// ya no usa un pooler: habla directo con el contenedor `postgres:5432`. Con
+// connection_limit=1 toda la aplicación (clientes, webhooks y crons) hacía cola
+// en una sola conexión, y bastaba una consulta lenta para dar errores a todos.
+// Los flags solo se añaden si la URL es de un pooler; en directo se pone un
+// tamaño de pool explícito, porque el de Prisma depende de los núcleos y en una
+// VPS pequeña se queda corto.
+const DIRECT_CONNECTION_LIMIT = '10';
+
+function isPoolerUrl(rawUrl: string): boolean {
+  const authority = rawUrl.replace(/^[a-z]+:\/\//i, '').split(/[/?#]/)[0] ?? '';
+  const host = authority.slice(authority.lastIndexOf('@') + 1);
+  return /:6543$/.test(host) || /pooler/i.test(host);
+}
+
 export function ensurePgBouncerFlags(
   rawUrl: string | undefined | null,
 ): string | undefined {
@@ -39,12 +54,13 @@ export function ensurePgBouncerFlags(
   const query = qIdx === -1 ? '' : beforeHash.slice(qIdx + 1);
   const params = new URLSearchParams(query);
   let mutated = false;
-  if (!params.has('pgbouncer')) {
+  const pooled = params.get('pgbouncer') === 'true' || isPoolerUrl(rawUrl);
+  if (pooled && !params.has('pgbouncer')) {
     params.set('pgbouncer', 'true');
     mutated = true;
   }
   if (!params.has('connection_limit')) {
-    params.set('connection_limit', '1');
+    params.set('connection_limit', pooled ? '1' : DIRECT_CONNECTION_LIMIT);
     mutated = true;
   }
   if (!mutated) return rawUrl;

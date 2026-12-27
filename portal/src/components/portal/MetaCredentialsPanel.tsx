@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { TotpStepUpModal } from './TotpStepUpModal';
+import { useStepUpFetch } from './useStepUpFetch';
 
 // =============================================================================
 // Save/rotate the operator's Meta app credentials, moving them off
@@ -86,6 +87,7 @@ export function MetaCredentialsPanel({ initialStatus }: { initialStatus: MetaCre
   const [appId, setAppId] = useState('');
   const [appSecret, setAppSecret] = useState('');
   const [stepUp, setStepUp] = useState<StepUpPending | null>(null);
+  const { stepUpFetch, stepUpModal } = useStepUpFetch();
   const [configId, setConfigId] = useState(initialStatus.configId ?? '');
   const [coexistenceConfigId, setCoexistenceConfigId] = useState(initialStatus.coexistenceConfigId ?? '');
   const [pagesConfigId, setPagesConfigId] = useState(initialStatus.pagesConfigId ?? '');
@@ -164,7 +166,7 @@ export function MetaCredentialsPanel({ initialStatus }: { initialStatus: MetaCre
     if (!configId) return;
     setConfigBusy(true);
     try {
-      const res = await fetch('/api/admin/portal/settings/meta/config-ids', {
+      const res = await stepUpFetch('/api/admin/portal/settings/meta/config-ids', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -331,6 +333,7 @@ export function MetaCredentialsPanel({ initialStatus }: { initialStatus: MetaCre
         </button>
       </section>
 
+      {stepUpModal}
       {stepUp ? <TotpStepUpModal onCancel={stepUp.onCancel} onVerified={stepUp.onVerified} /> : null}
     </div>
   );

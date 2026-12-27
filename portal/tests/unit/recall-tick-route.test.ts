@@ -25,6 +25,7 @@ const mockState = vi.hoisted(() => ({
   ensureRecallTemplatesSubmitted: vi.fn(),
   resolveActiveTwilioCredentials: vi.fn(),
   sweepDueNumberAssignments: vi.fn(),
+  dueEvery: vi.fn(),
 }));
 
 vi.mock('@/lib/recall-transcription', () => ({
@@ -63,6 +64,7 @@ vi.mock('@/lib/recall-numbers', () => ({
 vi.mock('@/lib/twilio-credentials', () => ({
   resolveActiveTwilioCredentials: (...a: unknown[]) => mockState.resolveActiveTwilioCredentials(...a),
 }));
+vi.mock('@/lib/tick-cadence', () => ({ dueEvery: () => mockState.dueEvery() }));
 vi.mock('@/lib/prisma', () => ({ isDatabaseConfigured: true, prisma: {} }));
 
 const SECRET = 'cron_secret_value';
@@ -78,6 +80,7 @@ async function get(req: NextRequest) {
 
 beforeEach(() => {
   process.env.CRON_SECRET = SECRET;
+  mockState.dueEvery.mockReset().mockReturnValue(true);
   mockState.resolveActiveTwilioCredentials.mockReset().mockResolvedValue({ accountSid: 'AC1', authToken: 'tok' });
   mockState.sweepPendingTranscriptions.mockReset().mockResolvedValue({ scanned: 0, transcribed: 0, failed: 0 });
   mockState.purgeExpiredRecordings.mockReset().mockResolvedValue({ scanned: 0, purged: 0, failed: 0 });
@@ -152,6 +155,14 @@ describe('GET /api/cron/recall-tick', () => {
     expect(mockState.syncTemplateStatuses).toHaveBeenCalled();
     expect(mockState.advanceSubscriptionsWithApprovedTemplates).toHaveBeenCalled();
     expect(mockState.sweepDueNumberAssignments).toHaveBeenCalled();
+  });
+
+  // 26/12/2026 — el tick va cada minuto por los avisos; lo demás, cada cinco.
+  it('entre medias corre solo lo que tiene a una persona esperando', async () => {
+    mockState.dueEvery.mockReturnValue(false);
+    const body = await (await get(makeRequest())).json();
+    expect(Object.keys(body.jobs)).toEqual(['transcriptions', 'notifications', 'callbackReminders']);
+    expect(mockState.syncTemplateStatuses).not.toHaveBeenCalled();
   });
 
   it('Fase 6 — runs number assignment BEFORE templateSync/templateApproval, so a subscription that gets its number this tick can reach templates_approved the same tick', async () => {

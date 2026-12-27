@@ -43,7 +43,7 @@ import {
 // =============================================================================
 
 const KIND_CLASS: Record<OccupancyKind, string> = {
-  confirmed: 'bg-kairikos-accent text-white',
+  confirmed: 'bg-kairikos-accent-solid text-white',
   accepted: 'bg-kairikos-accent/25',
   ical: 'bg-kairikos-warning/30',
   manual: 'bg-kairikos-muted/30',

@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { annualPriceCents, annualSavingsCents, type BillingInterval } from '@/lib/annual-billing';
+import { errorText, NETWORK_ERROR_TEXT } from '@/lib/error-text';
 
 // =============================================================================
 // WP-30 — self-serve "add a product" card for /portal/productos. Two
@@ -47,7 +48,18 @@ interface PendingProps extends SelfServeProductCardBaseProps {
 type SelfServeProductCardProps = AvailableProps | PendingProps;
 
 function formatPrice(cents: number, currency: string): string {
-  return new Intl.NumberFormat('es-ES', { style: 'currency', currency }).format(cents / 100);
+  return new Intl.NumberFormat('es-ES', {
+    style: 'currency',
+    currency,
+    minimumFractionDigits: cents % 100 === 0 ? 0 : 2,
+  }).format(cents / 100);
+}
+
+/** Lo que cabe en un <option>: el plan y su cuota. Un <select> cerrado corta el
+ *  texto sin avisar, y lo que cortaba era el alta. El precio entero va fuera. */
+function optionLabel(tier: SelfServeTierOption): string {
+  if (tier.priceCents <= 0) return tier.tierLabel;
+  return `${tier.tierLabel} · ${formatPrice(tier.priceCents, tier.currency)}/mes`;
 }
 
 function priceSummary(tier: SelfServeTierOption): string {
@@ -104,15 +116,15 @@ export function SelfServeProductCard(props: SelfServeProductCardProps) {
         } else if (detail?.error === 'requires_chatbot') {
           setError('Necesitas el chatbot activo antes de contratar Captación con IA.');
         } else {
-          setError(`No se pudo iniciar la contratación. ${detail?.error ?? res.statusText}`);
+          setError(`No se pudo iniciar la contratación. ${errorText(detail?.error)}`);
         }
         setBusy(false);
         return;
       }
       const data = (await res.json()) as { url: string };
       window.location.href = data.url;
-    } catch (err) {
-      setError(`Error de red: ${err instanceof Error ? err.message : 'desconocido'}`);
+    } catch {
+      setError(NETWORK_ERROR_TEXT);
       setBusy(false);
     }
   }
@@ -128,7 +140,7 @@ export function SelfServeProductCard(props: SelfServeProductCardProps) {
         ) : null}
         {props.status === 'pending' ? (
           <p className="mt-1 text-sm text-kairikos-muted">
-            Pago en proceso — si no completaste el checkout o hubo un problema, puedes intentarlo de nuevo.
+            Pago en proceso — si no llegaste a pagar o hubo un problema, puedes intentarlo de nuevo.
           </p>
         ) : null}
       </div>
@@ -138,11 +150,12 @@ export function SelfServeProductCard(props: SelfServeProductCardProps) {
           className="input"
           value={selectedProductId}
           onChange={(e) => setSelectedProductId(e.target.value)}
+          aria-label={`Plan de ${props.label}`}
           data-testid="self-serve-tier-select"
         >
           {props.tiers.map((t) => (
             <option key={t.productId} value={t.productId}>
-              {t.tierLabel} · {priceSummary(t)}
+              {optionLabel(t)}
             </option>
           ))}
         </select>

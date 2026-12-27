@@ -6,8 +6,11 @@ import { createPortal } from 'react-dom';
 import type { SiteBlock, SiteBlogEntry, SiteContent, SiteSectionRef, SiteSectionType, SiteTitledSection } from '@/lib/site-content';
 import type { IconSymbol } from '@/lib/site-icon-symbols';
 import { SiteLivePreview, type ListAction, type PreviewDevice, type PreviewPick } from './SiteLivePreview';
+import { useStepUpFetch } from './useStepUpFetch';
 import { emptyHistory, historyCommand, recordStep, redoStep, undoStep } from './edit-history';
 import { SITE_BLOCK_VARIANTS, SITE_SECTION_VARIANTS, alternarVariantes, type SiteSectionVariant } from '@/lib/site-section-variants';
+import { NETWORK_ERROR_TEXT } from '@/lib/error-text';
+import { useModalFocus } from '@/components/portal/useModalFocus';
 
 // =============================================================================
 // Webs con IA, entrega 4 (27/10/2026) — el editor de la web con plantilla de
@@ -340,6 +343,7 @@ function variantOptions(ref: SiteSectionRef, blockTipo: string | undefined): rea
 
 export function SiteContentEditor(props: SiteContentEditorProps) {
   const router = useRouter();
+  const { stepUpFetch, stepUpModal } = useStepUpFetch();
   const [content, setContent] = useState<SiteContent>(props.initialContent);
   const cifrasEnSobre = (props.campos?.includes('sobre.cifras') ?? false) && !content.paginas.some((p) => p.secciones.some((s) => s.tipo === 'cifras'));
   const [phone, setPhone] = useState(props.phone ?? '');
@@ -469,6 +473,7 @@ export function SiteContentEditor(props: SiteContentEditorProps) {
     if (!target) return;
     setBusy('foto');
     setError(null);
+    // uploadImage no lanza: un fallo de red vuelve como { error }.
     const result = await uploadImage(props.apiBase, file, target.ruta === 'imagenes.logo' ? 'logo' : 'foto');
     setBusy(null);
     if ('error' in result) {
@@ -499,6 +504,11 @@ export function SiteContentEditor(props: SiteContentEditorProps) {
       setAbierto(false);
     }
   }
+
+  // Escape cierra la pantalla, no descarta nada: lo escrito sigue ahí y el
+  // resumen avisa de «Cambios sin guardar».
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModalFocus(dialogRef, cerrarEditor, abierto);
 
   // Salir con cambios sin guardar. beforeunload cubre cerrar o recargar la
   // pestaña; los enlaces del portal navegan sin recargar (Next.js) y no lo
@@ -726,12 +736,19 @@ export function SiteContentEditor(props: SiteContentEditorProps) {
     setBusy('save');
     setError(null);
     const sent = stateRef.current;
+    // Sin red, fetch lanza: el botón se quedaba en «Guardando…» para siempre y
+    // la única salida era recargar, perdiendo lo escrito.
     const res = await fetch(`${props.apiBase}/content`, {
       method: 'PATCH',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ content: sent.content, phone: sent.phone || null, address: sent.address || null, baseUpdatedAt }),
-    });
-    setBusy(null);
+    })
+      .catch(() => null)
+      .finally(() => setBusy(null));
+    if (!res) {
+      setError(NETWORK_ERROR_TEXT);
+      return false;
+    }
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as { error?: string; issues?: { message: string; path: string }[] };
       const specific = body.issues?.map((i) => (i.message.startsWith('String must contain at least') ? 'too_small' : i.message)).find((m) => m in ERRORS);
@@ -769,12 +786,22 @@ export function SiteContentEditor(props: SiteContentEditorProps) {
     if (dirty && !(await save())) return;
     setBusy('publish');
     setError(null);
-    const res = await fetch(`${props.apiBase}/publish`, { method: 'POST' });
-    setBusy(null);
+    // La ruta del operador puede pedir el código TOTP; la del cliente, nunca.
+    const res = await stepUpFetch(`${props.apiBase}/publish`, { method: 'POST' })
+      .catch(() => null)
+      .finally(() => setBusy(null));
+    if (!res) {
+      setError(NETWORK_ERROR_TEXT);
+      return;
+    }
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as { error?: string };
       // Al operador, el motivo tal cual: «Permission denied» del SFTP del
       // cliente es justo lo que necesita saber para arreglarlo.
+      if (body.error === 'totp_step_up_required') {
+        setError('Para publicar hace falta el código de tu aplicación de autenticación.');
+        return;
+      }
       if (props.operador && body.error && !(body.error in ERRORS)) {
         setError(body.error === 'credential_missing' ? 'Falta la credencial de SFTP de su alojamiento: pégala en la ficha del cliente.' : `No se pudo publicar: ${body.error}`);
         return;
@@ -1508,6 +1535,7 @@ export function SiteContentEditor(props: SiteContentEditorProps) {
   if (!abierto) {
     return (
       <section className="space-y-4" aria-label="Tu web" data-testid="site-content-editor">
+        {stepUpModal}
         {statusCard}
         <div className="card flex flex-wrap items-center gap-x-3 gap-y-2" data-testid="site-editor-summary">
           <p className="min-w-0 flex-1 basis-full text-sm sm:basis-auto" aria-live="polite">
@@ -1536,7 +1564,8 @@ export function SiteContentEditor(props: SiteContentEditorProps) {
   // portal asomando por arriba.
   return createPortal(
     <SubidasContext.Provider value={subidas}>
-    <div className="fixed inset-0 z-50 flex flex-col bg-kairikos-bg" role="dialog" aria-modal="true" aria-label="Editar tu web" data-testid="site-content-editor">
+    <div ref={dialogRef} tabIndex={-1} className="fixed inset-0 z-50 flex flex-col bg-kairikos-bg outline-none" role="dialog" aria-modal="true" aria-label="Editar tu web" data-testid="site-content-editor">
+      {stepUpModal}
       <header className="flex items-center gap-2 border-b border-kairikos-border bg-kairikos-surface px-3 py-2">
         <button type="button" className="btn-ghost" onClick={cerrarEditor} data-testid="site-editor-close">
           ← Salir

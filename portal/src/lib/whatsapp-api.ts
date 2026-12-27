@@ -1,6 +1,7 @@
 import 'server-only';
 import { graphUrl } from './meta-business';
 import { logError } from './observability';
+import { fetchApi, fetchLong, requestMayHaveArrived } from './outbound-fetch';
 
 // =============================================================================
 // Canales — activación real de WhatsApp (Cloud API). Mismo espíritu que
@@ -40,7 +41,16 @@ import { logError } from './observability';
 //   131056  pair rate limit — back off, retry later.
 export type WhatsAppApiResult<T> =
   | { ok: true; data: T }
-  | { ok: false; error: string; code?: number; subcode?: number; status?: number };
+  | {
+      ok: false;
+      error: string;
+      code?: number;
+      subcode?: number;
+      status?: number;
+      /** 26/12/2026 — la petición salió y la respuesta no llegó: el mensaje
+       *  puede haberse entregado. No se reintenta (isRetryableWhatsAppError). */
+      maybeSent?: true;
+    };
 
 /** Meta error codes this codebase branches on. Exported so callers name
  *  the condition rather than sprinkling magic numbers. */
@@ -66,7 +76,10 @@ export function isAccessTokenError(result: { code?: number }): boolean {
 /** Whether trying the identical request again could plausibly succeed. A
  *  parameter mismatch or a paused template never will; a rate limit or a
  *  5xx might. */
-export function isRetryableWhatsAppError(result: { code?: number; status?: number }): boolean {
+export function isRetryableWhatsAppError(result: { code?: number; status?: number; maybeSent?: true }): boolean {
+  // Antes que nada: repetir algo que quizá ya salió es escribirle dos veces a
+  // la misma persona, y eso no lo justifica ningún código.
+  if (result.maybeSent) return false;
   if (result.code === WHATSAPP_ERROR.TEMPLATE_PARAM_MISMATCH) return false;
   if (result.code === WHATSAPP_ERROR.TEMPLATE_PAUSED) return false;
   if (result.code === WHATSAPP_ERROR.UNDELIVERABLE) return false;
@@ -89,7 +102,7 @@ async function callGraphApi<T>(
   try {
     const url = new URL(graphUrl(path));
     url.searchParams.set('access_token', accessToken);
-    const res = await fetch(url.toString(), {
+    const res = await fetchApi(url.toString(), {
       method,
       headers: body ? { 'content-type': 'application/json' } : undefined,
       body: body ? JSON.stringify(body) : undefined,
@@ -108,7 +121,11 @@ async function callGraphApi<T>(
     return { ok: true, data: json as T };
   } catch (err) {
     logError('whatsapp_api.request_failed', err, { route: 'lib/whatsapp-api.ts', path, method }, 'warn');
-    return { ok: false, error: err instanceof Error ? err.message : 'unknown error' };
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'unknown error',
+      ...(requestMayHaveArrived(err) ? { maybeSent: true as const } : {}),
+    };
   }
 }
 
@@ -468,7 +485,7 @@ export async function fetchMediaBytes(
   }
 
   try {
-    const res = await fetch(lookup.data.url, {
+    const res = await fetchLong(lookup.data.url, {
       // En la cabecera. Esta URL NO acepta access_token en el query string.
       headers: { Authorization: `Bearer ${accessToken}` },
       signal: opts.signal,

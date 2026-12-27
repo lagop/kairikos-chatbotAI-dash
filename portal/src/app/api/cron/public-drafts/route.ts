@@ -1,7 +1,6 @@
-import { NextResponse, type NextRequest } from 'next/server';
-import { prisma, isDatabaseConfigured } from '@/lib/prisma';
+import { prisma } from '@/lib/prisma';
 import { sweepPublicDrafts } from '@/lib/public-draft-delivery';
-import { isAuthorizedCronRequest } from '@/lib/cron-auth';
+import { cronRoute } from '@/lib/cron-route';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -17,13 +16,7 @@ export const maxDuration = 120;
  * inbound-follow-up, en el mismo commit; las dos cosas se reservan antes de
  * hacerse, así que llamarla de más no escribe ni manda nada dos veces.
  */
-export async function GET(req: NextRequest) {
-  if (!isAuthorizedCronRequest(req)) {
-    return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
-  }
-  if (!isDatabaseConfigured) {
-    return NextResponse.json({ error: 'service_unavailable' }, { status: 503 });
-  }
+export const GET = cronRoute('public-drafts', async () => {
   const result = await sweepPublicDrafts(prisma);
-  return NextResponse.json(result);
-}
+  return result;
+});

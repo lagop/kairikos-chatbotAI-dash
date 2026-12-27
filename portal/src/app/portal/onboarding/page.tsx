@@ -8,8 +8,8 @@ import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { resolveClientFromSession } from '@/lib/portal-session';
 
 export const metadata: Metadata = {
-  title: 'Onboarding',
-  description: 'Línea de tiempo completa del onboarding de tu chatbot Kairikos.',
+  title: 'Puesta en marcha',
+  description: 'Los pasos de la puesta en marcha de tu chatbot.',
   alternates: { canonical: '/portal/onboarding' },
   robots: { index: false, follow: false },
 };
@@ -50,11 +50,11 @@ export default async function OnboardingPage(
   return (
     <div className="space-y-6">
       <PageHeading
-        eyebrow="Onboarding"
-        title="Tu proceso de onboarding"
+        eyebrow="Chatbot"
+        title="Puesta en marcha"
         description="Te explicamos cada paso que seguimos para poner en marcha tu chatbot y lo que viene después."
       />
-      <section className="card" aria-label="Línea de tiempo del onboarding">
+      <section className="card" aria-label="Pasos de la puesta en marcha">
         <OnboardingTimeline rows={rows} />
       </section>
       <SelfServiceActions

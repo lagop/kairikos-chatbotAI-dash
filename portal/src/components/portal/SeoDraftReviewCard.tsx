@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { NETWORK_ERROR_TEXT } from '@/lib/error-text';
 
 // =============================================================================
 // SEO con IA, Fase 6 — la revisión del cliente. El operador ya lo
@@ -51,8 +52,8 @@ function DraftReviewItem({ draft }: { draft: SeoDraftReviewData }) {
         return;
       }
       router.refresh();
-    } catch (err) {
-      setError(`Error de red: ${err instanceof Error ? err.message : 'desconocido'}`);
+    } catch {
+      setError(NETWORK_ERROR_TEXT);
     } finally {
       setBusy(false);
     }
@@ -142,7 +143,8 @@ function DraftReviewItem({ draft }: { draft: SeoDraftReviewData }) {
               placeholder="¿Qué cambiarías de este artículo?"
               value={rejectionReason}
               onChange={(e) => setRejectionReason(e.target.value)}
-              data-testid="seo-draft-review-reject-input"
+              aria-label="Qué cambiarías de este artículo"
+                data-testid="seo-draft-review-reject-input"
             />
             <button
               type="button"

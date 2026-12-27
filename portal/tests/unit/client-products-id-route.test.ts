@@ -18,6 +18,15 @@ const mockState = vi.hoisted(() => ({
   findUniqueClientProduct: vi.fn(),
   updateClientProduct: vi.fn(),
   createClientProductAudit: vi.fn(),
+  requireTotpStepUp: vi.fn(),
+  stopStripeBilling: vi.fn(),
+}));
+
+vi.mock('@/lib/operator-totp-stepup', () => ({
+  requireTotpStepUp: (...args: unknown[]) => mockState.requireTotpStepUp(...args),
+}));
+vi.mock('@/lib/stripe-billing', () => ({
+  stopStripeBillingForClientProduct: (...args: unknown[]) => mockState.stopStripeBilling(...args),
 }));
 
 const mockTx = {
@@ -50,6 +59,8 @@ function makeRequest(body: unknown) {
 }
 
 beforeEach(() => {
+  mockState.requireTotpStepUp.mockReset().mockResolvedValue({ ok: true, operatorId: 'op_1', sessionId: 's1' });
+  mockState.stopStripeBilling.mockReset().mockResolvedValue({ ok: true, cancelledSubscription: false });
   mockState.authenticateAdminRequest.mockReset().mockResolvedValue({ ok: true, operatorId: 'op_1' });
   mockState.findUniqueClientProduct.mockReset().mockResolvedValue({
     id: '11111111-1111-1111-1111-111111111111',
@@ -63,6 +74,24 @@ beforeEach(() => {
 });
 
 describe('PATCH /api/admin/portal/client-products/[id]', () => {
+  const CP = '11111111-1111-1111-1111-111111111111';
+
+  it('si Stripe no confirma la cancelación, no se retira nada', async () => {
+    mockState.stopStripeBilling.mockResolvedValueOnce({ ok: false, error: 'stripe_cancel_failed' });
+    const { PATCH } = await import('@/app/api/admin/portal/client-products/[id]/route');
+    const res = await PATCH(makeRequest({ status: 'cancelled' }), { params: { id: CP } } as never);
+    expect(res.status).toBe(502);
+    expect(mockState.updateClientProduct).not.toHaveBeenCalled();
+  });
+
+  it('retirar pide el segundo factor antes de tocar Stripe', async () => {
+    mockState.requireTotpStepUp.mockResolvedValueOnce({ ok: false, status: 403, error: 'totp_step_up_required' });
+    const { PATCH } = await import('@/app/api/admin/portal/client-products/[id]/route');
+    const res = await PATCH(makeRequest({ status: 'cancelled' }), { params: { id: CP } } as never);
+    expect(res.status).toBe(403);
+    expect(mockState.stopStripeBilling).not.toHaveBeenCalled();
+  });
+
   it('retiring a product (status=cancelled) writes action=retire and stamps cancelledAt', async () => {
     mockState.updateClientProduct.mockResolvedValueOnce({
       id: '11111111-1111-1111-1111-111111111111',

@@ -134,6 +134,37 @@ export interface CreateRequestInput {
   message: string | null;
   lang: Lang;
   source: string | null;
+  /** hashIp de quien la envía (lib/ip-hash.ts), o null si no se sabe. */
+  guestIpHash?: string | null;
+}
+
+/** Reservas inmediatas aceptadas y sin pagar que puede tener una persona a la
+ *  vez en un negocio. Dos: hay quien reserva dos villas para un grupo. */
+export const MAX_UNPAID_HOLDS_PER_GUEST = 2;
+
+/**
+ * 26/12/2026 — una reserva inmediata BLOQUEA las fechas hasta que vence el plazo
+ * de pago (hasta una semana) y no cuesta nada: con unas cuantas, cualquiera
+ * vaciaba el calendario de una villa. Por email Y por línea, porque el email se
+ * inventa. Pasado el tope no se rechaza: queda pendiente, que no bloquea nada, y
+ * decide el dueño.
+ */
+async function tooManyUnpaidHolds(
+  db: PrismaClient,
+  rentalId: string,
+  guest: { email: string; ipHash: string | null },
+  now: Date,
+): Promise<boolean> {
+  const held = await db.villaBookingRequest.count({
+    where: {
+      rentalId,
+      status: 'accepted',
+      paidAt: null,
+      paymentDueAt: { gt: now },
+      OR: [{ guestEmail: guest.email }, ...(guest.ipHash ? [{ guestIpHash: guest.ipHash }] : [])],
+    },
+  });
+  return held >= MAX_UNPAID_HOLDS_PER_GUEST;
 }
 
 export type CreateRequestResult =
@@ -231,6 +262,8 @@ export async function createVillaRequest(
           status: 'pending',
           expiresAt: addHours(now, rental.confirmHours),
           source: input.source?.slice(0, 40) || null,
+          // Solo donde hace falta para algo: sin reserva inmediata no se guarda.
+          guestIpHash: villa.instantBooking ? (input.guestIpHash ?? null) : null,
         },
       });
     } catch (err) {
@@ -269,14 +302,16 @@ export async function createVillaRequest(
     // solicitud pendiente, que es lo mismo que habría sin reserva inmediata.
     let accepted: AcceptResult;
     try {
-      accepted = await acceptVillaRequest(db, {
-        rentalId: rental.id,
-        requestId: created.id,
-        actor: 'system:instant',
-        now,
-        fetchFn: opts.fetchFn,
-        requireAllFeeds: true,
-      });
+      accepted = (await tooManyUnpaidHolds(db, rental.id, { email, ipHash: input.guestIpHash ?? null }, now))
+        ? { ok: false, error: 'too_many_holds' }
+        : await acceptVillaRequest(db, {
+            rentalId: rental.id,
+            requestId: created.id,
+            actor: 'system:instant',
+            now,
+            fetchFn: opts.fetchFn,
+            requireAllFeeds: true,
+          });
     } catch (err) {
       logError('villas.request.instant_failed', err, { requestId: created.id }, 'error');
       accepted = { ok: false, error: 'invalid_transition' };
@@ -349,7 +384,9 @@ export type DecisionError =
   | 'conflict'
   | 'stripe_not_configured'
   /** Solo con requireAllFeeds (reserva inmediata): algún iCal de la villa no se ha podido leer. */
-  | 'feeds_failed';
+  | 'feeds_failed'
+  /** Solo en la reserva inmediata: esa persona ya tiene varias sin pagar. */
+  | 'too_many_holds';
 
 export type AcceptResult =
   | { ok: true; paymentDueAt: string; icalSync: { feeds: number; failed: number } }

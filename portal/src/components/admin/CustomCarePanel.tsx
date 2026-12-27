@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { MAX_TRIAL_MONTHS } from '@/lib/custom-care-rules';
 import { CareTierPresets } from '@/components/admin/CareTierPresets';
+import { useStepUpFetch } from '@/components/portal/useStepUpFetch';
 
 // =============================================================================
 // 11/11/2026 — el mantenimiento de UNA web, visto por el operador: qué tiene
@@ -26,6 +27,7 @@ const ERROR_LABEL: Record<string, string> = {
   web_not_found: 'La web no está activa.',
   offer_not_found: 'Esa oferta ya no está pendiente. Recarga la página.',
   invalid_body: 'Revisa el importe y los meses.',
+  totp_step_up_required: 'Hace falta el código de tu aplicación de autenticación.',
 };
 
 function money(cents: number, currency = 'EUR'): string {
@@ -34,6 +36,7 @@ function money(cents: number, currency = 'EUR'): string {
 
 export function CustomCarePanel({ webClientProductId, data }: { webClientProductId: string; data: CustomCarePanelData }) {
   const router = useRouter();
+  const { stepUpFetch, stepUpModal } = useStepUpFetch();
   const [euros, setEuros] = useState('');
   const [months, setMonths] = useState('0');
   const [busy, setBusy] = useState<null | 'offer' | 'withdraw'>(null);
@@ -45,7 +48,7 @@ export function CustomCarePanel({ webClientProductId, data }: { webClientProduct
     setError(null);
     setNotice(null);
     try {
-      const res = await fetch(`/api/admin/portal/web/${webClientProductId}/custom-care`, {
+      const res = await stepUpFetch(`/api/admin/portal/web/${webClientProductId}/custom-care`, {
         ...init,
         headers: { 'Content-Type': 'application/json' },
       });
@@ -85,6 +88,7 @@ export function CustomCarePanel({ webClientProductId, data }: { webClientProduct
 
   return (
     <div className="card mt-3 space-y-3" data-testid="custom-care-panel">
+      {stepUpModal}
       <header>
         <h3 className="text-base font-semibold">Mantenimiento</h3>
         <p className="mt-1 text-xs text-kairikos-muted">

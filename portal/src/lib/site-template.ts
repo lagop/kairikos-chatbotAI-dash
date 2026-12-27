@@ -456,6 +456,12 @@ export interface SiteRenderContext {
    *  sitio y las URL absolutas de las tarjetas para redes y de los datos
    *  estructurados. Sin ella (o en el borrador), no. */
   siteUrl?: string | null;
+  /** 26/12/2026 — las páginas viven SIN barra final («…/servicios»). Es lo que
+   *  pasa en nuestro alojamiento: Next redirige «…/servicios/» a la versión sin
+   *  barra, y una canónica o un sitemap que apuntan a una redirección le dicen a
+   *  Google que esa no es la página. En el servidor del cliente es al revés: la
+   *  página es una carpeta con su index.html y la dirección buena lleva barra. */
+  sinBarraFinal?: boolean;
   /** 29/10/2026 — la vista previa del EDITOR (el contenido sin guardar, al
    *  lado del formulario). Nunca en lo que se publica: ver EDIT_MODE_HEAD. */
   edicion?: boolean;
@@ -1201,11 +1207,11 @@ export function renderSiteFiles(template: SiteTemplateSource, content: SiteConte
   // (las URL de un sitemap son absolutas). Las legales no van: no son lo que
   // nadie busca, y Google las encuentra igual por el pie.
   if (published && ctx.siteUrl) {
-    const urls: { loc: string; lastmod?: string }[] = [
-      ...content.paginas.map((p) => ({ loc: p.ruta ? `${p.ruta}/` : '' })),
-      ...(entries.length ? [{ loc: 'blog/', lastmod: entries[0].fecha }, ...entries.map((e) => ({ loc: `blog/${e.slug}/`, lastmod: e.fecha }))] : []),
+    const urls: { ruta: string; lastmod?: string }[] = [
+      ...content.paginas.map((p) => ({ ruta: p.ruta })),
+      ...(entries.length ? [{ ruta: 'blog', lastmod: entries[0].fecha }, ...entries.map((e) => ({ ruta: `blog/${e.slug}`, lastmod: e.fecha }))] : []),
     ];
-    const body = urls.map((u) => `  <url><loc>${esc(ctx.siteUrl + u.loc)}</loc>${u.lastmod ? `<lastmod>${u.lastmod}</lastmod>` : ''}</url>`).join('\n');
+    const body = urls.map((u) => `  <url><loc>${esc(pageUrl(ctx, u.ruta)!)}</loc>${u.lastmod ? `<lastmod>${u.lastmod}</lastmod>` : ''}</url>`).join('\n');
     files.push(file('sitemap.xml', `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${body}\n</urlset>\n`));
     files.push(file('robots.txt', `User-agent: *\nAllow: /\n\nSitemap: ${ctx.siteUrl}sitemap.xml\n`));
   }
@@ -1213,6 +1219,15 @@ export function renderSiteFiles(template: SiteTemplateSource, content: SiteConte
 }
 
 // ---- Lo que va en el <head> de una web publicada (entrega 5) ---------------
+
+/** La dirección de una página ('' es la portada) tal como contesta 200. La
+ *  raíz de un dominio lleva siempre barra. */
+export function pageUrl(ctx: Pick<SiteRenderContext, 'siteUrl' | 'sinBarraFinal'>, ruta: string): string | null {
+  if (!ctx.siteUrl) return null;
+  const url = ruta ? `${ctx.siteUrl}${ruta}/` : ctx.siteUrl;
+  if (!ctx.sinBarraFinal || new URL(url).pathname === '/') return url;
+  return url.replace(/\/+$/, '');
+}
 
 /** Una ruta del sitio en absoluto, si se conoce la dirección de la web. */
 function absoluteUrl(ctx: SiteRenderContext, path: string | null | undefined): string | null {
@@ -1236,7 +1251,7 @@ function headMeta(
   description: string,
   options: { jsonLd?: object[]; ogType?: 'website' | 'article'; ogImage?: string | null; verificacion?: string },
 ): string {
-  const url = ctx.siteUrl ? `${ctx.siteUrl}${page.ruta ? `${page.ruta}/` : ''}` : null;
+  const url = pageUrl(ctx, page.ruta);
   const image = absoluteUrl(ctx, options.ogImage ?? ctx.fotos.portada);
   const lines = [
     url ? `<link rel="canonical" href="${esc(url)}">` : '',
@@ -1266,7 +1281,7 @@ function localBusinessLd(content: SiteContent, ctx: SiteRenderContext): object {
     '@type': 'LocalBusiness',
     name: ctx.negocio.nombre,
     ...(content.datos.subtitulo ? { description: content.datos.subtitulo } : {}),
-    ...(ctx.siteUrl ? { url: ctx.siteUrl } : {}),
+    ...(ctx.siteUrl ? { url: pageUrl(ctx, '') } : {}),
     ...(tel ? { telephone: tel } : {}),
     ...(ctx.negocio.direccion ? { address: { '@type': 'PostalAddress', streetAddress: ctx.negocio.direccion, addressCountry: 'ES' } } : {}),
     ...(image ? { image } : {}),
@@ -1275,9 +1290,9 @@ function localBusinessLd(content: SiteContent, ctx: SiteRenderContext): object {
 }
 
 function blogPostingLd(entry: SiteBlogEntry, ctx: SiteRenderContext): object {
-  const url = ctx.siteUrl ? `${ctx.siteUrl}blog/${entry.slug}/` : null;
+  const url = pageUrl(ctx, `blog/${entry.slug}`);
   const image = absoluteUrl(ctx, entry.foto || ctx.fotos.portada);
-  const autor = { '@type': 'Organization', name: ctx.negocio.nombre, ...(ctx.siteUrl ? { url: ctx.siteUrl } : {}) };
+  const autor = { '@type': 'Organization', name: ctx.negocio.nombre, ...(ctx.siteUrl ? { url: pageUrl(ctx, '') } : {}) };
   return {
     '@context': 'https://schema.org',
     '@type': 'BlogPosting',

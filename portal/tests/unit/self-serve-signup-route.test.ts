@@ -187,6 +187,15 @@ describe('POST /api/public/self-serve-signup', () => {
     expect(mockState.sendVerifyEmail).not.toHaveBeenCalled();
   });
 
+  it('insistir con el correo de otro no le llena el buzón, y la respuesta no cambia', async () => {
+    mockState.createClientForSelfServe.mockResolvedValueOnce({ ok: false, error: 'client_already_exists' });
+    mockState.rateLimiterCheck.mockReturnValueOnce(true).mockReturnValueOnce(false);
+    const { POST } = await import('@/app/api/public/self-serve-signup/route');
+    const res = await POST(makeRequest(VALID_BODY));
+    expect(res.status).toBe(202);
+    expect(mockState.sendAccountExistsEmail).not.toHaveBeenCalled();
+  });
+
   it('treats an email that is already a login (of any client) as existing — no 500 from a duplicate User', async () => {
     mockState.findUniqueUser.mockResolvedValueOnce({ id: 'user_other' });
     const { POST } = await import('@/app/api/public/self-serve-signup/route');

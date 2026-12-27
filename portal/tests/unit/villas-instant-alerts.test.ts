@@ -79,6 +79,7 @@ function fakeDb(rental: Record<string, unknown>) {
       // 1.ª llamada: ¿hay un duplicado? 2.ª: la aceptación carga la solicitud.
       findFirst: vi.fn(async () => (created ? { ...created, villa: { id: 'villa-1', name: 'Villa Alcornoque' }, rental } : null)),
       findMany: vi.fn().mockResolvedValue([]),
+      count: vi.fn().mockResolvedValue(0),
       create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
         created = { id: REQUEST_ID, createdAt: NOW, decidedAt: null, paymentDueAt: null, declineReason: null, paidAt: null, ...data };
         return created;
@@ -132,6 +133,35 @@ describe('reserva inmediata', () => {
     expect(subjects()).toEqual([expect.stringMatching(/^Tu solicitud está aceptada/), expect.stringMatching(/^Reserva inmediata · Villa Alcornoque/)]);
     expect(sendVillaEmail.mock.calls[0][0]).toBe('ana@correo.example');
     expect(sendVillaEmail.mock.calls[1][0]).toBe('dueno@villas.example');
+  });
+
+  // 26/12/2026 — bloquear el calendario entero de una villa salía gratis.
+  it('quien ya tiene varias sin pagar no bloquea más fechas: queda pendiente y decide el dueño', async () => {
+    const rental = { ...rentalBase, villas: [villa(true)] };
+    const db = fakeDb(rental);
+    db.villaBookingRequest.count.mockResolvedValue(2);
+    const res = await createVillaRequest(db as never, rental as never, { ...input, guestIpHash: 'linea-1' }, NOW);
+    expect(res).toMatchObject({ ok: true, status: 'pending', paymentDueAt: null });
+    expect(db.villaBookingRequest.updateMany).not.toHaveBeenCalled();
+    // Por email O por línea: cambiar de correo no estrena cupo.
+    expect(db.villaBookingRequest.count).toHaveBeenCalledWith({
+      where: expect.objectContaining({
+        rentalId: 'rental-1',
+        status: 'accepted',
+        paymentDueAt: { gt: NOW },
+        OR: [{ guestEmail: 'ana@correo.example' }, { guestIpHash: 'linea-1' }],
+      }),
+    });
+    expect((sendVillaEmail.mock.calls[0][1] as { text: string }).text).toContain('sin pagar');
+  });
+
+  it('la línea solo se guarda en las villas con reserva inmediata', async () => {
+    for (const instant of [true, false]) {
+      const rental = { ...rentalBase, villas: [villa(instant)] };
+      const db = fakeDb(rental);
+      await createVillaRequest(db as never, rental as never, { ...input, guestIpHash: 'linea-1' }, NOW);
+      expect(db.villaBookingRequest.create.mock.calls[0][0].data.guestIpHash).toBe(instant ? 'linea-1' : null);
+    }
   });
 
   it('si un calendario no se puede leer, no la acepta sola y el dueño sabe por qué', async () => {

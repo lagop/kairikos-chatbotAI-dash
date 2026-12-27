@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { loadFacebookSdk, describeSdkLoadError, parseEmbeddedSignupMessage, type FBLoginResponse } from '@/lib/meta-embedded-signup-sdk';
 import { metaConnectButtons, type MetaConnectFlow } from '@/lib/meta-connect-buttons';
+import { NETWORK_ERROR_TEXT } from '@/lib/error-text';
 
 // =============================================================================
 // WP: conexión de canales — Fase 3. WhatsApp Embedded Signup + Meta
@@ -186,8 +187,8 @@ export function MetaChannelCard({
                 return;
               }
               router.refresh();
-            } catch (err) {
-              setError(`Error de red: ${err instanceof Error ? err.message : 'desconocido'}`);
+            } catch {
+              setError(NETWORK_ERROR_TEXT);
             } finally {
               // router.refresh() re-fetches server data but doesn't unmount this
               // client component, so busy must be reset explicitly on success too.
@@ -220,8 +221,8 @@ export function MetaChannelCard({
         return;
       }
       router.refresh();
-    } catch (err) {
-      setError(`Error de red: ${err instanceof Error ? err.message : 'desconocido'}`);
+    } catch {
+      setError(NETWORK_ERROR_TEXT);
     } finally {
       setBusy(null);
     }

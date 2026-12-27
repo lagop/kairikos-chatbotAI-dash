@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { NETWORK_ERROR_TEXT } from '@/lib/error-text';
 
 // =============================================================================
 // Producto Web, Fase 1 — el cliente edita el contenido de su web.
@@ -71,8 +72,13 @@ export function WebsiteEditorCard({ data }: { data: WebsiteEditorData }) {
         city: contact.city || null,
         copy,
       }),
-    });
-    setBusy(null);
+    })
+      .catch(() => null)
+      .finally(() => setBusy(null));
+    if (!res) {
+      setError(NETWORK_ERROR_TEXT);
+      return;
+    }
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as { error?: string };
       setError(ERROR_LABEL[body.error ?? 'internal_error'] ?? ERROR_LABEL.internal_error);
@@ -86,8 +92,13 @@ export function WebsiteEditorCard({ data }: { data: WebsiteEditorData }) {
   async function publish() {
     setBusy('publish');
     setError(null);
-    const res = await fetch(`/api/portal/website/${data.clientProductId}/publish`, { method: 'POST' });
-    setBusy(null);
+    const res = await fetch(`/api/portal/website/${data.clientProductId}/publish`, { method: 'POST' })
+      .catch(() => null)
+      .finally(() => setBusy(null));
+    if (!res) {
+      setError(NETWORK_ERROR_TEXT);
+      return;
+    }
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as { error?: string };
       setError(ERROR_LABEL[body.error ?? 'internal_error'] ?? ERROR_LABEL.internal_error);
@@ -152,6 +163,7 @@ export function WebsiteEditorCard({ data }: { data: WebsiteEditorData }) {
               className="input"
               value={service.name}
               maxLength={80}
+              aria-label={`Servicio ${index + 1}: nombre`}
               placeholder="Nombre"
               onChange={(e) =>
                 edit(
@@ -164,6 +176,7 @@ export function WebsiteEditorCard({ data }: { data: WebsiteEditorData }) {
               className="input"
               value={service.description}
               maxLength={300}
+              aria-label={`Servicio ${index + 1}: descripción`}
               placeholder="Una frase"
               onChange={(e) =>
                 edit(

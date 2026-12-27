@@ -3,6 +3,7 @@ import type { GoogleAnalyticsConnection } from '@prisma/client';
 import { prisma } from './prisma';
 import { getValidAccessToken } from './google-analytics';
 import { logError } from './observability';
+import { fetchApi } from './outbound-fetch';
 
 // =============================================================================
 // SEO con IA — pulls daily site-wide GA4 performance (users/sessions)
@@ -89,7 +90,7 @@ export async function syncAnalyticsForConnection(
   const startDate = new Date(endDate.getTime() - SYNC_WINDOW_DAYS * 24 * 60 * 60_000);
 
   try {
-    const res = await fetch(RUN_REPORT_URL(connection.propertyId), {
+    const res = await fetchApi(RUN_REPORT_URL(connection.propertyId), {
       method: 'POST',
       headers: { authorization: `Bearer ${accessToken}`, 'content-type': 'application/json' },
       body: JSON.stringify({

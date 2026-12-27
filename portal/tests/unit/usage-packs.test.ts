@@ -50,7 +50,7 @@ vi.mock('@/lib/stripe', () => ({
   isStripeConfigured: async () => true,
   getStripe: async () => ({ checkout: { sessions: { create: (...a: unknown[]) => mockState.sessionsCreate(...a) } } }),
 }));
-vi.mock('@/lib/stripe-billing', () => ({ ensureCustomerForTenant: (...a: unknown[]) => mockState.ensureCustomer(...a) }));
+vi.mock('@/lib/stripe-billing', () => ({ ensureCustomerForClient: (...a: unknown[]) => mockState.ensureCustomer(...a) }));
 vi.mock('@/lib/client-product-access', () => ({
   resolveContractedInstance: (...a: unknown[]) => mockState.resolveContractedInstance(...a),
 }));

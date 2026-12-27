@@ -24,6 +24,7 @@
 import 'server-only';
 import type { PrismaClient } from '@prisma/client';
 import { notifyFromAddress } from './email-sender';
+import { portalBaseUrl } from './portal-base-url';
 
 // =============================================================================
 // 04/10/2026 — «ya se mandó hoy» para los resúmenes al operador que no son de
@@ -106,7 +107,9 @@ export type NotificationKind =
   // 26/11/2026 — la baja automática de los datos de un cliente se ha parado
   // en algo que el cron no resuelve solo (lib/client-data-exit-auto.ts).
   | 'client-data-exit'
-  | 'email-undelivered';
+  | 'email-undelivered'
+  // 26/12/2026 — una tarea automática ha fallado (lib/cron-alerts.ts).
+  | 'cron-failed';
 
 export const ALLOWED_KINDS: ReadonlySet<NotificationKind> = new Set([
   'stuck',
@@ -124,6 +127,7 @@ export const ALLOWED_KINDS: ReadonlySet<NotificationKind> = new Set([
   'chat-retention-short',
   'client-data-exit',
   'email-undelivered',
+  'cron-failed',
 ]);
 
 // Severity → NotificationKind. Used by review-overdue/fire so the route
@@ -261,7 +265,7 @@ export interface ReviewOverdueContext {
   portalUrl?: string;
 }
 
-const PORTAL_BASE_URL = process.env.NEXT_PUBLIC_PORTAL_URL ?? 'https://portal.kairikos.com';
+const PORTAL_BASE_URL = portalBaseUrl();
 
 function escapeHtml(value: string): string {
   return value
@@ -293,6 +297,10 @@ function renderShell(title: string, bodyHtml: string): string {
   </body>
 </html>`;
 }
+
+/** El mismo marco y el mismo escapado, para los avisos que se escriben fuera de
+ *  este archivo (cron-alerts.ts). */
+export { renderShell as operatorEmailShell, escapeHtml as escapeOperatorHtml };
 
 // ----- stuck ----------------------------------------------------------------
 

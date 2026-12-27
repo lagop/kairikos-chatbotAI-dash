@@ -1,8 +1,6 @@
-import { NextResponse, type NextRequest } from 'next/server';
-import { prisma, isDatabaseConfigured } from '@/lib/prisma';
+import { prisma } from '@/lib/prisma';
 import { sendApprovedCampaign } from '@/lib/recovery-campaigns';
-import { logError } from '@/lib/observability';
-import { isAuthorizedCronRequest } from '@/lib/cron-auth';
+import { cronRoute } from '@/lib/cron-route';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -31,14 +29,7 @@ export const runtime = 'nodejs';
  *  hasta 200 mensajes, y el scheduler tiene presupuesto de petición. */
 const MAX_CAMPAIGNS_PER_TICK = 3;
 
-export async function GET(req: NextRequest) {
-  if (!isAuthorizedCronRequest(req)) {
-    return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
-  }
-  if (!isDatabaseConfigured) {
-    return NextResponse.json({ error: 'service_unavailable' }, { status: 503 });
-  }
-
+export const GET = cronRoute('recovery-tick', async (cron) => {
   const campaigns = await prisma.recoveryCampaign.findMany({
     where: { status: 'approved' },
     orderBy: { approvedAt: 'asc' },
@@ -59,9 +50,9 @@ export async function GET(req: NextRequest) {
       failed += result.failed;
       excludedLate += result.excludedLate;
     } catch (err) {
-      logError('cron.recovery_tick_failed', err, { campaignId: campaign.id }, 'warn');
+      cron.fail(`campaign ${campaign.id}`, err);
     }
   }
 
-  return NextResponse.json({ campaigns: campaigns.length, sent, failed, excludedLate });
-}
+  return { campaigns: campaigns.length, sent, failed, excludedLate };
+});

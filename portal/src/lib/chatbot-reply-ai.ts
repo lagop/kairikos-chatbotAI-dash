@@ -5,6 +5,7 @@ import { isWithinBusinessHours, type BusinessHours, type DayKey, type Interval }
 import type { BotConfig } from './chatbot-config';
 import type { KnowledgeSnippet } from './chatbot-knowledge';
 import { resolveActiveAnthropicCredentials } from './anthropic-credentials';
+import { fetchAi } from './outbound-fetch';
 
 // =============================================================================
 // Fase 1.2 — el motor conversacional del chatbot.
@@ -617,7 +618,7 @@ export async function generateBotReply(input: GenerateBotReplyInput): Promise<Ge
   ];
 
   try {
-    const res = await fetch(`${baseUrl}/v1/messages`, {
+    const res = await fetchAi(`${baseUrl}/v1/messages`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',

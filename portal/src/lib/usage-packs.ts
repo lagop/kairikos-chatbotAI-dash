@@ -2,7 +2,7 @@ import 'server-only';
 import type Stripe from 'stripe';
 import { prisma } from './prisma';
 import { getStripe, isStripeConfigured } from './stripe';
-import { ensureCustomerForTenant } from './stripe-billing';
+import { ensureCustomerForClient } from './stripe-billing';
 import { resolveContractedInstance } from './client-product-access';
 import { portalBaseUrl } from './portal-base-url';
 import { logError } from './observability';
@@ -75,7 +75,7 @@ export async function createUsagePackCheckout(params: {
 
   const client = await prisma.chatbotClient.findUnique({ where: { id: params.clientId }, select: { tenantId: true } });
   if (!client?.tenantId) return { ok: false, error: 'client_has_no_tenant' };
-  const customerId = await ensureCustomerForTenant(client.tenantId);
+  const customerId = await ensureCustomerForClient(params.clientId);
   if (!customerId) return { ok: false, error: 'stripe_customer_create_failed' };
 
   const purchase = await prisma.usagePackPurchase.create({
@@ -135,10 +135,8 @@ export async function createUsagePackCheckout(params: {
  * repetido encuentra la compra ya abonada y no suma nada.
  *
  * Solo con payment_status 'paid'. Los packs se pagan con tarjeta en el acto;
- * un medio de pago diferido llegaría como 'unpaid' y no se abona hasta que
- * Stripe confirme (limitación conocida: hoy no se escucha
- * checkout.session.async_payment_succeeded, porque la cuenta solo cobra con
- * tarjeta).
+ * un medio de pago diferido llega como 'unpaid' y se abona cuando Stripe manda
+ * checkout.session.async_payment_succeeded (stripe-webhook.ts).
  */
 export async function creditUsagePackFromCheckout(session: Stripe.Checkout.Session): Promise<void> {
   const purchaseId = (session.metadata?.kairikos_usage_pack_purchase_id ?? null) as string | null;

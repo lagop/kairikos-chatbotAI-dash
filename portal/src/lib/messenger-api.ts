@@ -1,6 +1,7 @@
 import 'server-only';
 import { graphUrl } from './meta-business';
 import { logError } from './observability';
+import { fetchApi } from './outbound-fetch';
 
 // =============================================================================
 // Canales — activación real de Messenger. Mismo espíritu que
@@ -30,7 +31,7 @@ async function callGraphApi<T>(
   try {
     const url = new URL(graphUrl(path));
     url.searchParams.set('access_token', accessToken);
-    const res = await fetch(url.toString(), {
+    const res = await fetchApi(url.toString(), {
       method,
       headers: body ? { 'content-type': 'application/json' } : undefined,
       body: body ? JSON.stringify(body) : undefined,

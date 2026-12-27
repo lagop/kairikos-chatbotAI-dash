@@ -7,6 +7,7 @@ import { PremiumQuoteActions } from '@/components/admin/PremiumQuoteActions';
 import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { getSession } from '@/lib/session';
 import { round50, type QuoterEstimate } from '@/lib/premium-quoter-engine';
+import { adminLoginPathFor } from '@/lib/login-return';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,7 +28,7 @@ export default async function AdminPremiumQuotePage({ params }: { params: Promis
   const session = await getSession();
   const { id } = await params;
   if (!session.isOperator) {
-    redirect(`/portal/login?next=/admin/portal/presupuestos-premium/${id}`);
+    redirect(adminLoginPathFor(`/admin/portal/presupuestos-premium/${id}`));
   }
   if (!isDatabaseConfigured || !z.string().uuid().safeParse(id).success) notFound();
   const row = await prisma.premiumQuoteRequest.findUnique({ where: { id } });

@@ -10,6 +10,7 @@ import {
 import { RECORDING_RETENTION_DAYS } from './recall-retention';
 import { reviewRecipientKey, reviewRequestedAtByNumber } from './recall-reviews';
 import { readText } from './personal-text-crypto';
+import { NOTIFY_SENDING } from './recall-messaging';
 
 // =============================================================================
 // WP-XX — what a 'recall' client sees when they choose to log in.
@@ -344,6 +345,8 @@ export async function loadRecallClientView(
     history: buildHistory(historyRows, localMonth, metrics),
     calls: callRows.map((call) => ({
       ...call,
+      // 'sending' dura lo que tarda un envío: para el cliente es «pendiente».
+      callerNotifyChannel: call.callerNotifyChannel === NOTIFY_SENDING ? null : call.callerNotifyChannel,
       transcript: readText(call.transcript, 'CallEvent.transcript'),
       reviewRequestedAt:
         call.fromNumber && !call.withheld

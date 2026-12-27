@@ -7,6 +7,7 @@ import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { authenticateAdminRequest } from '@/lib/operator-session';
 import { requireTotpStepUp } from '@/lib/operator-totp-stepup';
 import { clientIpFromHeaders } from '@/lib/client-ip';
+import { clientAccessAuditData } from '@/lib/client-access-audit';
 import { hashPassword, InMemoryRateLimiter } from '@/lib/operator-crypto';
 
 const SetPasswordSchema = z.object({
@@ -64,10 +65,16 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
 
   const passwordHash = await hashPassword(password);
 
-  await prisma.user.update({
-    where: { id: clientUser.userId },
-    data: { passwordHash, passwordSetAt: new Date() },
-  });
+  // En la misma transacción: sin fila de auditoría no hay cambio de contraseña.
+  await prisma.$transaction([
+    prisma.user.update({
+      where: { id: clientUser.userId },
+      data: { passwordHash, passwordSetAt: new Date() },
+    }),
+    prisma.operatorAction.create({
+      data: clientAccessAuditData({ clientId, operatorId: auth.operatorId, action: 'password_set', loginEmail: normalizedEmail }),
+    }),
+  ]);
 
   return NextResponse.json({ ok: true });
 }

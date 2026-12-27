@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { withChatbot } from '@/lib/wizard-url';
+import { errorText, NETWORK_ERROR_TEXT } from '@/lib/error-text';
 
 // =============================================================================
 // Canales Fase 7 — sección "Resúmenes" de /portal/conversations: timeline
@@ -94,13 +95,13 @@ export function ConversationDigestsPanel({ digests, schedule, clientProductId = 
       });
       if (!res.ok) {
         const data = await res.json().catch(() => null);
-        setMessage({ kind: 'error', text: `No se pudo guardar. ${data?.error ?? res.statusText}` });
+        setMessage({ kind: 'error', text: `No se pudo guardar. ${errorText(data?.error)}` });
         return;
       }
       setMessage({ kind: 'success', text: 'Configuración guardada.' });
       router.refresh();
-    } catch (err) {
-      setMessage({ kind: 'error', text: `Error de red: ${err instanceof Error ? err.message : 'desconocido'}` });
+    } catch {
+      setMessage({ kind: 'error', text: NETWORK_ERROR_TEXT });
     } finally {
       setSaving(false);
     }

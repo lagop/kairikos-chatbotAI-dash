@@ -1,6 +1,7 @@
 import 'server-only';
 import type { PrismaClient } from '@prisma/client';
 import { logError } from './observability';
+import { fetchApi } from './outbound-fetch';
 
 // =============================================================================
 // WP-XX — 30-day recording retention.
@@ -38,7 +39,7 @@ export async function deleteTwilioRecording(
   auth: { accountSid: string; authToken: string },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
-    const res = await fetch(
+    const res = await fetchApi(
       `https://api.twilio.com/2010-04-01/Accounts/${auth.accountSid}/Recordings/${encodeURIComponent(recordingSid)}.json`,
       {
         method: 'DELETE',

@@ -23,6 +23,7 @@ import {
 import { getOperatorAlertRecipients } from './operator-alert-settings';
 import { CHATBOT_PRODUCT_CODE } from './wizard-catalog';
 import { mirrorChatbotStateToClientProduct } from './client-product-lifecycle';
+import { portalBaseUrl } from './portal-base-url';
 
 export const ALLOWED_MILESTONES: ReadonlySet<string> = new Set(['T+0', 'T+3', 'T+7', 'T+14']);
 
@@ -305,7 +306,7 @@ async function fireGoLiveReadyNotification(client: {
   const clientDisplayName = client.companyName ?? client.name;
   const subject = `[Kairikos] Cliente listo para go-live: ${clientDisplayName}`;
   const portalUrl =
-    process.env.NEXT_PUBLIC_PORTAL_URL ?? 'https://portal.kairikos.com';
+    portalBaseUrl();
   const text = [
     'Hola,',
     '',

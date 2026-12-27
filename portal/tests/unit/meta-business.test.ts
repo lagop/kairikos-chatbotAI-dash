@@ -140,7 +140,7 @@ describe('exchangeCodeForToken', () => {
     mockState.fetch.mockResolvedValue(jsonResponse({ access_token: 'short_lived_token', expires_in: 5400 }));
     const result = await exchangeCodeForToken('auth_code_1');
     expect(result).toEqual({ accessToken: 'short_lived_token', expiresIn: 5400 });
-    expect(mockState.fetch).toHaveBeenCalledWith(expect.stringContaining('code=auth_code_1'));
+    expect(mockState.fetch).toHaveBeenCalledWith(expect.stringContaining('code=auth_code_1'), expect.anything());
   });
 
   it('returns null on a non-ok response', async () => {
@@ -167,7 +167,7 @@ describe('exchangeForLongLivedToken', () => {
     mockState.fetch.mockResolvedValue(jsonResponse({ access_token: 'long_lived_token', expires_in: 5183944 }));
     const result = await exchangeForLongLivedToken('short_lived_token');
     expect(result).toEqual({ accessToken: 'long_lived_token', expiresIn: 5183944 });
-    expect(mockState.fetch).toHaveBeenCalledWith(expect.stringContaining('grant_type=fb_exchange_token'));
+    expect(mockState.fetch).toHaveBeenCalledWith(expect.stringContaining('grant_type=fb_exchange_token'), expect.anything());
   });
 
   it('returns null on failure', async () => {
@@ -214,7 +214,7 @@ describe('revokeMetaAccess', () => {
   it('returns true on a successful DELETE', async () => {
     mockState.fetch.mockResolvedValue(jsonResponse({ success: true }));
     await expect(revokeMetaAccess('token')).resolves.toBe(true);
-    expect(mockState.fetch).toHaveBeenCalledWith(expect.stringContaining('/me/permissions'), { method: 'DELETE' });
+    expect(mockState.fetch).toHaveBeenCalledWith(expect.stringContaining('/me/permissions'), expect.objectContaining({ method: 'DELETE' }));
   });
 
   it('returns false (not throws) on failure', async () => {

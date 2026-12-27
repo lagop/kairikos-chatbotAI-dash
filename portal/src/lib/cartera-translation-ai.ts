@@ -1,5 +1,6 @@
 import 'server-only';
 import { resolveActiveAnthropicCredentials } from './anthropic-credentials';
+import { fetchLong } from './outbound-fetch';
 
 // =============================================================================
 // Cartera — «Traducir con IA» (decisión B del 19/11/2026, docs/fase1-cartera.md).
@@ -132,7 +133,7 @@ export async function translateHomeTexts(input: TranslationInput): Promise<Trans
   const model = process.env.ANTHROPIC_CARTERA_TRANSLATION_MODEL || resolved.model || DEFAULT_MODEL;
   const haiku = model.includes('haiku');
   try {
-    const res = await fetch(`${resolved.baseUrl}/v1/messages`, {
+    const res = await fetchLong(`${resolved.baseUrl}/v1/messages`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-api-key': resolved.apiKey, 'anthropic-version': ANTHROPIC_VERSION },
       body: JSON.stringify({

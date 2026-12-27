@@ -116,7 +116,8 @@ export function AssistantPanel() {
           placeholder="Pregúntame por tus presupuestos, llamadas o revisiones"
           className="input flex-1 min-w-0"
           disabled={busy}
-          data-testid="assistant-input"
+          aria-label="Tu pregunta al asistente"
+                data-testid="assistant-input"
           // Un asistente de negocio no necesita que el móvil le corrija
           // "García" ni le ponga mayúscula a "presupuestos".
           autoComplete="off"

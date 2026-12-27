@@ -11,6 +11,7 @@ import type {
   TelephonyProvider,
   TelephonyResult,
 } from './types';
+import { fetchApi, requestMayHaveArrived } from '../outbound-fetch';
 
 // =============================================================================
 // WP-XX — Twilio implementation of TelephonyProvider.
@@ -84,7 +85,7 @@ async function twilioRequest<T>(
 
   const url = `${API_BASE}/Accounts/${accountSid}${path}`;
   try {
-    const res = await fetch(url, {
+    const res = await fetchApi(url, {
       method,
       headers: {
         Authorization: authHeader(accountSid, authToken),
@@ -107,7 +108,11 @@ async function twilioRequest<T>(
     return { ok: true, data: json as T };
   } catch (err) {
     logError('telephony.twilio.request_failed', err, { path, method }, 'warn');
-    return { ok: false, error: err instanceof Error ? err.message : 'unknown error' };
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'unknown error',
+      ...(requestMayHaveArrived(err) ? { maybeSent: true as const } : {}),
+    };
   }
 }
 
@@ -231,7 +236,10 @@ export const twilioProvider: TelephonyProvider = {
       Body: opts.body,
     });
     if (!result.ok) return result;
-    if (!result.data.sid) return { ok: false, error: 'twilio_response_missing_message_sid' };
+    if (!result.data?.sid) {
+      // Twilio contestó 2xx: el SMS está aceptado aunque no sepamos su sid.
+      return { ok: false, error: 'twilio_response_missing_message_sid', maybeSent: true };
+    }
     return { ok: true, data: { providerSid: result.data.sid } };
   },
 };

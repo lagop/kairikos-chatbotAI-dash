@@ -158,7 +158,8 @@ export function GbpManagedCard(props: GbpManagedCardProps) {
             value={text}
             onChange={(e) => setText(e.target.value)}
             maxLength={1500}
-            data-testid="gbp-managed-draft-text"
+            aria-label="Texto de la publicación"
+                data-testid="gbp-managed-draft-text"
           />
           <div className="flex flex-wrap gap-2">
             <button

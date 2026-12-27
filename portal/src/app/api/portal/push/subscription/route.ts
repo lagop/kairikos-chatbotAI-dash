@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { getSession } from '@/lib/session';
 import { resolveClientFromSession } from '@/lib/portal-session';
-import { isPushConfigured, vapidPublicKey } from '@/lib/push-notifications';
+import { isAllowedPushEndpoint, isPushConfigured, MAX_PUSH_DEVICES_PER_CLIENT, vapidPublicKey } from '@/lib/push-notifications';
 import { logError } from '@/lib/observability';
 
 export const dynamic = 'force-dynamic';
@@ -20,10 +20,10 @@ export const runtime = 'nodejs';
 // suscripción guardada con un clientId ajeno haría que los avisos de las
 // llamadas de otro negocio aparecieran en este móvil.
 //
-// EL ENDPOINT SE VALIDA COMO HTTPS. Es una URL que luego el servidor va a
-// llamar con un POST; aceptar cualquier cadena convertiría esta ruta en un
-// modo de hacer que el portal golpee direcciones arbitrarias (incluidas
-// internas). Todos los servicios push reales son https.
+// EL ENDPOINT TIENE QUE SER DE UN SERVICIO PUSH CONOCIDO. Es una URL que luego
+// el servidor va a llamar con un POST; aceptar cualquiera convertiría esta ruta
+// en un modo de hacer que el portal golpee direcciones arbitrarias (incluidas
+// internas). La lista está en lib/push-notifications.ts.
 // =============================================================================
 
 const SubscribeSchema = z.object({
@@ -31,7 +31,7 @@ const SubscribeSchema = z.object({
     .string()
     .url()
     .max(2000)
-    .refine((u) => u.startsWith('https://'), { message: 'endpoint_must_be_https' }),
+    .refine(isAllowedPushEndpoint, { message: 'endpoint_not_allowed' }),
   keys: z.object({
     p256dh: z.string().min(1).max(300),
     auth: z.string().min(1).max(100),
@@ -94,6 +94,21 @@ export async function POST(req: NextRequest) {
         auth: body.data.keys.auth,
       },
     });
+
+    // Pasado el tope se quitan los más antiguos en vez de rechazar el nuevo: el
+    // navegador rota el endpoint, y las filas viejas suelen ser de aparatos que
+    // ya no están. A quien activa los avisos de verdad no le falla nunca.
+    const extra = await prisma.pushSubscription.findMany({
+      where: { clientId: ctx.clientId, endpoint: { not: body.data.endpoint } },
+      orderBy: { updatedAt: 'desc' },
+      skip: MAX_PUSH_DEVICES_PER_CLIENT - 1,
+      select: { id: true },
+    });
+    if (extra.length > 0) {
+      await prisma.pushSubscription.deleteMany({
+        where: { clientId: ctx.clientId, id: { in: extra.map((s) => s.id) } },
+      });
+    }
     return NextResponse.json({ ok: true });
   } catch (err) {
     logError('push.subscribe_failed', err, { clientId: ctx.clientId }, 'warn');

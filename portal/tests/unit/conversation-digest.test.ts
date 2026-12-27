@@ -182,17 +182,39 @@ describe('generateDigestForSchedule', () => {
     );
   });
 
-  it('falls back to a degraded summaryText and logs a warning when the AI call fails, but still persists the digest', async () => {
-    mockState.conversationFindMany.mockResolvedValueOnce([{ startedAt: new Date(), outcome: 'resolved', duration: 60, transcript: null }]);
-    mockState.generateConversationDigest.mockResolvedValueOnce({ ok: false, error: 'anthropic_api_error:500:' });
-    const result = await generateDigestForSchedule(baseSchedule({ lastGeneratedAt: null }), new Date('2026-08-19T10:00:00Z'));
-    expect(result).toEqual({ generated: true });
-    expect(mockState.digestCreate).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ highlights: [] }) }),
-    );
-    const [, data] = [null, mockState.digestCreate.mock.calls[0][0].data];
-    expect(data.summaryText).toMatch(/no se pudo generar/i);
-    expect(mockState.logError).toHaveBeenCalled();
+  describe('cuando falla la IA', () => {
+    const at = (time: string) => new Date(`2026-08-19T${time}:00Z`);
+    const CONVERSATION = { startedAt: new Date(), outcome: 'escalated', duration: 60, transcript: null };
+
+    it('no escribe al cliente ni mueve el cursor: lo reintenta a los quince minutos', async () => {
+      mockState.conversationFindMany.mockResolvedValue([CONVERSATION]);
+      mockState.generateConversationDigest.mockResolvedValueOnce({ ok: false, error: 'anthropic_api_error:529:' });
+      const schedule = baseSchedule({ id: 'reintenta' });
+
+      await expect(generateDigestForSchedule(schedule, at('10:00'))).resolves.toEqual({ generated: false, reason: 'ai_retry_later' });
+      await expect(generateDigestForSchedule(schedule, at('10:05'))).resolves.toEqual({ generated: false, reason: 'ai_retry_later' });
+      expect(mockState.generateConversationDigest).toHaveBeenCalledTimes(1);
+      expect(mockState.digestCreate).not.toHaveBeenCalled();
+      expect(mockState.scheduleUpdate).not.toHaveBeenCalled();
+      expect(mockState.sendConversationDigestEmail).not.toHaveBeenCalled();
+
+      await expect(generateDigestForSchedule(schedule, at('10:15'))).resolves.toEqual({ generated: true });
+      expect(mockState.digestCreate.mock.calls[0][0].data.summaryText).toBe('Resumen IA');
+    });
+
+    it('al tercer fallo deja de insistir y manda los recuentos, sin decir que no hay nada que atender', async () => {
+      mockState.conversationFindMany.mockResolvedValue([CONVERSATION]);
+      mockState.generateConversationDigest.mockResolvedValue({ ok: false, error: 'x' });
+      const schedule = baseSchedule({ id: 'agotado' });
+      await generateDigestForSchedule(schedule, at('10:00'));
+      await generateDigestForSchedule(schedule, at('10:15'));
+      await expect(generateDigestForSchedule(schedule, at('10:30'))).resolves.toEqual({ generated: true });
+
+      expect(mockState.scheduleUpdate).toHaveBeenCalledTimes(1);
+      expect(mockState.sendConversationDigestEmail).toHaveBeenCalledWith(
+        expect.objectContaining({ escalatedCount: 1, highlights: ['Derivadas a una persona: 1. Míralas en el portal.'] }),
+      );
+    });
   });
 
   it('falls back to a degraded summaryText without logging an error when the AI is simply unconfigured', async () => {

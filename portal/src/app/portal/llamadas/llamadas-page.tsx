@@ -29,7 +29,7 @@ export const metadata: Metadata = {
   // No ' · Portal Kairikos' suffix: the root layout's metadata
   // template already appends it, and repeating it renders the name
   // twice in the tab.
-  title: 'Llamadas recuperadas',
+  title: 'Llamadas perdidas',
   robots: { index: false, follow: false },
 };
 
@@ -263,7 +263,7 @@ export async function LlamadasPageBody({
     return (
       <div className="space-y-6">
         <header className="space-y-1">
-          <h1 className="text-2xl font-semibold">Llamadas recuperadas</h1>
+          <h1 className="text-2xl font-semibold">Llamadas perdidas</h1>
           <p className="text-sm text-kairikos-muted">Elige la línea que quieres ver.</p>
         </header>
         <ul className="space-y-2">
@@ -295,7 +295,7 @@ export async function LlamadasPageBody({
     if (isDatabaseConfigured && resolved.source === 'database') {
       const [products, pendingRow] = await Promise.all([
         prisma.product.findMany({
-          where: { code: 'recall', isActive: true },
+          where: { code: 'recall', isActive: true, selfServeEligible: true },
           orderBy: { priceCents: 'asc' },
           select: { id: true, tier: true, priceCents: true, setupFeeCents: true, currency: true, stripeAnnualPriceId: true },
         }),
@@ -320,7 +320,7 @@ export async function LlamadasPageBody({
 
     return (
       <div className="space-y-6">
-        <PageHeading eyebrow="Portal" title="Llamadas recuperadas" />
+        <PageHeading eyebrow="Portal" title="Llamadas perdidas" />
         <ProductPitch
           tagline="Cada llamada que no coges es un cliente que llama al siguiente de la lista."
           features={[
@@ -343,12 +343,10 @@ export async function LlamadasPageBody({
               <SelfServeProductCard code="recall" label="Llamadas perdidas" status="available" tiers={tiers} />
             )
           ) : (
-            // No active catalogue row. The three "recall" tiers are
-            // isActive: true (a deliberate business call — sell before
-            // Coexistence is verified against a real Meta app, made
-            // explicit in prisma/seed.ts) so this branch is now a
-            // genuine configuration gap (seed not run, or the row
-            // toggled off) rather than an expected state.
+            // Sin escalones que se puedan comprar solos: `selfServeEligible`
+            // sigue en falso (el lanzamiento está pendiente de Meta). Hasta el
+            // 26/12/2026 aquí solo se miraba isActive y salía un «Contratar»
+            // que el checkout rechazaba.
             <EmptyState
               title="Habla con nosotros"
               description="Todavía no se puede contratar solo desde el portal. Escríbenos y lo dejamos montado."
@@ -393,7 +391,7 @@ export async function LlamadasPageBody({
     };
     return (
       <div className="space-y-6">
-        <PageHeading eyebrow="Portal" title="Llamadas recuperadas" />
+        <PageHeading eyebrow="Portal" title="Llamadas perdidas" />
         <div className="card p-5" data-testid="recall-client-onboarding" data-status={view.status}>
           <h2 className="text-base font-semibold">{copy.title}</h2>
           <p className="mt-2 text-sm text-kairikos-muted">{copy.description}</p>
@@ -432,7 +430,7 @@ export async function LlamadasPageBody({
     <div className="space-y-6">
       <PageHeading
         eyebrow="Portal"
-        title="Llamadas recuperadas"
+        title="Llamadas perdidas"
         description="Todo esto también te llega por WhatsApp. Esta página es solo para consultarlo cuando quieras."
       />
 

@@ -4,6 +4,7 @@ import { signIn } from 'next-auth/react';
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useId, useState } from 'react';
 import { continueToPurchase } from '@/components/public/continue-to-purchase';
+import { NETWORK_ERROR_TEXT } from '@/lib/error-text';
 
 // Revisión de seguridad del 22/09/2026 — verificar antes de pagar. Para un
 // alta de autoservicio, confirmar el email es lo que DESBLOQUEA la cuenta
@@ -147,8 +148,8 @@ function ContinueAfterVerify({
         return;
       }
       window.location.href = next.redirectTo;
-    } catch (err) {
-      setError(`Error de red: ${err instanceof Error ? err.message : 'desconocido'}`);
+    } catch {
+      setError(NETWORK_ERROR_TEXT);
       setBusy(false);
     }
   }

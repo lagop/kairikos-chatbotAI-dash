@@ -26,6 +26,7 @@ import { ProductAssignment, type AssignableProduct, type ClientProductRow } from
 import { VILLAS_PRODUCT_CODE } from '@/lib/villas/rental';
 import { CARTERA_PRODUCT_CODE } from '@/lib/cartera/site';
 import { WebQuoteEditor, type WebQuoteData, type WebQuoteInvoiceData } from '@/components/admin/WebQuoteEditor';
+import { StepUpDownloadLink } from '@/components/admin/StepUpDownloadLink';
 import { CustomCarePanel, type CustomCarePanelData } from '@/components/admin/CustomCarePanel';
 import { getWebCareState } from '@/lib/web-care';
 import { WebResultsTrackingPanel, type WebResultsTrackingData } from '@/components/admin/WebResultsTrackingPanel';
@@ -65,6 +66,7 @@ import { parseCallerLanguages, type CallerLanguage } from '@/lib/recall-caller-l
 import { resolvePortalChatbot, type PortalChatbotSelection } from '@/lib/portal-chatbot';
 import { ChatbotPicker } from '@/components/portal/ChatbotPicker';
 import { readText } from '@/lib/personal-text-crypto';
+import { adminLoginPathFor } from '@/lib/login-return';
 
 export const dynamic = 'force-dynamic';
 
@@ -225,7 +227,7 @@ export default async function AdminClientDetailPage(props: PageProps) {
   const params = await props.params;
   const session = await getSession();
   if (!session.isOperator) {
-    redirect(`/portal/login?next=/admin/portal/${encodeURIComponent(params.clientId)}`);
+    redirect(adminLoginPathFor(`/admin/portal/${encodeURIComponent(params.clientId)}`));
   }
   const tab = (searchParams.tab ?? 'overview').toLowerCase() === 'flow' ? 'flow' : 'overview';
 
@@ -1212,7 +1214,7 @@ export default async function AdminClientDetailPage(props: PageProps) {
         <>
           {productCode === CHATBOT_PRODUCT_CODE ? (
             <section className="card" aria-label="Estado del chatbot del cliente">
-              <header className="mb-4 flex items-center justify-between">
+              <header className="mb-4 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-lg font-semibold">Estado del chatbot</h2>
                 <span className={status === 'live' ? 'pill-success' : 'pill-warning'}>
                   {status === 'live' ? 'En producción' : 'En curso'}
@@ -1235,21 +1237,17 @@ export default async function AdminClientDetailPage(props: PageProps) {
               {resolvedClientId ? (
                 <p className="mt-4 text-sm text-kairikos-muted" data-testid="admin-conversations-export">
                   Exportar todas las conversaciones (datos personales):{' '}
-                  <a
+                  <StepUpDownloadLink
                     href={`/api/admin/portal/conversations/export?clientId=${encodeURIComponent(resolvedClientId)}&formato=csv`}
-                    download
-                    className="text-kairikos-accent2 hover:underline"
-                  >
-                    CSV
-                  </a>
+                    fileName="conversaciones.csv"
+                    label="CSV"
+                  />
                   {' · '}
-                  <a
+                  <StepUpDownloadLink
                     href={`/api/admin/portal/conversations/export?clientId=${encodeURIComponent(resolvedClientId)}&formato=json`}
-                    download
-                    className="text-kairikos-accent2 hover:underline"
-                  >
-                    JSON
-                  </a>
+                    fileName="conversaciones.json"
+                    label="JSON"
+                  />
                 </p>
               ) : null}
             </section>
@@ -1321,7 +1319,7 @@ export default async function AdminClientDetailPage(props: PageProps) {
 
           {productCode === 'recall' ? (
             <section className="card" aria-label="Recuperación de llamadas" data-testid="client-recall-section">
-              <header className="mb-4 flex items-center justify-between">
+              <header className="mb-4 flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-lg font-semibold">Recuperación de llamadas</h2>
                   <p className="mt-1 text-xs text-kairikos-muted">
@@ -1342,21 +1340,17 @@ export default async function AdminClientDetailPage(props: PageProps) {
               {recall ? (
                 <p className="mt-4 text-sm text-kairikos-muted" data-testid="admin-recall-export">
                   Exportar todas las llamadas de esta línea (datos personales):{' '}
-                  <a
+                  <StepUpDownloadLink
                     href={`/api/admin/portal/recall/${recall.subscriptionId}/export?formato=csv`}
-                    download
-                    className="text-kairikos-accent2 hover:underline"
-                  >
-                    CSV
-                  </a>
+                    fileName="llamadas.csv"
+                    label="CSV"
+                  />
                   {' · '}
-                  <a
+                  <StepUpDownloadLink
                     href={`/api/admin/portal/recall/${recall.subscriptionId}/export?formato=json`}
-                    download
-                    className="text-kairikos-accent2 hover:underline"
-                  >
-                    JSON
-                  </a>
+                    fileName="llamadas.json"
+                    label="JSON"
+                  />
                 </p>
               ) : null}
               {recall ? (
@@ -1439,9 +1433,9 @@ export default async function AdminClientDetailPage(props: PageProps) {
           ) : null}
 
           <section className="card" aria-label="Onboarding del cliente">
-            <header className="mb-4 flex items-center justify-between">
+            <header className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-lg font-semibold">Onboarding · {PRODUCT_CATALOGS[productCode]?.label ?? productCode}</h2>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {getProductCatalog(productCode).stepKeys.length > 0 ? (
                   <Link
                     href={`/admin/portal/${params.clientId}/wizard?product=${productCode}`}
@@ -1474,7 +1468,7 @@ export default async function AdminClientDetailPage(props: PageProps) {
 
           {latestIntake ? (
             <section className="card" aria-label="Formulario inicial del cliente" data-testid="client-intake-section">
-              <header className="mb-4 flex items-center justify-between">
+              <header className="mb-4 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-lg font-semibold">Formulario inicial (intake)</h2>
                 <span className="text-xs text-kairikos-muted">
                   Enviado el {DATE_FORMAT.format(new Date(latestIntake.createdAt))}
@@ -1510,7 +1504,7 @@ export default async function AdminClientDetailPage(props: PageProps) {
             aria-label="Historial de actividad del flujo"
             data-testid="flow-history-section"
           >
-            <header className="mb-4 flex items-center justify-between">
+            <header className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-lg font-semibold">Historial del flujo</h2>
               <Link
                 href={`/admin/portal/flows${n8nExecutions.some((e) => e.status === 'failed') ? '?filter=failed' : ''}`}
@@ -1527,7 +1521,7 @@ export default async function AdminClientDetailPage(props: PageProps) {
             aria-label="Ejecuciones de n8n para este cliente"
             data-testid="flow-n8n-section"
           >
-            <header className="mb-4 flex items-center justify-between">
+            <header className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-lg font-semibold">Ejecuciones de n8n</h2>
               <span className="text-sm text-kairikos-muted">
                 {n8nExecutions.length} ejecución{n8nExecutions.length === 1 ? '' : 'es'} registrada{n8nExecutions.length === 1 ? '' : 's'}

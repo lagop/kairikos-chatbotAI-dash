@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { downsample, encodeWav, GREETING_SAMPLE_RATE } from '@/lib/wav-audio';
+import { NETWORK_ERROR_TEXT } from '@/lib/error-text';
 
 // =============================================================================
 // WhatsApp del dueño + locución de la línea de recados. Ver
@@ -101,8 +102,8 @@ export function RecallOwnerSettingsCard({
             : '';
       setOwnerMsg({ kind: 'ok', text: `Guardado.${extra}` });
       router.refresh();
-    } catch (err) {
-      setOwnerMsg({ kind: 'error', text: `Error de red: ${err instanceof Error ? err.message : 'desconocido'}` });
+    } catch {
+      setOwnerMsg({ kind: 'error', text: NETWORK_ERROR_TEXT });
     } finally {
       setOwnerBusy(false);
     }
@@ -232,8 +233,8 @@ export function RecallOwnerSettingsCard({
             : 'Locución guardada. Sonará en cuanto el servicio esté activo.',
       });
       router.refresh();
-    } catch (err) {
-      setGreetingMsg({ kind: 'error', text: `Error de red: ${err instanceof Error ? err.message : 'desconocido'}` });
+    } catch {
+      setGreetingMsg({ kind: 'error', text: NETWORK_ERROR_TEXT });
     } finally {
       setGreetingBusy(false);
     }

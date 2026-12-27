@@ -71,11 +71,10 @@ vi.mock('@/lib/prisma', () => ({
   },
 }));
 
-vi.mock('@/lib/review-request-campaign', () => ({
+vi.mock('@/lib/review-request-campaign', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/review-request-campaign')>()),
   createCampaignWithRequests: (...args: unknown[]) => mockState.createCampaignWithRequests(...args),
   retryFailedRequests: (...args: unknown[]) => mockState.retryFailedRequests(...args),
-  isConsentBasis: (value: string) => ['customer_relationship', 'explicit_consent'].includes(value),
-  MAX_RECIPIENTS_PER_CAMPAIGN: 200,
 }));
 
 const RESOLVED = { clientId: 'client_1', email: 'a@b.com', source: 'database' as const };
@@ -100,6 +99,48 @@ beforeEach(() => {
 function makeRequest(body: unknown) {
   return { json: async () => body } as unknown as NextRequest;
 }
+
+// 26/12/2026 — pausar y reintentar pasan por la misma puerta que crear.
+describe('sin el producto contratado', () => {
+  const params = { params: Promise.resolve({ id: 'campaign_1' }) };
+
+  it('PATCH y retry-failed contestan 403 aunque la campaña sea suya', async () => {
+    mockState.isProductContracted.mockResolvedValue(false);
+    mockState.campaignFindUnique.mockResolvedValue({ id: 'campaign_1', clientId: 'client_1' });
+    const { PATCH } = await import('@/app/api/portal/google-business/campaigns/[id]/route');
+    const { POST } = await import('@/app/api/portal/google-business/campaigns/[id]/retry-failed/route');
+    expect((await PATCH(makeRequest({ status: 'paused' }), params)).status).toBe(403);
+    expect((await POST(makeRequest(null), params)).status).toBe(403);
+    expect(mockState.campaignUpdate).not.toHaveBeenCalled();
+    expect(mockState.retryFailedRequests).not.toHaveBeenCalled();
+  });
+});
+
+describe('errores de campaña en español', () => {
+  const post = async (body: unknown) => {
+    const { POST } = await import('@/app/api/portal/google-business/campaigns/route');
+    const res = await POST(makeRequest(body));
+    return { status: res.status, body: await res.json() };
+  };
+
+  it('dice en qué línea está el nombre con enlace', async () => {
+    const { status, body } = await post({
+      name: 'Test',
+      consentBasis: 'customer_relationship',
+      recipients: [{ email: 'a@example.com' }, { email: 'b@example.com', name: 'premio en timo.com' }],
+    });
+    expect(status).toBe(400);
+    expect(body.detail).toBe('Línea 2: los nombres no pueden llevar enlaces.');
+    expect(mockState.createCampaignWithRequests).not.toHaveBeenCalled();
+  });
+
+  it('el tope del día es un 429 con lo que queda', async () => {
+    mockState.createCampaignWithRequests.mockResolvedValue({ ok: false, error: 'daily_limit', limit: 200, remaining: 3 });
+    const { status, body } = await post({ name: 'Test', consentBasis: 'customer_relationship', recipients: [{ email: 'a@example.com' }] });
+    expect(status).toBe(429);
+    expect(body.detail).toContain('te quedan 3');
+  });
+});
 
 describe('POST /api/portal/google-business/campaigns', () => {
   const VALID_BODY = { name: 'Test', consentBasis: 'customer_relationship', recipients: [{ email: 'ana@example.com' }] };

@@ -3,6 +3,7 @@ import { notifyFromAddress } from './email-sender';
 import { maintenanceLine } from './custom-care-rules';
 import { installmentLabel, paymentScheduleLine } from './web-quote-installments';
 import { formatIban, type WebTransferDetails } from './web-transfer';
+import { portalBaseUrl } from './portal-base-url';
 
 // =============================================================================
 // WebQuote v2 — email notifications to the client when a quote arrives
@@ -14,7 +15,7 @@ import { formatIban, type WebTransferDetails } from './web-transfer';
 // =============================================================================
 
 const FROM_ADDRESS = notifyFromAddress();
-const PORTAL_BASE_URL = process.env.NEXT_PUBLIC_PORTAL_URL ?? 'https://portal.kairikos.com';
+const PORTAL_BASE_URL = portalBaseUrl();
 const PORTAL_WEB_URL = `${PORTAL_BASE_URL}/portal/web`;
 
 function escapeHtml(value: string): string {

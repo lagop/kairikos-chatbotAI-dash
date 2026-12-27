@@ -5,6 +5,7 @@ import { getSession } from '@/lib/session';
 import { PageHeading } from '@/components/portal/PageHeading';
 import { getChatbotMessageCaps } from '@/lib/chatbot-settings';
 import { ChatbotSettingsPanel } from '@/components/portal/ChatbotSettingsPanel';
+import { adminLoginPathFor } from '@/lib/login-return';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,7 +19,7 @@ export const metadata: Metadata = {
 export default async function AdminChatbotSettingsPage() {
   const session = await getSession();
   if (!session.isOperator) {
-    redirect('/portal/login?next=/admin/portal/settings/chatbot');
+    redirect(adminLoginPathFor('/admin/portal/settings/chatbot'));
   }
 
   const caps = await getChatbotMessageCaps();

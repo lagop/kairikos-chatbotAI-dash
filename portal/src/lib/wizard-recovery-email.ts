@@ -1,5 +1,6 @@
 import 'server-only';
 import { notifyFromAddress } from './email-sender';
+import { portalBaseUrl } from './portal-base-url';
 
 // =============================================================================
 // KAIA-1177 (KAIA-1172 / AU-2) — wizard recovery email.
@@ -27,7 +28,7 @@ import { notifyFromAddress } from './email-sender';
 
 const FROM_ADDRESS = notifyFromAddress();
 
-const PORTAL_BASE_URL = process.env.NEXT_PUBLIC_PORTAL_URL ?? 'https://portal.kairikos.com';
+const PORTAL_BASE_URL = portalBaseUrl();
 
 // KAIA-1177: lastStepKey 1..11 only. Step 12 (Integraciones) is v1.1 and
 // is out of scope. The wizard-abandoned/fire route validates the key
@@ -88,7 +89,7 @@ export interface SendRecoveryEmailInput {
   // module pure.
   lastStepHuman: string;
   // Override portal URL (defaults to NEXT_PUBLIC_PORTAL_URL or
-  // https://portal.kairikos.com). Useful for tests and for the future
+  // https://portal.kairikos.cloud). Useful for tests and for the future
   // per-client branded portal.
   portalUrl?: string;
   clientProductId?: string | null;

@@ -1,7 +1,6 @@
-import { NextResponse, type NextRequest } from 'next/server';
-import { prisma, isDatabaseConfigured } from '@/lib/prisma';
+import { prisma } from '@/lib/prisma';
 import { syncPackDiscounts } from '@/lib/pack-discounts';
-import { isAuthorizedCronRequest } from '@/lib/cron-auth';
+import { cronRoute } from '@/lib/cron-route';
 import { isStripeConfigured } from '@/lib/stripe';
 
 export const dynamic = 'force-dynamic';
@@ -16,13 +15,7 @@ export const maxDuration = 60;
  * (lib/pack-discounts.ts). Idempotente: solo llama a Stripe cuando cambia.
  * Añadida a scripts/scheduler.sh en el mismo commit.
  */
-export async function GET(req: NextRequest) {
-  if (!isAuthorizedCronRequest(req)) {
-    return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
-  }
-  if (!isDatabaseConfigured || !(await isStripeConfigured())) {
-    return NextResponse.json({ error: 'service_unavailable' }, { status: 503 });
-  }
+export const GET = cronRoute('sync-pack-discounts', async () => {
   const result = await syncPackDiscounts(prisma);
-  return NextResponse.json(result);
-}
+  return result;
+}, { ready: isStripeConfigured });

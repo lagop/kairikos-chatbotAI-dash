@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { NETWORK_ERROR_TEXT } from '@/lib/error-text';
 
 // =============================================================================
 // WebQuote Fase 4 — replaces the fixed-price SelfServeProductCard for
@@ -40,8 +41,8 @@ export function RequestWebQuoteCard({ label }: { label: string }) {
       }
       const body: { clientProductId: string } = await res.json();
       router.push(`/portal/web/${body.clientProductId}`);
-    } catch (err) {
-      setError(`Error de red: ${err instanceof Error ? err.message : 'desconocido'}`);
+    } catch {
+      setError(NETWORK_ERROR_TEXT);
       setBusy(false);
     }
   }

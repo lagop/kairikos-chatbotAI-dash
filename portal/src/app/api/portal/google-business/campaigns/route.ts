@@ -6,27 +6,73 @@ import { resolveClientFromSession } from '@/lib/portal-session';
 import { getSession } from '@/lib/session';
 import { hasGoogleBusinessConnectAccess } from '@/lib/google-business';
 import {
+  containsUrl,
   createCampaignWithRequests,
   isConsentBasis,
+  MAX_RECIPIENT_NAME_LENGTH,
   MAX_RECIPIENTS_PER_CAMPAIGN,
+  RECIPIENT_REPEAT_DAYS,
+  type CreateCampaignResult,
 } from '@/lib/review-request-campaign';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
+// El nombre sale tal cual en un correo nuestro («Hola X,»): corto y sin
+// enlaces, o el formulario sirve para mandar publicidad de otro.
 const RecipientSchema = z.object({
-  email: z.string().email(),
-  name: z.string().trim().max(200).optional(),
+  email: z.string().trim().max(254).email('hay un email que no es válido'),
+  name: z
+    .string()
+    .trim()
+    .max(MAX_RECIPIENT_NAME_LENGTH, `hay un nombre de más de ${MAX_RECIPIENT_NAME_LENGTH} caracteres`)
+    .refine((v) => !containsUrl(v), 'los nombres no pueden llevar enlaces')
+    .optional(),
 });
 
 const BodySchema = z.object({
   // Fase 3 — a qué local pide reseñas esta campaña. Opcional: con un solo
   // local se resuelve el suyo.
   connectionId: z.string().uuid().optional(),
-  name: z.string().trim().min(1).max(200),
-  consentBasis: z.string().refine(isConsentBasis, { message: 'invalid consentBasis' }),
-  recipients: z.array(RecipientSchema).min(1).max(MAX_RECIPIENTS_PER_CAMPAIGN),
+  name: z.string().trim().min(1, 'falta el nombre de la campaña').max(120, 'el nombre de la campaña es demasiado largo'),
+  consentBasis: z.string().refine(isConsentBasis, { message: 'elige la base de consentimiento' }),
+  recipients: z
+    .array(RecipientSchema)
+    .min(1, 'falta al menos un destinatario')
+    .max(MAX_RECIPIENTS_PER_CAMPAIGN, `son como mucho ${MAX_RECIPIENTS_PER_CAMPAIGN} destinatarios por campaña`),
 });
+
+/** «Línea 3 (ana@…): …»: con 200 líneas pegadas, sin decir cuál no se
+ *  encuentra la que falla. */
+function invalidDetail(error: z.ZodError): string {
+  const issue = error.issues[0];
+  if (!issue) return 'Revisa los datos de la campaña.';
+  const where = issue.path[0] === 'recipients' && typeof issue.path[1] === 'number' ? `Línea ${issue.path[1] + 1}: ` : '';
+  return `${where}${issue.message}.`;
+}
+
+function failureDetail(result: Extract<CreateCampaignResult, { ok: false }>): string {
+  switch (result.error) {
+    case 'daily_limit':
+      return `Puedes enviar ${result.limit} invitaciones al día y hoy te quedan ${result.remaining}. Quita destinatarios o sigue mañana.`;
+    case 'monthly_limit':
+      return `Puedes enviar ${result.limit} invitaciones cada 30 días y te quedan ${result.remaining}.`;
+    case 'all_recipients_skipped':
+      return `No se ha enviado nada: a todos los de la lista ya les escribiste en los últimos ${RECIPIENT_REPEAT_DAYS} días o han pedido no recibir más correos.`;
+    case 'no_review_url':
+      return 'Google todavía no nos da el enlace de reseñas de tu ficha. Inténtalo más tarde.';
+    case 'no_recipients':
+      return 'Falta al menos un destinatario.';
+  }
+}
+
+const FAILURE_STATUS: Record<Extract<CreateCampaignResult, { ok: false }>['error'], number> = {
+  daily_limit: 429,
+  monthly_limit: 429,
+  all_recipients_skipped: 409,
+  no_review_url: 503,
+  no_recipients: 400,
+};
 
 /**
  * WP-22b — GET/POST /api/portal/google-business/campaigns
@@ -35,7 +81,8 @@ const BodySchema = z.object({
  * recipient in the request — there is no per-recipient branching
  * anywhere in this route (the AC's "misma invitación a todos por
  * igual"). Capped at MAX_RECIPIENTS_PER_CAMPAIGN because sending happens
- * synchronously within the request.
+ * synchronously within the request; los topes por día y mes, los 90 días sin
+ * repetir y las bajas los aplica el lib, que es común a las tres fuentes.
  */
 export async function POST(req: NextRequest) {
   const session = await getSession();
@@ -53,7 +100,10 @@ export async function POST(req: NextRequest) {
 
   const body = BodySchema.safeParse(await req.json().catch(() => null));
   if (!body.success) {
-    return NextResponse.json({ error: 'invalid_body', details: body.error.flatten() }, { status: 400 });
+    return NextResponse.json(
+      { error: 'invalid_body', detail: invalidDetail(body.error), details: body.error.flatten() },
+      { status: 400 },
+    );
   }
 
   // Fase 3 — una campaña pide reseñas PARA UN LOCAL: su enlace de reseña
@@ -79,8 +129,7 @@ export async function POST(req: NextRequest) {
   });
 
   if (!result.ok) {
-    const status = result.error === 'no_review_url' ? 503 : 400;
-    return NextResponse.json({ error: result.error }, { status });
+    return NextResponse.json({ ...result, detail: failureDetail(result) }, { status: FAILURE_STATUS[result.error] });
   }
   return NextResponse.json(result, { status: 201 });
 }

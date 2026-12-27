@@ -359,3 +359,20 @@ describe('createMessageTemplate', () => {
     expect(mockState.logError).toHaveBeenCalled();
   });
 });
+
+// 26/12/2026 — «no contestó» no es «no se mandó».
+describe('un envío sin respuesta', () => {
+  const send = () => sendTemplate('token', 'phone_1', '34600000000', { name: 'x', languageCode: 'es' });
+
+  it('si se agota el tiempo, quizá salió: no se reintenta', async () => {
+    mockState.fetch.mockRejectedValueOnce(new DOMException('timeout', 'TimeoutError'));
+    const result = await send();
+    expect(result).toMatchObject({ ok: false, maybeSent: true });
+    expect(isRetryableWhatsAppError(result as { maybeSent?: true })).toBe(false);
+  });
+
+  it('si ni conectó, no salió: se puede reintentar', async () => {
+    mockState.fetch.mockRejectedValueOnce(Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } }));
+    expect(await send()).not.toHaveProperty('maybeSent');
+  });
+});

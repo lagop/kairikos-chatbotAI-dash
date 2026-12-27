@@ -4,6 +4,8 @@ import { parseSiteContent, slugify, type SiteBlogEntry, type SiteContent } from 
 import { sanitizeArticleHtml, toPlainText } from './seo-article-html';
 import { publicSiteUrl, publishWebsite } from './website-publish';
 import { resolveContractedInstance } from './client-product-access';
+import { portalBaseUrl } from './portal-base-url';
+import { pageUrl } from './site-template';
 
 // =============================================================================
 // Webs con IA, entrega 6 (27/10/2026) — el SEO publica en una web de Kairikos.
@@ -118,9 +120,10 @@ export async function publishSeoDraftToWebsite(
     const published = await publishWebsite(prisma, website.id, { type: 'system', email: 'system:seo' }, now);
     if (!published.ok) return { ok: false, error: `website_${published.error}`, savedSlug: entry.slug };
 
-    const portalOrigin = process.env.NEXT_PUBLIC_PORTAL_URL || 'https://portal.kairikos.cloud';
+    const portalOrigin = portalBaseUrl();
     const base = publicSiteUrl(website, valid.content.urlPublica, portalOrigin);
-    return { ok: true, slug: entry.slug, url: base ? `${base}blog/${entry.slug}/` : null };
+    const url = pageUrl({ siteUrl: base, sinBarraFinal: website.publishTarget === 'kairikos' }, `blog/${entry.slug}`);
+    return { ok: true, slug: entry.slug, url };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message.slice(0, 200) : 'website_publish_error' };
   }

@@ -4,6 +4,7 @@ import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { getSession } from '@/lib/session';
 import { resolveClientFromSession } from '@/lib/portal-session';
 import { resolveContractedInstance } from '@/lib/client-product-access';
+import { resolveClientTimezone } from '@/lib/client-timezone';
 import { CHATBOT_PRODUCT_CODE } from '@/lib/wizard-catalog';
 
 export const dynamic = 'force-dynamic';
@@ -73,7 +74,16 @@ export async function GET(req: NextRequest) {
           timezone: schedule.timezone,
           lastGeneratedAt: schedule.lastGeneratedAt?.toISOString() ?? null,
         }
-      : { enabled: false, preset: 'morning_noon_evening', intervalHours: null, timezone: 'Europe/Madrid', lastGeneratedAt: null },
+      : {
+          enabled: false,
+          preset: 'morning_noon_evening',
+          intervalHours: null,
+          timezone: await resolveClientTimezone(prisma, {
+            clientId: auth.resolved.clientId,
+            clientProductId: auth.instance.clientProductId,
+          }),
+          lastGeneratedAt: null,
+        },
   });
 }
 
@@ -98,7 +108,9 @@ export async function PATCH(req: NextRequest) {
     enabled: body.data.enabled,
     preset: body.data.preset,
     intervalHours: body.data.preset === 'custom_interval' ? body.data.intervalHours ?? null : null,
-    timezone: body.data.timezone ?? 'Europe/Madrid',
+    // Sin zona en el cuerpo, la que ya hubiera: hasta el 26/12/2026 un guardado
+    // que no la traía la devolvía a Madrid sin decirlo.
+    ...(body.data.timezone ? { timezone: body.data.timezone } : {}),
   };
 
   const updated = await prisma.conversationDigestSchedule.upsert({
@@ -113,6 +125,10 @@ export async function PATCH(req: NextRequest) {
       clientId: auth.resolved.clientId,
       clientProductId: auth.instance.clientProductId,
       tenantId: client?.tenantId ?? null,
+      timezone: await resolveClientTimezone(prisma, {
+        clientId: auth.resolved.clientId,
+        clientProductId: auth.instance.clientProductId,
+      }),
       ...data,
     },
   });

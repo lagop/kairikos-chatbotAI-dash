@@ -4,6 +4,7 @@ import { redirect } from 'next/navigation';
 import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { getSession } from '@/lib/session';
 import { PageHeading } from '@/components/portal/PageHeading';
+import { adminLoginPathFor } from '@/lib/login-return';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,7 +22,7 @@ export const metadata: Metadata = {
 export default async function AdminSecuritySettingsPage() {
   const session = await getSession();
   if (!session.isOperator) {
-    redirect('/admin/login');
+    redirect(adminLoginPathFor('/admin/portal/settings/security'));
   }
 
   const operator =

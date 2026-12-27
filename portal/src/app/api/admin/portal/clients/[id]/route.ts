@@ -50,6 +50,7 @@ import { authenticateAdminRequest } from '@/lib/operator-session';
 import { requireTotpStepUp } from '@/lib/operator-totp-stepup';
 import { sendSetupPassword, SETUP_EMAIL_LINK_EXPIRY_DAYS } from '@/lib/auth-email';
 import { mirrorChatbotStateToClientProduct } from '@/lib/client-product-lifecycle';
+import { portalBaseUrl } from '@/lib/portal-base-url';
 
 const ALLOWED_FIELDS = new Set([
   'companyName',
@@ -95,7 +96,7 @@ const EMAIL_RESEND_DEDUP_WINDOW_MS = 5 * 60 * 1000;
 // KAIA-13282 — base URL the customer lands on from the setup-password
 // email. Defaults to the local dev portal so the smoke can run without
 // Vercel env wiring. Production uses NEXT_PUBLIC_PORTAL_URL.
-const PORTAL_BASE_URL = process.env.NEXT_PUBLIC_PORTAL_URL ?? 'http://localhost:3001';
+const PORTAL_BASE_URL = portalBaseUrl('http://localhost:3001');
 
 interface CurrentClient {
   companyName: string | null;

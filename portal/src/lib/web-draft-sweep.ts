@@ -27,7 +27,7 @@ import { designForDraft } from './web-draft-design';
 //    prospectos no debe generar 100 borradores de golpe; en la práctica
 //    llamarás a unos pocos al día.
 // 3. UNA VEZ por prospecto. Si ya tiene borrador, no se regenera: eso es del
-//    operador con ?regenerar=1.
+//    operador con «Regenerar».
 //
 // El tope es por DÍA y no por ejecución a propósito: el tick corre cada 5
 // minutos, así que un tope por ejecución sería un tope por 5 minutos, que no

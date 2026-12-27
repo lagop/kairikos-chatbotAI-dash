@@ -14,6 +14,10 @@ const mockState = vi.hoisted(() => ({
 vi.mock('@/lib/operator-session', () => ({
   authenticateAdminRequest: (...args: unknown[]) => mockState.authenticateAdminRequest(...args),
 }));
+// El segundo factor de estas rutas se prueba en admin-step-up-routes.test.ts.
+vi.mock('@/lib/operator-totp-stepup', () => ({
+  requireTotpStepUp: async () => ({ ok: true, operatorId: 'op_1', sessionId: 's_1' }),
+}));
 
 vi.mock('@/lib/prisma', () => ({
   prisma: {
@@ -54,12 +58,6 @@ describe('POST /api/admin/portal/settings/twilio/regulatory-ids', () => {
     const res = await POST(makeRequest({ bundleSid: 'BU1' }));
     expect(res.status).toBe(400);
     expect(mockState.saveTwilioRegulatoryIds).not.toHaveBeenCalled();
-  });
-
-  it('never requires TOTP step-up — accepts a plain admin session', async () => {
-    const { POST } = await import('@/app/api/admin/portal/settings/twilio/regulatory-ids/route');
-    const res = await POST(makeRequest(VALID_BODY));
-    expect(res.status).toBe(200);
   });
 
   it('saves on the happy path', async () => {

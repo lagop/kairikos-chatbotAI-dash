@@ -6,6 +6,7 @@ import { PageHeading } from '@/components/portal/PageHeading';
 import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { getSession } from '@/lib/session';
 import { listLeadsQueue, isStuck, stuckThresholdDays, type LeadQueueRow } from '@/lib/leads';
+import { adminLoginPathFor } from '@/lib/login-return';
 
 export const dynamic = 'force-dynamic';
 
@@ -107,7 +108,7 @@ function LeadQueueCard({ row }: { row: LeadQueueRow }) {
 export default async function AdminLeadsQueuePage() {
   const session = await getSession();
   if (!session.isOperator) {
-    redirect('/portal/login?next=/admin/portal/leads');
+    redirect(adminLoginPathFor('/admin/portal/leads'));
   }
 
   let rows: LeadQueueRow[] = [];

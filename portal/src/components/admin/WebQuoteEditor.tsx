@@ -277,7 +277,7 @@ export function WebQuoteEditor({
       async (res) => {
         const body = await safeJson(res);
         if (res.ok) {
-          showToast({ kind: 'success', message: 'Presupuesto reiniciado — podés editarlo de nuevo.' });
+          showToast({ kind: 'success', message: 'Presupuesto reiniciado: ya puedes editarlo de nuevo.' });
           router.refresh();
         } else {
           showToast({ kind: 'error', message: errorLabel(body.error as string) });
@@ -384,7 +384,7 @@ export function WebQuoteEditor({
 
   return (
     <section className="card space-y-4" aria-label="Presupuesto de web" data-testid="web-quote-editor">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-lg font-semibold">Presupuesto</h2>
         {webQuote ? (
           <span className="rounded-full border border-kairikos-border bg-kairikos-surface2 px-3 py-1 text-xs text-kairikos-muted">

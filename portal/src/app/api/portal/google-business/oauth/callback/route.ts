@@ -98,7 +98,11 @@ export async function GET(req: NextRequest) {
   const alreadyKnown = new Set(
     (
       await prisma.googleBusinessConnection.findMany({
-        where: { clientId: resolved.clientId },
+        // Las revocadas NO cuentan como conocidas (26/12/2026): el tope no las
+        // cuenta como usadas, así que reconectar una ocupa sitio. Sin esto,
+        // desconectar y volver a conectar daba todos los locales que se quisiera
+        // con la tarifa de uno.
+        where: { clientId: resolved.clientId, status: { not: 'revoked' } },
         select: { locationId: true },
       })
     ).map((row) => row.locationId),

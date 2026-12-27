@@ -173,7 +173,8 @@ export function RecoveryImportCard({ subscriptionId }: { subscriptionId: string 
         accept=".csv,text/csv"
         onChange={(e) => void onFile(e.target.files?.[0])}
         disabled={busy}
-        data-testid="recovery-import-file"
+        aria-label="Fichero CSV"
+                data-testid="recovery-import-file"
         className="block text-sm"
       />
 

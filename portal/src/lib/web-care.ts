@@ -2,7 +2,8 @@ import 'server-only';
 import type { PrismaClient } from '@prisma/client';
 import { resolveContractedInstance } from './client-product-access';
 import { assignSiteToNewContract } from './client-site';
-import { createProductCheckoutSession, ensureCustomerForTenant, type CreateCheckoutSessionResult } from './stripe-billing';
+import { createProductCheckoutSession, ensureCustomerForClient, claimCheckoutSession, closeCheckoutSession, type CreateCheckoutSessionResult } from './stripe-billing';
+import { portalBaseUrl } from './portal-base-url';
 import { getStripe, isStripeConfigured } from './stripe';
 import { findCustomCareOffer, firstChargeDate, type CustomCareOffer } from './custom-care';
 import { annualPriceCents } from './annual-billing';
@@ -230,8 +231,19 @@ export async function createCustomCareCheckout(
 
   const client = await prisma.chatbotClient.findUnique({ where: { id: params.clientId }, select: { tenantId: true } });
   if (!client?.tenantId) return { ok: false, error: 'client_has_no_tenant' };
-  const customerId = await ensureCustomerForTenant(client.tenantId);
+  const customerId = await ensureCustomerForClient(params.clientId);
   if (!customerId) return { ok: false, error: 'stripe_customer_create_failed' };
+
+  // Una sola página de pago viva por oferta: con dos abiertas se podía pagar el
+  // mantenimiento dos veces.
+  const pending = await prisma.clientProduct.findUnique({
+    where: { id: offer.clientProductId },
+    select: { checkoutSessionId: true },
+  });
+  const previousSessionId = pending?.checkoutSessionId ?? null;
+  if (previousSessionId && (await closeCheckoutSession(previousSessionId)) !== 'closed') {
+    return { ok: false, error: 'stripe_error' };
+  }
 
   const trialEnd = customCareTrialEnd(params.now ?? new Date(), offer.trialMonths);
   const metadata = {
@@ -243,7 +255,7 @@ export async function createCustomCareCheckout(
     kairikos_billing_interval: 'monthly',
     kairikos_custom_price_cents: String(offer.priceCents),
   };
-  const origin = process.env.NEXT_PUBLIC_PORTAL_URL ?? 'http://localhost:3001';
+  const origin = portalBaseUrl();
   const returnPath = `/portal/web/${web.clientProductId}`;
 
   try {
@@ -286,7 +298,8 @@ export async function createCustomCareCheckout(
         actorId: params.actorId,
       },
     });
-    return { ok: true, url: session.url };
+    const url = await claimCheckoutSession(offer.clientProductId, previousSessionId, { id: session.id, url: session.url });
+    return { ok: true, url };
   } catch (err) {
     // eslint-disable-next-line no-console
     console.error('[createCustomCareCheckout] stripe session creation failed:', err);

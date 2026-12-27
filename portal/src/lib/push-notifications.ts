@@ -28,6 +28,30 @@ import { logError } from './observability';
 // dentro de la app, con la sesión abierta.
 // =============================================================================
 
+// 26/12/2026 — los servicios push que existen. La URL la manda el navegador, pero
+// quien tenga una sesión puede mandar la que quiera, y luego es el servidor el
+// que le hace un POST: con «empieza por https» bastaba para que el portal
+// llamara a donde le dijeran, una vez por cada aviso. Aquí sí cabe una lista
+// cerrada: Chrome, Brave, Opera y Samsung usan FCM; Firefox, Mozilla; Edge, WNS;
+// Safari, Apple.
+const PUSH_HOSTS = ['fcm.googleapis.com', 'android.googleapis.com', 'jmt17.google.com'];
+const PUSH_HOST_SUFFIXES = ['.push.services.mozilla.com', '.notify.windows.com', '.push.apple.com'];
+
+export function isAllowedPushEndpoint(endpoint: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(endpoint);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== 'https:' || url.port || url.username || url.password) return false;
+  return PUSH_HOSTS.includes(url.hostname) || PUSH_HOST_SUFFIXES.some((s) => url.hostname.endsWith(s));
+}
+
+/** Dispositivos por cliente. Cada aviso es un envío por fila, así que sin tope una
+ *  cuenta podía convertir cada llamada perdida en miles de peticiones. */
+export const MAX_PUSH_DEVICES_PER_CLIENT = 20;
+
 /** Payload máximo que aceptan todos los servicios push principales. Un
  *  mensaje por encima de 4KB se rechaza entero, no se trunca. */
 const MAX_PAYLOAD_BYTES = 3_800;
@@ -135,6 +159,12 @@ export async function sendPushToClient(
   const result: PushSendResult = { ...empty };
 
   for (const sub of subscriptions) {
+    // Las guardadas antes de la lista no se comprobaron al entrar.
+    if (!isAllowedPushEndpoint(sub.endpoint)) {
+      await prisma.pushSubscription.delete({ where: { id: sub.id } }).catch(() => null);
+      result.pruned += 1;
+      continue;
+    }
     try {
       await send(
         { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },

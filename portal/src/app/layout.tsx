@@ -9,11 +9,11 @@ export const metadata: Metadata = {
     template: '%s · Portal Kairikos',
   },
   description:
-    'Tu portal de cliente Kairikos: sigue el onboarding de tu chatbot de IA, consulta conversaciones, facturación y soporte.',
+    'Tu portal de cliente Kairikos: tus productos, conversaciones, llamadas, facturas y soporte en un solo sitio.',
   openGraph: {
     title: 'Portal Kairikos',
     description:
-      'Sigue el estado de tu chatbot de IA, conversaciones recientes, facturación y soporte.',
+      'Tus productos, conversaciones, llamadas, facturas y soporte en un solo sitio.',
     siteName: 'Kairikos',
     type: 'website',
     locale: 'es_ES',
@@ -32,7 +32,10 @@ export const metadata: Metadata = {
   // resuelva la ruta él mismo (la genera src/app/manifest.ts).
   manifest: '/manifest.webmanifest',
   icons: {
+    // /favicon.ico lo sirve public/. Aquí también, porque al declarar los
+    // iconos a mano Next no lo añade solo.
     icon: [
+      { url: '/favicon.ico', sizes: '16x16 32x32 48x48' },
       { url: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
       { url: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
     ],

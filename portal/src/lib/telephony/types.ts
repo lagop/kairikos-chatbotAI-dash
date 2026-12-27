@@ -16,7 +16,11 @@
 // surface as a 502 the operator can retry, not a stack trace.
 // =============================================================================
 
-export type TelephonyResult<T> = { ok: true; data: T } | { ok: false; error: string };
+export type TelephonyResult<T> =
+  | { ok: true; data: T }
+  /** `maybeSent`: la petición salió y la respuesta no llegó. Un SMS así no se
+   *  reintenta: puede haberse entregado (ver outbound-fetch.ts). */
+  | { ok: false; error: string; maybeSent?: true };
 
 export interface AvailableNumber {
   e164: string;

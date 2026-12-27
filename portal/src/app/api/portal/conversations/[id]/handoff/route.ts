@@ -124,7 +124,15 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
     });
 
     if (!result.ok) {
-      return NextResponse.json({ error: result.error, detail: result.detail }, { status: 502 });
+      // El motivo del canal (Meta, Telegram, n8n) se registra y no se enseña:
+      // lleva mensajes internos suyos y al cliente no le sirven (26/12/2026).
+      logError(
+        'portal.conversation_handoff.send_failed',
+        new Error(result.detail ?? result.error),
+        { conversationId: conversation.id, code: result.error },
+        'warn',
+      );
+      return NextResponse.json({ error: result.error }, { status: 502 });
     }
     return NextResponse.json({ ok: true });
   } catch (err) {

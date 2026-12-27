@@ -7,23 +7,13 @@
 
 The rotate-now worker (`scripts/rotate-secret.ts`) handles secret rotation for four integrations: Resend, n8n, Portal API Key, and Postgres Password. The worker is the **only** system component that talks to 1Password — the settings page and settings API never see secret values.
 
-## Automatic Rotations (portal_api_key, postgres_password)
+## portal_api_key, postgres_password
 
-These two integrations can rotate automatically via the API:
-
-```bash
-curl -X POST https://portal.kairikos.com/api/internal/rotate-secret \
-  -H "x-portal-api-key: $PORTAL_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{"toolKey": "portal_api_key"}'
-```
-
-Response:
-```json
-{"ok": true, "toolKey": "portal_api_key", "newValue": "<hex-key>", "lastRotatedAt": "..."}
-```
-
-The new `newValue` must then be manually written to 1Password by the operator.
+There is no API for these. `POST /api/internal/rotate-secret` was deleted on
+2026-12-26: it returned a new random value and recorded "rotated" in the audit
+trail, but changed nothing anywhere, so the old secret stayed valid while the
+panel said otherwise. Follow the manual procedure below; `PORTAL_API_KEY` also
+lives in `/root/.env` on the VPS for n8n (see CLAUDE.md).
 
 ## Manual Rotations (resend, n8n)
 

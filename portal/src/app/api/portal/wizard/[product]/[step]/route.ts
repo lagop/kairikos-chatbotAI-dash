@@ -6,6 +6,7 @@ import {
   readWizardStep,
   saveWizardStep,
   WizardClientError,
+  MAX_WIZARD_STEP_BYTES,
   type WizardStepStatus,
 } from '@/lib/wizard-client';
 import {
@@ -54,6 +55,8 @@ import { isProductContracted, resolveContractedInstance } from '@/lib/client-pro
 // Auth: client session via resolveClientFromSession (NextAuth magic-link
 // or dev fallback).
 // =============================================================================
+
+const STEP_TOO_LARGE = 'Este paso tiene demasiado texto. Acórtalo y vuelve a guardar.';
 
 interface PatchBody {
   data?: unknown;
@@ -320,6 +323,12 @@ export async function PATCH(
     return errorResponse('chatbot_not_specified', 409, 'this account has several chatbots; say which one');
   }
 
+  // El tope de verdad es el de saveWizardStep; esto evita leer entero un cuerpo
+  // que no puede valer. El doble, por los espacios y los escapes del JSON.
+  if (Number(req.headers?.get('content-length') ?? '0') > MAX_WIZARD_STEP_BYTES * 2) {
+    return errorResponse('payload_too_large', 413, STEP_TOO_LARGE);
+  }
+
   let body: PatchBody;
   try {
     body = (await req.json()) as PatchBody;
@@ -384,6 +393,8 @@ export async function PATCH(
           return errorResponse('bad_request', 400, 'status must be "draft" or "submitted"');
         case 'invalid_data':
           return errorResponse('bad_request', 400, 'data must be a JSON object');
+        case 'payload_too_large':
+          return errorResponse('payload_too_large', 413, STEP_TOO_LARGE);
       }
     }
     console.error('[PATCH /api/portal/wizard/[product]/[step]]', err);

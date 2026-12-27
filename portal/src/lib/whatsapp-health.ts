@@ -11,6 +11,7 @@ import {
 } from './operator-notify';
 import { getOperatorAlertRecipients } from './operator-alert-settings';
 import { logError } from './observability';
+import { portalBaseUrl } from './portal-base-url';
 
 // =============================================================================
 // WP-XX — keeping the WhatsApp side of the product alive.
@@ -256,7 +257,7 @@ export async function warnExpiringTokens(
         // hours-until, so it is negated to read correctly rather than
         // showing a nonsensical elapsed time.
         hoursSince: -hoursLeft,
-        portalUrl: `${process.env.NEXT_PUBLIC_PORTAL_URL ?? ''}/admin/portal/${connection.clientId}`,
+        portalUrl: `${portalBaseUrl()}/admin/portal/${connection.clientId}`,
       });
 
       const sent = await sendOperatorNotification({

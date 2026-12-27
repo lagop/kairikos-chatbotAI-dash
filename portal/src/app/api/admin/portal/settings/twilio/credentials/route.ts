@@ -5,6 +5,7 @@ import { authenticateAdminRequest } from '@/lib/operator-session';
 import { requireTotpStepUp } from '@/lib/operator-totp-stepup';
 import { getTwilioCredentialStatus, saveTwilioCredential } from '@/lib/twilio-credentials';
 import { logError } from '@/lib/observability';
+import { fetchApi } from '@/lib/outbound-fetch';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -54,7 +55,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${accountSid}.json`, {
+    const res = await fetchApi(`https://api.twilio.com/2010-04-01/Accounts/${accountSid}.json`, {
       headers: { Authorization: `Basic ${Buffer.from(`${accountSid}:${authToken}`).toString('base64')}` },
     });
     if (!res.ok) return NextResponse.json({ error: 'invalid_twilio_credentials' }, { status: 400 });

@@ -5,6 +5,7 @@ import { getSession } from '@/lib/session';
 import { PageHeading } from '@/components/portal/PageHeading';
 import { getOperatorAlertSettingsView } from '@/lib/operator-alert-settings';
 import { OperatorAlertSettingsPanel } from '@/components/admin/OperatorAlertSettingsPanel';
+import { adminLoginPathFor } from '@/lib/login-return';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,7 +19,7 @@ export const metadata: Metadata = {
 export default async function AdminAlertSettingsPage() {
   const session = await getSession();
   if (!session.isOperator) {
-    redirect('/portal/login?next=/admin/portal/settings/alerts');
+    redirect(adminLoginPathFor('/admin/portal/settings/alerts'));
   }
 
   const view = await getOperatorAlertSettingsView();

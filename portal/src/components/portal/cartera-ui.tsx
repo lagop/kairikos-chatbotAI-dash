@@ -1,6 +1,7 @@
 'use client';
 
 import type { ReactNode } from 'react';
+import { errorText } from '@/lib/error-text';
 
 // =============================================================================
 // Cartera — piezas comunes del panel (/portal/cartera): la llamada a la API,
@@ -29,6 +30,7 @@ export const ERROR_TEXT: Record<string, string> = {
   too_many_panos: 'Como mucho 30 fotos 360° por casa.',
   too_large_pano: 'La foto 360° pesa demasiado incluso reducida a 4.096 px. Prueba a exportarla otra vez desde la app de la cámara.',
   storage_not_configured: 'Las fotos no se pueden guardar ahora mismo. Habla con soporte.',
+  network_error: 'No hemos podido conectar. Comprueba tu conexión e inténtalo de nuevo.',
   nothing_to_translate: 'Escribe primero los textos en español.',
   too_many_requests: 'Has pedido muchas traducciones seguidas. Prueba dentro de un rato.',
   translation_failed: 'La traducción ha fallado. Inténtalo de nuevo.',
@@ -38,18 +40,21 @@ export const ERROR_TEXT: Record<string, string> = {
 };
 
 export async function call(method: string, url: string, body?: unknown): Promise<{ ok: boolean; data: Record<string, unknown> }> {
+  // Sin red devuelve un error como los demás: quien llama solo mira `ok`, y si
+  // lanzaba, el botón se quedaba bloqueado.
   const res = await fetch(url, {
     method,
     headers: body ? { 'Content-Type': 'application/json' } : undefined,
     body: body ? JSON.stringify(body) : undefined,
-  });
+  }).catch(() => null);
+  if (!res) return { ok: false, data: { error: 'network_error' } };
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   return { ok: res.ok, data };
 }
 
 export function errorMessage(data: Record<string, unknown>): string {
   const code = typeof data.error === 'string' ? data.error : 'error';
-  return ERROR_TEXT[code] ?? `No se ha podido guardar (${code}).`;
+  return ERROR_TEXT[code] ?? `No se ha podido guardar. ${errorText(code)}`;
 }
 
 export function Notice({ message }: { message: NoticeMessage }) {

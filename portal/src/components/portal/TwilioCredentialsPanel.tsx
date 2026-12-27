@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { TotpStepUpModal } from './TotpStepUpModal';
+import { useStepUpFetch } from './useStepUpFetch';
 
 // =============================================================================
 // WP-XX — save/rotate the operator's Twilio credential pair, moving it
@@ -76,6 +77,7 @@ export function TwilioCredentialsPanel({ initialStatus }: { initialStatus: Twili
   const [accountSid, setAccountSid] = useState('');
   const [authToken, setAuthToken] = useState('');
   const [stepUp, setStepUp] = useState<StepUpPending | null>(null);
+  const { stepUpFetch, stepUpModal } = useStepUpFetch();
   const [bundleSid, setBundleSid] = useState(initialStatus.bundleSid ?? '');
   const [addressSid, setAddressSid] = useState(initialStatus.addressSid ?? '');
   const [regulatoryBusy, setRegulatoryBusy] = useState(false);
@@ -153,7 +155,7 @@ export function TwilioCredentialsPanel({ initialStatus }: { initialStatus: Twili
     if (!bundleSid || !addressSid) return;
     setRegulatoryBusy(true);
     try {
-      const res = await fetch('/api/admin/portal/settings/twilio/regulatory-ids', {
+      const res = await stepUpFetch('/api/admin/portal/settings/twilio/regulatory-ids', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ bundleSid, addressSid }),
@@ -289,6 +291,7 @@ export function TwilioCredentialsPanel({ initialStatus }: { initialStatus: Twili
         </button>
       </section>
 
+      {stepUpModal}
       {stepUp ? <TotpStepUpModal onCancel={stepUp.onCancel} onVerified={stepUp.onVerified} /> : null}
     </div>
   );

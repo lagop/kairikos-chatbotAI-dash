@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { resolveClientFromSession } from '@/lib/portal-session';
 import { getSession } from '@/lib/session';
+import { hasGoogleBusinessConnectAccess } from '@/lib/google-business';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -32,6 +33,12 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
   const body = BodySchema.safeParse(await req.json().catch(() => null));
   if (!body.success) {
     return NextResponse.json({ error: 'invalid_body', details: body.error.flatten() }, { status: 400 });
+  }
+
+  // Igual que al crear: sin el producto no se tocan campañas, tampoco las de
+  // cuando lo tenía — reintentar es mandar correo.
+  if (!(await hasGoogleBusinessConnectAccess(resolved.clientId))) {
+    return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   }
 
   const campaign = await prisma.reviewRequestCampaign.findUnique({ where: { id: params.id } });

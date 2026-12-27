@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { errorText, NETWORK_ERROR_TEXT } from '@/lib/error-text';
 
 // =============================================================================
 // WP-22a — the interactive half of /portal/resenas for a client with the
@@ -69,12 +70,12 @@ export function GoogleReviewsPanel({
       });
       if (!res.ok) {
         const data = await res.json().catch(() => null);
-        setMessage({ kind: 'error', text: `No se pudo cambiar el ajuste. ${data?.error ?? res.statusText}` });
+        setMessage({ kind: 'error', text: `No se pudo cambiar el ajuste. ${errorText(data?.error)}` });
         return;
       }
       router.refresh();
-    } catch (err) {
-      setMessage({ kind: 'error', text: `Error de red: ${err instanceof Error ? err.message : 'desconocido'}` });
+    } catch {
+      setMessage({ kind: 'error', text: NETWORK_ERROR_TEXT });
     } finally {
       setBusy(null);
     }
@@ -91,12 +92,12 @@ export function GoogleReviewsPanel({
       });
       if (!res.ok) {
         const data = await res.json().catch(() => null);
-        setMessage({ kind: 'error', text: `No se pudo cambiar el ajuste. ${data?.error ?? res.statusText}` });
+        setMessage({ kind: 'error', text: `No se pudo cambiar el ajuste. ${errorText(data?.error)}` });
         return;
       }
       router.refresh();
-    } catch (err) {
-      setMessage({ kind: 'error', text: `Error de red: ${err instanceof Error ? err.message : 'desconocido'}` });
+    } catch {
+      setMessage({ kind: 'error', text: NETWORK_ERROR_TEXT });
     } finally {
       setBusy(null);
     }
@@ -111,13 +112,13 @@ export function GoogleReviewsPanel({
       if (res.status === 429) {
         setMessage({ kind: 'info', text: 'Ya se sincronizó hace poco — inténtalo de nuevo más tarde.' });
       } else if (!res.ok) {
-        setMessage({ kind: 'error', text: `No se pudo sincronizar. ${data?.error ?? res.statusText}` });
+        setMessage({ kind: 'error', text: `No se pudo sincronizar. ${errorText(data?.error)}` });
       } else {
         setMessage({ kind: 'success', text: `Sincronizado — ${data?.reviewCount ?? 0} reseñas.` });
         router.refresh();
       }
-    } catch (err) {
-      setMessage({ kind: 'error', text: `Error de red: ${err instanceof Error ? err.message : 'desconocido'}` });
+    } catch {
+      setMessage({ kind: 'error', text: NETWORK_ERROR_TEXT });
     } finally {
       setBusy(null);
     }
@@ -135,13 +136,13 @@ export function GoogleReviewsPanel({
       });
       if (!res.ok) {
         const data = await res.json().catch(() => null);
-        setMessage({ kind: 'error', text: `No se pudo desconectar. ${data?.error ?? res.statusText}` });
+        setMessage({ kind: 'error', text: `No se pudo desconectar. ${errorText(data?.error)}` });
         return;
       }
       setMessage({ kind: 'success', text: 'Cuenta de Google desconectada.' });
       router.refresh();
-    } catch (err) {
-      setMessage({ kind: 'error', text: `Error de red: ${err instanceof Error ? err.message : 'desconocido'}` });
+    } catch {
+      setMessage({ kind: 'error', text: NETWORK_ERROR_TEXT });
     } finally {
       setBusy(null);
     }

@@ -33,10 +33,24 @@ export const runtime = 'nodejs';
 // El borrador se GUARDA y se reutiliza: el texto lo escribe un modelo y dos
 // generaciones seguidas no dan lo mismo. El comercial enseña una página por
 // teléfono y el prospecto abre el enlace media hora después — tienen que ver
-// lo mismo. ?regenerar=1 fuerza una nueva.
+// lo mismo. POST fuerza una nueva («Regenerar»).
+//
+// 26/12/2026 — regenerar era GET ?regenerar=1. Un GET que gasta dinero y pisa los
+// retoques a mano se dispara solo: basta un enlace en un correo, una pestaña
+// restaurada o la vista previa de un chat. El parámetro ya no hace nada.
 // =============================================================================
 
-export async function GET(req: NextRequest, ctx: { params: Promise<{ leadId: string }> }) {
+type Ctx = { params: Promise<{ leadId: string }> };
+
+export function GET(req: NextRequest, ctx: Ctx) {
+  return respondWithDraft(req, ctx, false);
+}
+
+export function POST(req: NextRequest, ctx: Ctx) {
+  return respondWithDraft(req, ctx, true);
+}
+
+async function respondWithDraft(req: NextRequest, ctx: Ctx, regenerate: boolean) {
   const auth = await authenticateAdminRequest(req);
   if (!auth.ok) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   if (!isDatabaseConfigured) return NextResponse.json({ error: 'service_unavailable' }, { status: 503 });
@@ -82,8 +96,6 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ leadId: str
   };
   const liveReviews = live ? filterDraftReviews(live.reviews, businessName) : [];
 
-  const url = new URL(req.url);
-  const regenerate = url.searchParams.get('regenerar') === '1';
 
   let shareToken: string | null = lead.webDraft?.shareToken ?? null;
   let copy: WebDraftCopy | null =
@@ -171,13 +183,12 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ leadId: str
           )[1]
         : await upsert;
       shareToken = saved.shareToken;
-      // 29/10/2026 — regenerado y guardado: a la dirección sin ?regenerar=1.
-      // Si no, recargar la pestaña (o volver a ella mañana) gastaría otra
+      // 29/10/2026 — regenerado y guardado: a la misma dirección, por GET. Si
+      // no, recargar la pestaña (o volver a ella mañana) gastaría otra
       // generación y cambiaría otra vez el texto sin que nadie lo pidiera.
       // Relativa: detrás del proxy de la VPS, req.url lleva el host interno.
       if (regenerate) {
-        url.searchParams.delete('regenerar');
-        return new NextResponse(null, { status: 303, headers: { location: `${url.pathname}${url.search}`, 'cache-control': 'private, no-store' } });
+        return new NextResponse(null, { status: 303, headers: { location: new URL(req.url).pathname, 'cache-control': 'private, no-store' } });
       }
     } catch (err) {
       // La generación ya está pagada: que no se pueda guardar no debe

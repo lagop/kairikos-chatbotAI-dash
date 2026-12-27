@@ -3,6 +3,7 @@
 import { useId, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { signOut } from 'next-auth/react';
+import { NETWORK_ERROR_TEXT } from '@/lib/error-text';
 
 type ChangeState =
   | { kind: 'idle' }
@@ -102,10 +103,10 @@ export function PasswordChangeForm() {
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       setState({ kind: 'error', message: mapPasswordError(res.status, data.error) });
-    } catch (err) {
+    } catch {
       setState({
         kind: 'error',
-        message: `Error de red: ${err instanceof Error ? err.message : 'desconocido'}`,
+        message: NETWORK_ERROR_TEXT,
       });
     }
   };

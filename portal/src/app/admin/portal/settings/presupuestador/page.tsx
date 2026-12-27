@@ -6,6 +6,7 @@ import { PageHeading } from '@/components/portal/PageHeading';
 import { EmptyState } from '@/components/portal/EmptyState';
 import { PremiumQuoterSettingsPanel } from '@/components/admin/PremiumQuoterSettingsPanel';
 import { loadActiveQuoterData } from '@/lib/premium-quoter';
+import { adminLoginPathFor } from '@/lib/login-return';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,7 +20,7 @@ export const metadata: Metadata = {
 export default async function AdminPremiumQuoterSettingsPage() {
   const session = await getSession();
   if (!session.isOperator) {
-    redirect('/portal/login?next=/admin/portal/settings/presupuestador');
+    redirect(adminLoginPathFor('/admin/portal/settings/presupuestador'));
   }
 
   const active = isDatabaseConfigured ? await loadActiveQuoterData(prisma) : null;

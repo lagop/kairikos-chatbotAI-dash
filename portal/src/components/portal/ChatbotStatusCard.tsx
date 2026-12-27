@@ -1,4 +1,5 @@
 import type { ChatbotStatusSummary, OnboardingStatus } from '@/types/portal';
+import { chatbotLaunchLine } from '@/lib/chatbot-status-copy';
 
 // WP-23 — extended from 5 to the 8 real ChatbotClient.state values
 // (schema.prisma's column comment / ALLOWED_STATES in
@@ -11,7 +12,7 @@ import type { ChatbotStatusSummary, OnboardingStatus } from '@/types/portal';
 const STATUS_LABEL: Record<OnboardingStatus, string> = {
   pending: 'Pendiente de configurar',
   'in-progress': 'En configuración',
-  'go-live-pending': 'Pidió salir a producción',
+  'go-live-pending': 'Pendiente de activar',
   ready: 'Listo, pendiente de aprobar',
   live: 'En producción',
   updating: 'Actualizando',
@@ -37,12 +38,6 @@ const STATUS_PILL: Record<OnboardingStatus, string> = {
 const PERCENT = new Intl.NumberFormat('es-ES', {
   style: 'percent',
   maximumFractionDigits: 1,
-});
-
-const DATE_FMT_LONG = new Intl.DateTimeFormat('es-ES', {
-  day: '2-digit',
-  month: 'long',
-  year: 'numeric',
 });
 
 /**
@@ -110,15 +105,13 @@ export function ChatbotStatusCard({
           <p className="text-xs font-semibold uppercase tracking-wider text-kairikos-accent2">
             Estado del chatbot
           </p>
-          <h2 className="mt-1 text-lg font-semibold">Tu bot en directo</h2>
+          <h2 className="mt-1 text-lg font-semibold">Tu chatbot</h2>
           <p
             className="mt-1 text-sm text-kairikos-muted"
             data-testid="go-live-date"
             data-go-live={summary.goLiveDate ?? ''}
           >
-            {summary.goLiveDate
-              ? `En producción desde el ${DATE_FMT_LONG.format(new Date(summary.goLiveDate))}`
-              : 'Aún no hemos puesto el chatbot en producción.'}
+            {chatbotLaunchLine(summary.status, summary.goLiveDate)}
           </p>
         </div>
         <span
@@ -147,7 +140,7 @@ export function ChatbotStatusCard({
           </dd>
         </div>
         <div className="rounded-xl border border-kairikos-border bg-kairikos-surface2 p-4">
-          <dt className="text-xs uppercase tracking-wider text-kairikos-muted">Tasa de fallback</dt>
+          <dt className="text-xs uppercase tracking-wider text-kairikos-muted">Sin respuesta</dt>
           <dd className="mt-1 flex items-baseline text-2xl font-semibold" data-testid="fallback-rate">
             {PERCENT.format(summary.last7Days.fallbackRate)}
             <TrendBadge
@@ -158,7 +151,7 @@ export function ChatbotStatusCard({
           </dd>
         </div>
         <div className="rounded-xl border border-kairikos-border bg-kairikos-surface2 p-4">
-          <dt className="text-xs uppercase tracking-wider text-kairikos-muted">Tasa de derivación</dt>
+          <dt className="text-xs uppercase tracking-wider text-kairikos-muted">Pasadas a una persona</dt>
           <dd className="mt-1 flex items-baseline text-2xl font-semibold" data-testid="escalation-rate">
             {PERCENT.format(summary.last7Days.escalationRate)}
             <TrendBadge
@@ -170,7 +163,10 @@ export function ChatbotStatusCard({
         </div>
       </dl>
 
-      <p className="mt-4 text-xs text-kairikos-muted">ID del espacio: {summary.spaceId}</p>
+      <p className="mt-4 text-xs text-kairikos-muted">
+        «Sin respuesta» son las conversaciones que el chatbot no supo contestar; «Pasadas a una persona», las que te
+        derivó a ti o a tu equipo.
+      </p>
     </div>
   );
 }

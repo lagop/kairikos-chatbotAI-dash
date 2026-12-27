@@ -123,7 +123,7 @@ export function WebWidgetOriginsCard({
 
   return (
     <div className="space-y-3 rounded-lg border border-kairikos-border p-4" data-testid="admin-web-origins">
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h3 className="text-sm font-semibold">Widget web: webs permitidas</h3>
           <p className="mt-1 text-xs text-kairikos-muted">

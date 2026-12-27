@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { ChatbotMessageCaps } from '@/lib/chatbot-settings';
+import { NETWORK_ERROR_TEXT } from '@/lib/error-text';
 
 // =============================================================================
 // /admin/portal/settings/chatbot — el tope de mensajes al mes por tarifa.
@@ -82,8 +83,8 @@ export function ChatbotSettingsPanel({ initialCaps }: { initialCaps: ChatbotMess
       }
       setSaved(true);
       router.refresh();
-    } catch (err) {
-      setError(`Error de red: ${err instanceof Error ? err.message : 'desconocido'}`);
+    } catch {
+      setError(NETWORK_ERROR_TEXT);
     } finally {
       setSaving(false);
     }

@@ -2,6 +2,7 @@ import 'server-only';
 import { parseJsonObject } from './ai-json';
 import { logError } from './observability';
 import { resolveActiveAnthropicCredentials } from './anthropic-credentials';
+import { fetchLong } from './outbound-fetch';
 
 // =============================================================================
 // Fase 1.3 — el redactor de artículos.
@@ -186,7 +187,7 @@ export async function generateArticleDraft(input: GenerateArticleInput): Promise
   const model = process.env.ANTHROPIC_SEO_CONTENT_MODEL ?? resolved.model;
 
   try {
-    const res = await fetch(`${baseUrl}/v1/messages`, {
+    const res = await fetchLong(`${baseUrl}/v1/messages`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',

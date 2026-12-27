@@ -159,7 +159,7 @@ export function ChatbotKnowledgeCard({
       <div>
         <p className="text-sm font-semibold">Lo que tu bot sabe de ti</p>
         <p className="text-xs text-kairikos-muted">
-          Además de las preguntas frecuentes del onboarding, puedes darle documentos tuyos o páginas de tu web. El bot
+          Además de las preguntas frecuentes de tu configuración, puedes darle documentos tuyos o páginas de tu web. El bot
           los usará para responder, y seguirá sin inventarse nada que no esté aquí.
         </p>
       </div>
@@ -248,7 +248,7 @@ export function ChatbotKnowledgeCard({
 
       {documents.length === 0 ? (
         <p className="text-sm text-kairikos-muted">
-          Todavía no has añadido nada. De momento tu bot responde solo con las preguntas frecuentes del onboarding.
+          Todavía no has añadido nada. De momento tu bot responde solo con las preguntas frecuentes de tu configuración.
         </p>
       ) : (
         <ul className="space-y-2" data-testid="knowledge-list">

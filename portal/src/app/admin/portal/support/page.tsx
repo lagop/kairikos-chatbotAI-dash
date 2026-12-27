@@ -7,6 +7,7 @@ import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { getSession } from '@/lib/session';
 import { listSupportRequests, type SupportRequestRow } from '@/lib/support-requests';
 import { setSupportRequestStatusAction } from './actions';
+import { adminLoginPathFor } from '@/lib/login-return';
 
 export const dynamic = 'force-dynamic';
 
@@ -99,7 +100,7 @@ export default async function AdminSupportInboxPage(
   const searchParams = await props.searchParams;
   const session = await getSession();
   if (!session.isOperator) {
-    redirect('/portal/login?next=/admin/portal/support');
+    redirect(adminLoginPathFor('/admin/portal/support'));
   }
 
   const filter: FilterValue =

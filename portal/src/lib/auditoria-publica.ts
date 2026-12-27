@@ -3,6 +3,7 @@ import 'server-only';
 import type { PrismaClient } from '@prisma/client';
 import { auditWebsite } from '@/lib/seo-audit';
 import { logError } from '@/lib/observability';
+import { InMemoryRateLimiter } from '@/lib/operator-crypto';
 
 // =============================================================================
 // «Dinos tu web y te decimos qué le falta»: el gancho público de /seo/.
@@ -69,6 +70,14 @@ export interface FotoDeWeb {
 export type ResultadoDeAuditoria =
   | { ok: true; foto: FotoDeWeb }
   | { ok: false; error: 'url_invalida' | 'tope_global' | 'tope_ip' | 'no_alcanzable' };
+
+// 26/12/2026 — los topes contaban filas de la caché, y una descarga que falla no
+// deja fila: con webs que no responden se podía pedir sin fin, que es justo lo
+// que hay que acotar (cada intento sale de nuestra IP hacia la web de otro, y una
+// que tarda en fallar ocupa más que una buena). Las fallidas y las que están en
+// curso se cuentan aquí, en memoria; las buenas, en la caché como siempre.
+const intentosSinFila = new InMemoryRateLimiter(24 * 60 * 60 * 1000);
+const CLAVE_GLOBAL = 'todas';
 
 type PrismaAuditoria = Pick<PrismaClient, 'auditoriaPublicaCache'>;
 
@@ -183,12 +192,16 @@ export async function fotoDeWeb(
 
   // Con el tope alcanzado y una foto caducada, se sirve la vieja: el visitante
   // no tiene por qué pagar un tope que no es suyo, y servirla no descarga nada.
-  if (nuevasHoy >= MAX_AUDITORIAS_NUEVAS_POR_DIA) {
+  const claveIp = `ip:${entrada.ipHash}`;
+  if (nuevasHoy + intentosSinFila.used(CLAVE_GLOBAL) >= MAX_AUDITORIAS_NUEVAS_POR_DIA) {
     return guardada ? desdeLaCache(guardada) : { ok: false, error: 'tope_global' };
   }
-  if (nuevasDeEstaIp >= MAX_AUDITORIAS_NUEVAS_POR_IP) {
+  if (nuevasDeEstaIp + intentosSinFila.used(claveIp) >= MAX_AUDITORIAS_NUEVAS_POR_IP) {
     return guardada ? desdeLaCache(guardada) : { ok: false, error: 'tope_ip' };
   }
+  // Se apunta ANTES de descargar: si no, cien peticiones a la vez pasan todas.
+  intentosSinFila.check(claveIp, MAX_AUDITORIAS_NUEVAS_POR_IP);
+  intentosSinFila.check(CLAVE_GLOBAL, MAX_AUDITORIAS_NUEVAS_POR_DIA);
 
   // checkLinks: false — una petición y no once. El porqué, en seo-audit.ts.
   const auditoria = await auditWebsite(url, { checkLinks: false });
@@ -225,5 +238,8 @@ export async function fotoDeWeb(
     },
   });
 
+  // Ya tiene fila, que es la que cuenta.
+  intentosSinFila.refund(claveIp);
+  intentosSinFila.refund(CLAVE_GLOBAL);
   return desdeLaCache(fila);
 }

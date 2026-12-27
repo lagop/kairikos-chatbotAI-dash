@@ -5,6 +5,7 @@ import { getSession } from '@/lib/session';
 import { PageHeading } from '@/components/portal/PageHeading';
 import { getContentGenerationMinIntervalDays } from '@/lib/seo-settings';
 import { SeoSettingsPanel } from '@/components/portal/SeoSettingsPanel';
+import { adminLoginPathFor } from '@/lib/login-return';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,7 +19,7 @@ export const metadata: Metadata = {
 export default async function AdminSeoSettingsPage() {
   const session = await getSession();
   if (!session.isOperator) {
-    redirect('/portal/login?next=/admin/portal/settings/seo');
+    redirect(adminLoginPathFor('/admin/portal/settings/seo'));
   }
 
   const contentGenerationMinIntervalDays = await getContentGenerationMinIntervalDays();

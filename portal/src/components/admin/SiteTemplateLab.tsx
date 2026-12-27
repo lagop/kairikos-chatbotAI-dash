@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CHECK_SAMPLES, checkPlan, runSiteChecks, type CheckPlanItem, type CheckRun, type CheckStyle } from '@/lib/site-template-checks';
 import type { TemplateDiffPart } from '@/lib/site-template-diff';
+import { NETWORK_ERROR_TEXT } from '@/lib/error-text';
 
 // =============================================================================
 // Webs con IA, entrega 2 (27/10/2026) — el taller de plantillas del operador.
@@ -135,8 +136,9 @@ export function SiteTemplateLab({
   const [unreadable, setUnreadable] = useState<Set<string>>(new Set());
 
   const refresh = useCallback(async () => {
-    const res = await fetch('/api/admin/portal/site-templates', { cache: 'no-store' });
-    if (res.ok) setTemplates(((await res.json()) as { templates: SiteTemplateRow[] }).templates);
+    // Un corte de red aquí no es un error que enseñar: se vuelve a pedir solo.
+    const res = await fetch('/api/admin/portal/site-templates', { cache: 'no-store' }).catch(() => null);
+    if (res?.ok) setTemplates(((await res.json()) as { templates: SiteTemplateRow[] }).templates);
   }, []);
 
   // Mientras alguna se genera o se corrige, se consulta cada 5 s.
@@ -164,8 +166,9 @@ export function SiteTemplateLab({
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ runs }),
-      });
-      if (res.status === 422) setUnreadable((prev) => new Set(prev).add(pending.id));
+      }).catch(() => null);
+      if (!res) setError(NETWORK_ERROR_TEXT);
+      if (res?.status === 422) setUnreadable((prev) => new Set(prev).add(pending.id));
       checkingRef.current = null;
       setChecking(null);
       await refresh();
@@ -180,8 +183,13 @@ export function SiteTemplateLab({
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ ...form, variante: form.variante || null }),
-    });
-    setSending(false);
+    })
+      .catch(() => null)
+      .finally(() => setSending(false));
+    if (!res) {
+      setError(NETWORK_ERROR_TEXT);
+      return;
+    }
     if (res.status === 429) {
       setError('Se ha llegado al tope de plantillas de hoy. Vuelve mañana.');
       return;
@@ -195,11 +203,13 @@ export function SiteTemplateLab({
   }
 
   async function accion(id: string, accion: 'aprobar' | 'retirar' | 'reintentar' | 'descartar' | 'restaurar', version?: string) {
-    await fetch(`/api/admin/portal/site-templates/${id}/estado`, {
+    setError(null);
+    const res = await fetch(`/api/admin/portal/site-templates/${id}/estado`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(version ? { accion, version } : { accion }),
-    });
+    }).catch(() => null);
+    if (!res?.ok) setError(res ? 'No se ha podido hacer. Recarga la página y vuelve a probar.' : NETWORK_ERROR_TEXT);
     await refresh();
   }
 

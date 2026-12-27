@@ -137,8 +137,8 @@ export function ProspectingMetricsCard({ metrics }: { metrics: ProspectingMetric
       </div>
 
       <BreakdownTable
-        title="Por rubro"
-        emptyHint="Todavía no hay prospectos con rubro registrado."
+        title="Por sector"
+        emptyHint="Todavía no hay prospectos con sector registrado."
         breakdown={metrics.byCategory}
       />
       <BreakdownTable

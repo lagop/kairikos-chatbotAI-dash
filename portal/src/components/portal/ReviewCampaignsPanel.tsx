@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { errorText, NETWORK_ERROR_TEXT } from '@/lib/error-text';
 
 // =============================================================================
 // WP-22b — create/manage review-request campaigns from /portal/resenas.
@@ -70,15 +71,24 @@ export function ReviewCampaignsPanel({ campaigns }: { campaigns: CampaignSummary
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        setMessage({ kind: 'error', text: `No se pudo crear la campaña. ${data?.error ?? res.statusText}` });
+        setMessage({ kind: 'error', text: `No se pudo crear la campaña. ${data?.detail ?? errorText(data?.error)}` });
         return;
       }
-      setMessage({ kind: 'success', text: `Campaña creada — ${data.sent + data.skipped} enviadas, ${data.failed} fallidas.` });
+      const omitted = [
+        data.skippedRecent > 0 ? `${data.skippedRecent} ya invitados en los últimos 90 días` : null,
+        data.skippedOptedOut > 0 ? `${data.skippedOptedOut} que pidieron no recibir más correos` : null,
+      ].filter(Boolean);
+      setMessage({
+        kind: 'success',
+        text:
+          `Campaña creada — ${data.sent + data.skipped} enviadas, ${data.failed} fallidas.` +
+          (omitted.length > 0 ? ` No se ha escrito a: ${omitted.join(' y ')}.` : ''),
+      });
       setName('');
       setRecipientsText('');
       router.refresh();
-    } catch (err) {
-      setMessage({ kind: 'error', text: `Error de red: ${err instanceof Error ? err.message : 'desconocido'}` });
+    } catch {
+      setMessage({ kind: 'error', text: NETWORK_ERROR_TEXT });
     } finally {
       setBusy(null);
     }

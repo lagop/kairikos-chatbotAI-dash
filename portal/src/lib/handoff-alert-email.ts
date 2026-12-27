@@ -1,5 +1,6 @@
 import 'server-only';
 import { notifyFromAddress } from './email-sender';
+import { portalBaseUrl } from './portal-base-url';
 
 // =============================================================================
 // Aviso inmediato al negocio cuando el bot deriva una conversación.
@@ -27,7 +28,7 @@ import { notifyFromAddress } from './email-sender';
 // =============================================================================
 
 const FROM_ADDRESS = notifyFromAddress();
-const PORTAL_BASE_URL = process.env.NEXT_PUBLIC_PORTAL_URL ?? 'https://portal.kairikos.com';
+const PORTAL_BASE_URL = portalBaseUrl();
 
 const PRIVACY_NOTE = 'Por privacidad, este correo no incluye datos de la persona ni lo que ha escrito.';
 

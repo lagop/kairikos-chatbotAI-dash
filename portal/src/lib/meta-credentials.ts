@@ -138,8 +138,8 @@ export interface MetaConfigIds {
 /**
  * Saves the Embedded Signup Configuration ids — a separate action
  * from saveMetaCredential on purpose: neither value is secret, so this
- * skips both the TOTP step-up gate and the verify-against-Meta call
- * that guard the app id/secret pair (there is no cheap way to validate
+ * skips the verify-against-Meta call
+ * that guards the app id/secret pair (there is no cheap way to validate
  * a config_id in isolation short of a real signup attempt, and a wrong
  * one just fails cleanly — and visibly — the next time a client tries
  * to connect, not silently or expensively). Same posture as

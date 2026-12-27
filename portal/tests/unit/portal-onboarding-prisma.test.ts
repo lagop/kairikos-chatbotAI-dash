@@ -141,21 +141,10 @@ describe('getOnboarding (WP-25, prisma read when DB configured + real session)',
     expect(result).toBe(MOCK_TIMELINE);
   });
 
-  it('falls back to legacy portalFetch/mock when Prisma throws', async () => {
+  it('si la base falla, sube el error: nunca enseña los hitos de otra empresa', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    resolveClientFromSession.mockResolvedValueOnce({
-      clientId: 'client-real-3',
-      email: 'owner3@realclient.example.com',
-      source: 'database',
-    });
-    findMany.mockRejectedValueOnce(new Error('connection terminated'));
-
-    const result = await getOnboarding('any-token');
-    expect(result).toBe(MOCK_TIMELINE);
-    expect(errorSpy).toHaveBeenCalledWith(
-      expect.stringContaining('[getOnboarding]'),
-      expect.any(Error),
-    );
+    resolveClientFromSession.mockRejectedValueOnce(new Error('connection terminated'));
+    await expect(getOnboarding('any-token')).rejects.toThrow('connection terminated');
     errorSpy.mockRestore();
   });
 });

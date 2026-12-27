@@ -4,6 +4,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useRouter } from 'next/navigation';
 import { withChatbot } from '@/lib/wizard-url';
 import { buildWidgetSnippet } from '@/lib/web-widget-snippet';
+import { NETWORK_ERROR_TEXT } from '@/lib/error-text';
 
 // =============================================================================
 // Canales Fase 4 — tarjeta "Web" en /portal/canales. A diferencia de
@@ -37,7 +38,7 @@ export interface WebEmbedSummary {
 }
 
 const ERROR_LABEL: Record<string, string> = {
-  channel_not_in_plan: 'El widget Web no está incluido en tu plan actual.',
+  channel_not_in_plan: 'El chat para tu web no está incluido en tu plan actual.',
   forbidden: 'Este producto no está disponible ahora mismo.',
   service_unavailable: 'No disponible en este momento — contacta con soporte.',
   invalid_body: 'Color u posición inválidos.',
@@ -103,12 +104,12 @@ export function WebChannelCard({
       const res = await fetch(withChatbot('/api/portal/channels/web/enable', clientProductId), { method: 'POST' });
       if (!res.ok) {
         const detail = await res.json().catch(() => null);
-        setError(ERROR_LABEL[detail?.error] ?? 'No se pudo activar el widget.');
+        setError(ERROR_LABEL[detail?.error] ?? 'No se pudo activar el chat.');
         return;
       }
       router.refresh();
-    } catch (err) {
-      setError(`Error de red: ${err instanceof Error ? err.message : 'desconocido'}`);
+    } catch {
+      setError(NETWORK_ERROR_TEXT);
     } finally {
       setBusy(false);
     }
@@ -121,12 +122,12 @@ export function WebChannelCard({
       const res = await fetch(withChatbot('/api/portal/channels/web/disable', clientProductId), { method: 'POST' });
       if (!res.ok) {
         const detail = await res.json().catch(() => null);
-        setError(ERROR_LABEL[detail?.error] ?? 'No se pudo desactivar el widget.');
+        setError(ERROR_LABEL[detail?.error] ?? 'No se pudo desactivar el chat.');
         return;
       }
       router.refresh();
-    } catch (err) {
-      setError(`Error de red: ${err instanceof Error ? err.message : 'desconocido'}`);
+    } catch {
+      setError(NETWORK_ERROR_TEXT);
     } finally {
       setBusy(false);
     }
@@ -147,8 +148,8 @@ export function WebChannelCard({
         return;
       }
       router.refresh();
-    } catch (err) {
-      setError(`Error de red: ${err instanceof Error ? err.message : 'desconocido'}`);
+    } catch {
+      setError(NETWORK_ERROR_TEXT);
     } finally {
       setBusy(false);
     }
@@ -183,8 +184,8 @@ export function WebChannelCard({
       if (Array.isArray(detail?.allowedOrigins)) setOriginsText(detail.allowedOrigins.join('\n'));
       setOriginsSaved(true);
       router.refresh();
-    } catch (err) {
-      setOriginsError(`Error de red: ${err instanceof Error ? err.message : 'desconocido'}`);
+    } catch {
+      setOriginsError(NETWORK_ERROR_TEXT);
     } finally {
       setBusy(false);
     }
@@ -206,7 +207,7 @@ export function WebChannelCard({
         <div>
           <h2 className="text-lg font-semibold">Web</h2>
           <p className="mt-1 text-sm text-kairikos-muted">
-            Añade la burbuja de chat de Kairikos a tu propia web con un snippet.
+            Añade la burbuja de chat de Kairikos a tu propia web copiando y pegando un código.
           </p>
         </div>
         {isActive ? <span className="pill-success">Activo</span> : null}
@@ -214,7 +215,7 @@ export function WebChannelCard({
 
       {!allowed ? (
         <p className="text-sm text-kairikos-muted" data-testid="web-locked">
-          El widget Web no está incluido en tu plan actual. Contacta con soporte para ampliar tu plan de chatbot.
+          El chat para tu web no está incluido en tu plan actual. Contacta con soporte para ampliar tu plan de chatbot.
         </p>
       ) : !embed || !isActive ? (
         <>
@@ -224,7 +225,7 @@ export function WebChannelCard({
             </p>
           ) : null}
           <button type="button" className="btn-primary" onClick={enable} disabled={busy} data-testid="web-enable-button">
-            {busy ? 'Activando…' : 'Activar widget'}
+            {busy ? 'Activando…' : 'Activar el chat'}
           </button>
         </>
       ) : (
@@ -250,7 +251,7 @@ export function WebChannelCard({
           ) : null}
 
           <div>
-            <p className="label">Snippet para tu web</p>
+            <p className="label">Código para tu web</p>
             <pre
               className="overflow-x-auto rounded-lg border border-kairikos-border bg-kairikos-surface2 p-3 text-xs"
               data-testid="web-snippet"
@@ -258,7 +259,7 @@ export function WebChannelCard({
               {snippet}
             </pre>
             <button type="button" className="btn-ghost mt-2" onClick={copySnippet} data-testid="web-copy-snippet">
-              {copied ? 'Copiado ✓' : 'Copiar snippet'}
+              {copied ? 'Copiado ✓' : 'Copiar código'}
             </button>
           </div>
 
@@ -303,7 +304,7 @@ export function WebChannelCard({
             </label>
             <p className="text-xs text-kairikos-muted">
               Una por línea, por ejemplo <code>https://www.tunegocio.com</code>. Si la dejas vacía, el chat funciona en
-              cualquier web donde se pegue el snippet. Si pones alguna, solo en esas: así nadie puede copiar tu snippet a
+              cualquier web donde se pegue el código. Si pones alguna, solo en esas: así nadie puede copiar tu código a
               otra web y gastar tus mensajes del mes.
             </p>
             <textarea
@@ -342,7 +343,7 @@ export function WebChannelCard({
           </div>
 
           <button type="button" className="btn-ghost" onClick={disable} disabled={busy} data-testid="web-disable-button">
-            {busy ? 'Desactivando…' : 'Desactivar widget'}
+            {busy ? 'Desactivando…' : 'Desactivar el chat'}
           </button>
         </>
       )}

@@ -3,6 +3,7 @@ import { parseJsonObject } from './ai-json';
 import { logError } from './observability';
 import { resolveActiveAnthropicCredentials } from './anthropic-credentials';
 import { INTENT_DESCRIPTIONS, isKnownIntent, type AssistantIntent } from './assistant-catalogue';
+import { fetchAi } from './outbound-fetch';
 
 // =============================================================================
 // Fase 5b — la parte de IA del asistente, que es deliberadamente pequeña.
@@ -98,7 +99,7 @@ export async function classifyQuestion(question: string): Promise<ClassifyResult
   const model = process.env.ANTHROPIC_ASSISTANT_MODEL ?? resolved.model;
 
   try {
-    const res = await fetch(`${baseUrl}/v1/messages`, {
+    const res = await fetchAi(`${baseUrl}/v1/messages`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -148,7 +149,7 @@ export async function narrate(
   const model = process.env.ANTHROPIC_ASSISTANT_MODEL ?? resolved.model;
 
   try {
-    const res = await fetch(`${baseUrl}/v1/messages`, {
+    const res = await fetchAi(`${baseUrl}/v1/messages`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',

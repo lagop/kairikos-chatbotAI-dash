@@ -1,7 +1,5 @@
-import { NextResponse, type NextRequest } from 'next/server';
-import { isDatabaseConfigured } from '@/lib/prisma';
 import { retryPendingChannelWebhooks } from '@/lib/channel-webhook';
-import { isAuthorizedCronRequest } from '@/lib/cron-auth';
+import { cronRoute } from '@/lib/cron-route';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -20,13 +18,7 @@ export const maxDuration = 60;
  * an operator to retry manually from /admin/portal/[clientId] instead.
  */
 
-export async function GET(req: NextRequest) {
-  if (!isAuthorizedCronRequest(req)) {
-    return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
-  }
-  if (!isDatabaseConfigured) {
-    return NextResponse.json({ error: 'service_unavailable' }, { status: 503 });
-  }
+export const GET = cronRoute('sync-channel-webhooks', async () => {
   const result = await retryPendingChannelWebhooks();
-  return NextResponse.json(result);
-}
+  return result;
+});

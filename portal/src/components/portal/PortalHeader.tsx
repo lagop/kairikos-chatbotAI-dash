@@ -1,5 +1,8 @@
+'use client';
+
+import { usePathname } from 'next/navigation';
 import Link from 'next/link';
-import { portalNavFor } from '@/lib/portal-nav';
+import { isPortalPageWithoutNav, portalNavFor, type PortalNavOptions } from '@/lib/portal-nav';
 import { ThemeToggle } from '@/components/portal/ThemeToggle';
 import { PortalMobileNav } from '@/components/portal/PortalMobileNav';
 import { UserMenu } from '@/components/portal/UserMenu';
@@ -7,17 +10,18 @@ import { UserMenu } from '@/components/portal/UserMenu';
 export function PortalHeader({
   email,
   businessName,
-  showVillas = false,
-  showCartera = false,
+  nav = {},
 }: {
   email: string | null;
   businessName?: string;
-  /** El cliente tiene la reserva de villas: su entrada sale en el menú (ver portal-nav.ts). */
-  showVillas?: boolean;
-  /** El cliente tiene la cartera inmobiliaria: ídem. */
-  showCartera?: boolean;
+  /** Qué entradas del menú le tocan a este cliente (ver portal-nav.ts). */
+  nav?: PortalNavOptions;
 }) {
-  const navItems = portalNavFor({ villas: showVillas, cartera: showCartera });
+  // Las pantallas de acceso llevan solo la marca y el tema: un menú que devuelve
+  // siempre al acceso no lleva a ninguna parte. Se decide por la ruta y no en el
+  // layout, que no se vuelve a pintar al navegar dentro de /portal.
+  const signedOut = isPortalPageWithoutNav(usePathname() ?? '/portal');
+  const navItems = portalNavFor(nav);
   return (
     <header className="sticky top-0 z-10 border-b border-kairikos-border bg-kairikos-bg/80 backdrop-blur">
       <div className="mx-auto flex max-w-page items-center justify-between px-4 py-3 sm:px-6">
@@ -25,7 +29,7 @@ export function PortalHeader({
           <Link href="/portal" className="flex items-center gap-2">
             <span
               aria-hidden
-              className="grid h-8 w-8 place-items-center rounded-lg bg-kairikos-accent text-sm font-bold"
+              className="grid h-8 w-8 place-items-center rounded-lg bg-kairikos-accent-solid text-sm font-bold text-white"
             >
               K
             </span>
@@ -38,7 +42,7 @@ export function PortalHeader({
           ) : null}
         </div>
         <div className="flex items-center gap-1">
-          <PortalMobileNav showVillas={showVillas} showCartera={showCartera} />
+          {signedOut ? null : <PortalMobileNav nav={nav} />}
           <ThemeToggle />
           {email ? <UserMenu email={email} businessName={businessName} /> : null}
         </div>
@@ -52,6 +56,7 @@ export function PortalHeader({
           ~1120px). A dedicated row can never compete with the rest of the
           header for horizontal space, same reasoning as the mobile nav
           row below. */}
+      {signedOut ? null : (
       <nav aria-label="Navegación principal" className="hidden border-t border-kairikos-border/60 sm:block lg:hidden">
         <ul className="mx-auto flex max-w-page gap-1 overflow-x-auto px-4 py-2 sm:px-6">
           {navItems.map((item) => (
@@ -72,6 +77,7 @@ export function PortalHeader({
           ))}
         </ul>
       </nav>
+      )}
     </header>
   );
 }

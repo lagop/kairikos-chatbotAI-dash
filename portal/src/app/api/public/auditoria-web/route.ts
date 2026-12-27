@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { prisma, isDatabaseConfigured } from '@/lib/prisma';
-import { hashIp } from '@/lib/public-draft-request';
+import { hashIp } from '@/lib/ip-hash';
 import { fotoDeWeb } from '@/lib/auditoria-publica';
 import { logError } from '@/lib/observability';
 import { clientIpFromHeaders } from '@/lib/client-ip';

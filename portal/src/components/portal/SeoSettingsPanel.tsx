@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { NETWORK_ERROR_TEXT } from '@/lib/error-text';
 
 // =============================================================================
 // /admin/portal/settings/seo — the operator's cadence knob for
@@ -60,8 +61,8 @@ export function SeoSettingsPanel({ initialMinIntervalDays }: { initialMinInterva
       }
       setSaved(true);
       router.refresh();
-    } catch (err) {
-      setError(`Error de red: ${err instanceof Error ? err.message : 'desconocido'}`);
+    } catch {
+      setError(NETWORK_ERROR_TEXT);
     } finally {
       setSaving(false);
     }
@@ -86,7 +87,8 @@ export function SeoSettingsPanel({ initialMinIntervalDays }: { initialMinInterva
             className="input w-24"
             value={value}
             onChange={(e) => setValue(e.target.value)}
-            data-testid="seo-settings-interval-input"
+            aria-label="Días entre artículos"
+                data-testid="seo-settings-interval-input"
           />
           <span className="text-sm text-kairikos-muted">días</span>
         </div>

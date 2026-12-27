@@ -275,6 +275,31 @@ export function looksLikeWhatsAppCapable(e164: string): boolean {
 /** Terminal values of CallEvent.callerNotifyChannel. */
 export type CallerNotifyOutcome = 'whatsapp' | 'sms' | 'blocked' | 'throttled' | 'unreachable';
 
+// ---------------------------------------------------------------------------
+// 26/12/2026 — reclamar ANTES de enviar.
+//
+// Hasta hoy se enviaba y se apuntaba después. El scheduler se rinde a los
+// 120 s pero el barrido sigue corriendo en el servidor: la vuelta siguiente
+// leía las mismas filas, aún sin apuntar, y la persona recibía dos mensajes.
+// Lo mismo entre el aviso al dueño en segundo plano y el del barrido.
+//
+// Ahora cada envío se reclama con un updateMany condicionado, y solo manda
+// quien consigue la fila. Si el proveedor contesta que no, la reclamación se
+// suelta y el reintento de siempre sigue ahí. Si el proceso muere a medias, o
+// la respuesta no llega, no se puede saber si salió: se da por hecho y NO se
+// repite. Entre perder un aviso y escribir dos veces a un desconocido desde el
+// número del cliente, se pierde el aviso — la llamada sigue en su portal.
+// ---------------------------------------------------------------------------
+
+/** Valor de callerNotifyChannel (y de ownerNotifyError) mientras se envía. */
+export const NOTIFY_SENDING = 'sending';
+
+/** Lo que se deja escrito cuando un envío se quedó a medias. */
+export const NOTIFY_INTERRUPTED = 'interrumpido: no se sabe si salió, no se repite';
+
+/** Pasado esto, un 'sending' no es un envío en curso: es un proceso que murió. */
+export const SENDING_STALE_MINUTES = 15;
+
 export interface MessagingDeps {
   /** Injected so tests use the in-memory fake rather than module mocks. */
   telephony?: TelephonyProvider;
@@ -294,6 +319,8 @@ interface CallRow {
   startedAt: Date;
   callerNotifyAttempts: number;
   ownerNotifyAttempts: number;
+  /** Opcional solo para los dobles de prueba: CALL_SELECT lo trae siempre. */
+  callerNotifyChannel?: string | null;
   notifiedCallerAt: Date | null;
   notifiedOwnerAt: Date | null;
   callbackSlotAt: Date | null;
@@ -337,6 +364,7 @@ const CALL_SELECT = {
   startedAt: true,
   callerNotifyAttempts: true,
   ownerNotifyAttempts: true,
+  callerNotifyChannel: true,
   notifiedCallerAt: true,
   notifiedOwnerAt: true,
   // Fase 3 — lo necesita el barrido de recordatorios, que reutiliza este
@@ -441,7 +469,12 @@ async function isThrottled(
     where: {
       clientId,
       fromNumber,
-      notifiedCallerAt: { gte: since },
+      // Un envío en curso a este mismo número cuenta como enviado: dos
+      // llamadas seguidas de la misma persona en dos barridos a la vez.
+      OR: [
+        { notifiedCallerAt: { gte: since } },
+        { callerNotifyChannel: NOTIFY_SENDING, startedAt: { gte: since } },
+      ],
       id: { not: excludeCallId },
     },
     select: { id: true },
@@ -558,7 +591,9 @@ export async function notifyCaller(
   })) as CallRow | null;
 
   if (!call) return { status: 'skipped', reason: 'not_found' };
-  if (call.notifiedCallerAt) return { status: 'skipped', reason: 'already_resolved' };
+  if (call.notifiedCallerAt || call.callerNotifyChannel === NOTIFY_SENDING) {
+    return { status: 'skipped', reason: 'already_resolved' };
+  }
   if (call.withheld || !call.fromNumber) return { status: 'skipped', reason: 'unreachable' };
   if (call.startedAt.getTime() + CALLER_DELAY_SECONDS * 1000 > now.getTime()) {
     return { status: 'skipped', reason: 'not_due' };
@@ -582,18 +617,50 @@ export async function notifyCaller(
     return { status: 'skipped', reason: 'throttled' };
   }
 
+  // A partir de aquí se envía. La fila se reclama antes de preparar nada: ver
+  // «reclamar ANTES de enviar» en la cabecera de NOTIFY_SENDING.
+  const claimed = await prisma.callEvent.updateMany({
+    where: { id: call.id, notifiedCallerAt: null, callerNotifyChannel: null },
+    data: { callerNotifyChannel: NOTIFY_SENDING },
+  });
+  if (claimed.count === 0) return { status: 'skipped', reason: 'already_resolved' };
+
+  // Mientras no haya salido nada, un fallo nuestro (la base, un horario
+  // ilegible) devuelve la fila a la cola. Después ya no.
+  const progress = { dispatched: false };
+  try {
+    return await deliverToCaller(prisma, call, call.fromNumber, deps, now, progress);
+  } catch (err) {
+    if (!progress.dispatched) {
+      const released = await finishCallerFailure(prisma, call, err instanceof Error ? err.message : 'unknown error', false);
+      logError('recall_messaging.caller_prepare_failed', err, { callEventId: call.id }, 'warn');
+      return released;
+    }
+    throw err;
+  }
+}
+
+/** La mitad que envía, con la fila ya reclamada por notifyCaller. */
+async function deliverToCaller(
+  prisma: PrismaClient,
+  call: CallRow,
+  fromNumber: string,
+  deps: MessagingDeps,
+  now: Date,
+  progress: { dispatched: boolean },
+): Promise<CallerNotifyResult> {
   const hours = parseBusinessHours(call.subscription.businessHours);
   const open = isWithinBusinessHours(hours, now, call.subscription.timezone);
   const business = businessNameOf(call);
   // 15/11/2026 — el idioma que sugiere el prefijo, si el negocio lo tiene
   // activo; si no, español. Ver recall-caller-language.ts.
-  const wanted = callerLanguageFor(call.fromNumber, parseCallerLanguages(call.subscription.callerLanguages));
+  const wanted = callerLanguageFor(fromNumber, parseCallerLanguages(call.subscription.callerLanguages));
 
   // --- WhatsApp first, when the number could plausibly have it ----------
   let lastError = 'no_channel_available';
   let permanent = false;
 
-  if (looksLikeWhatsAppCapable(call.fromNumber)) {
+  if (looksLikeWhatsAppCapable(fromNumber)) {
     const credentials = metaCredentialsFor(call);
     if (!credentials) {
       lastError = 'meta_connection_unavailable';
@@ -659,7 +726,8 @@ export async function notifyCaller(
               ],
             };
 
-      const sent = await sendTemplate(credentials.token, credentials.phoneNumberId, call.fromNumber, template);
+      progress.dispatched = true;
+      const sent = await sendTemplate(credentials.token, credentials.phoneNumberId, fromNumber, template);
 
       // Fase 0 — al libro mayor, salga bien o mal. Ver message-ledger.ts:
       // un envío rechazado no cuesta dinero pero explica un hueco en el
@@ -673,7 +741,7 @@ export async function notifyCaller(
         kind: 'template',
         category: 'UTILITY',
         templateName: template.name,
-        toE164: call.fromNumber,
+        toE164: fromNumber,
         providerMessageId: sent.ok ? metaMessageId(sent.data) : null,
         ok: sent.ok,
         error: sent.ok ? null : sent.error,
@@ -738,7 +806,8 @@ export async function notifyCaller(
     open ? null : (describeNextOpening(hours, now, call.subscription.timezone, wanted) ?? VAGUE_OPENING[wanted]),
   );
 
-  const sms = await provider.sendSms({ to: call.fromNumber, from, body });
+  progress.dispatched = true;
+  const sms = await provider.sendSms({ to: fromNumber, from, body });
 
   // `category` va nula: es de Meta, y en SMS el concepto no existe. El
   // coste de un SMS depende del destino, no de una categoría, y lo
@@ -750,7 +819,7 @@ export async function notifyCaller(
     productCode: 'recall',
     channel: 'sms',
     kind: 'free_form',
-    toE164: call.fromNumber,
+    toE164: fromNumber,
     providerMessageId: sms.ok ? sms.data.providerSid : null,
     ok: sms.ok,
     error: sms.ok ? null : sms.error,
@@ -769,7 +838,7 @@ export async function notifyCaller(
     });
     return { status: 'sent', channel: 'sms' };
   }
-  return finishCallerFailure(prisma, call, sms.error, false);
+  return finishCallerFailure(prisma, call, sms.error, sms.maybeSent === true);
 }
 
 /** Record a failed attempt, and stop trying once the budget is spent or
@@ -787,7 +856,8 @@ async function finishCallerFailure(
     data: {
       callerNotifyAttempts: attempts,
       callerNotifyError: error.slice(0, 500),
-      ...(giveUp ? { callerNotifyChannel: 'unreachable' } : {}),
+      // null suelta la reclamación: el barrido siguiente lo reintenta.
+      callerNotifyChannel: giveUp ? 'unreachable' : null,
     },
   });
   return { status: 'failed', error, giveUp };
@@ -841,6 +911,19 @@ export async function notifyOwner(
   const credentials = metaCredentialsFor(call);
   if (!credentials) return { status: 'skipped', reason: 'no_connection' };
 
+  // Antes de reclamar: si el recado no se puede leer, esto lanza, y con la
+  // fila aún libre el barrido siguiente lo vuelve a intentar.
+  const bodyParams = [describeCaller(call), describeMessage(call)];
+
+  // Se reclama con la fecha de envío, que es lo que ya miran el barrido y
+  // esta misma función; ownerNotifyError dice que aún está en curso. Si Meta
+  // contesta que no, abajo se devuelve a null y se reintenta como siempre.
+  const claimed = await prisma.callEvent.updateMany({
+    where: { id: call.id, notifiedOwnerAt: null },
+    data: { notifiedOwnerAt: now, ownerNotifyError: NOTIFY_SENDING },
+  });
+  if (claimed.count === 0) return { status: 'skipped', reason: 'already_sent' };
+
   // Fase 5d — el mismo aviso, también como notificación push en los
   // dispositivos donde el dueño instaló el portal.
   //
@@ -869,7 +952,7 @@ export async function notifyOwner(
 
   const sent = await sendTemplate(credentials.token, credentials.phoneNumberId, owner, {
     ...RECALL_TEMPLATES.ownerMessage,
-    bodyParams: [describeCaller(call), describeMessage(call)],
+    bodyParams,
   });
 
   // Los mensajes al dueño cuestan lo mismo que los de fuera y entran en
@@ -904,7 +987,13 @@ export async function notifyOwner(
   const giveUp = !isRetryableWhatsAppError(sent) || attempts >= MAX_NOTIFY_ATTEMPTS;
   await prisma.callEvent.update({
     where: { id: call.id },
-    data: { ownerNotifyAttempts: attempts, ownerNotifyError: sent.error.slice(0, 500) },
+    data: {
+      ownerNotifyAttempts: attempts,
+      ownerNotifyError: sent.error.slice(0, 500),
+      // Con maybeSent se queda como avisado: puede que lo esté, y este es el
+      // único campo que impide el segundo mensaje.
+      ...(sent.maybeSent ? {} : { notifiedOwnerAt: null }),
+    },
   });
   return { status: 'failed', error: sent.error, giveUp };
 }
@@ -965,6 +1054,8 @@ export async function sweepPendingNotifications(
     ownersFailed: 0,
   };
 
+  await closeInterruptedSends(prisma, now);
+
   const callers = await prisma.callEvent.findMany({
     where: {
       // NULL is the only "undecided" value; every terminal outcome, sent
@@ -1022,6 +1113,37 @@ export async function sweepPendingNotifications(
   }
 
   return result;
+}
+
+/**
+ * Los envíos que se quedaron a medias porque el proceso murió (un despliegue
+ * en mitad del barrido). No se repiten —no hay forma de saber si salieron—,
+ * pero tampoco se callan: se dejan con su motivo y en el log.
+ */
+async function closeInterruptedSends(prisma: PrismaClient, now: Date): Promise<void> {
+  const stale = new Date(now.getTime() - SENDING_STALE_MINUTES * 60_000);
+  try {
+    const [callers, owners] = [
+      await prisma.callEvent.updateMany({
+        where: { callerNotifyChannel: NOTIFY_SENDING, updatedAt: { lt: stale } },
+        data: { callerNotifyChannel: 'unreachable', callerNotifyError: NOTIFY_INTERRUPTED },
+      }),
+      await prisma.callEvent.updateMany({
+        where: { ownerNotifyError: NOTIFY_SENDING, updatedAt: { lt: stale } },
+        data: { ownerNotifyError: NOTIFY_INTERRUPTED },
+      }),
+    ];
+    if (callers.count + owners.count > 0) {
+      logError(
+        'recall_messaging.sends_interrupted',
+        new Error(`${callers.count} aviso(s) a quien llamó y ${owners.count} al dueño quedaron a medias`),
+        {},
+        'error',
+      );
+    }
+  } catch (err) {
+    logError('recall_messaging.close_interrupted_failed', err, {}, 'warn');
+  }
 }
 
 /** Fire-and-forget owner notification for the recording/transcription
@@ -1100,7 +1222,7 @@ export async function sweepDueCallbackReminders(
       const outcome = await sendCallbackReminder(prisma, row, now);
       if (outcome === 'sent') result.sent += 1;
       else if (outcome === 'expired') result.expired += 1;
-      else result.failed += 1;
+      else if (outcome === 'failed') result.failed += 1;
     } catch (err) {
       result.failed += 1;
       logError('recall_messaging.callback_reminder_failed', err, { callEventId: row.id }, 'warn');
@@ -1114,7 +1236,7 @@ async function sendCallbackReminder(
   prisma: PrismaClient,
   call: CallRow & { callbackSlotAt: Date },
   now: Date,
-): Promise<'sent' | 'expired' | 'failed'> {
+): Promise<'sent' | 'expired' | 'failed' | 'taken'> {
   const expired = call.callbackSlotAt.getTime() + CALLBACK_REMINDER_GRACE_MINUTES * 60_000 < now.getTime();
 
   // Se estampa sin enviar cuando ya no toca. Una suscripción pausada es un
@@ -1134,6 +1256,13 @@ async function sendCallbackReminder(
     await prisma.callEvent.update({ where: { id: call.id }, data: { callbackRemindedAt: now } });
     return 'expired';
   }
+
+  // Reclamado antes de enviar; si Meta contesta que no, se suelta abajo.
+  const claimed = await prisma.callEvent.updateMany({
+    where: { id: call.id, callbackRemindedAt: null },
+    data: { callbackRemindedAt: now },
+  });
+  if (claimed.count === 0) return 'taken';
 
   const at = new Intl.DateTimeFormat('es-ES', {
     timeZone: call.subscription.timezone,
@@ -1165,9 +1294,11 @@ async function sendCallbackReminder(
 
   if (!sent.ok) {
     logError('recall_messaging.callback_reminder_send_failed', new Error(sent.error), { callEventId: call.id }, 'warn');
+    if (!sent.maybeSent) {
+      await prisma.callEvent.update({ where: { id: call.id }, data: { callbackRemindedAt: null } });
+    }
     return 'failed';
   }
 
-  await prisma.callEvent.update({ where: { id: call.id }, data: { callbackRemindedAt: now } });
   return 'sent';
 }

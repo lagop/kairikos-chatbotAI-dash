@@ -129,6 +129,8 @@ export function instantFallbackText(reason: string): string {
       return 'al volver a leer tus calendarios, alguna de esas noches ya estaba ocupada';
     case 'feeds_failed':
       return 'no se ha podido leer alguno de tus calendarios de Airbnb o Booking, y sin eso no se acepta sola';
+    case 'too_many_holds':
+      return 'esta misma persona (o alguien desde su misma conexión) ya tiene varias reservas aceptadas sin pagar, y cada una te bloquea fechas';
     case 'stripe_not_configured':
       return 'falta tu clave de Stripe, y sin ella el huésped no podría pagar el depósito';
     default:

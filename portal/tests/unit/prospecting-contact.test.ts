@@ -65,6 +65,8 @@ const prisma = {
   lead: {
     findMany: (...a: unknown[]) => state.leadFindMany(...a),
     update: (...a: unknown[]) => state.leadUpdate(...a),
+    // 26/12/2026 — la reclamación antes de enviar; send-claims.test.ts la prueba con estado.
+    updateMany: async () => ({ count: 1 }),
   },
 } as unknown as PrismaClient;
 
@@ -252,7 +254,7 @@ describe('runProspectingContact — sending', () => {
     );
     expect(state.leadUpdate).toHaveBeenCalledWith({
       where: { id: 'lead_1' },
-      data: { followUpCount: 1, lastAutoContactAt: NOW, autoContactError: null, status: 'contactado', contactedAt: NOW },
+      data: { followUpCount: 1, lastAutoContactAt: NOW, autoContactAttempts: 0, autoContactError: null, status: 'contactado', contactedAt: NOW },
     });
     expect(state.leadAuditCreate).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -423,7 +425,7 @@ describe('runProspectingContact — secuencia de seguimiento', () => {
     // detectar atascos y moverlo en cada toque lo rompería.
     expect(state.leadUpdate).toHaveBeenCalledWith({
       where: { id: 'lead_1' },
-      data: { followUpCount: 2, lastAutoContactAt: NOW, autoContactError: null },
+      data: { followUpCount: 2, lastAutoContactAt: NOW, autoContactAttempts: 0, autoContactError: null },
     });
     expect(state.leadAuditCreate).toHaveBeenCalledWith(
       expect.objectContaining({

@@ -33,6 +33,10 @@ vi.mock('@/lib/prisma', () => ({
 vi.mock('@/lib/operator-session', () => ({
   authenticateAdminRequest: (...a: unknown[]) => state.authenticateAdminRequest(...a),
 }));
+// El segundo factor de estas rutas se prueba en admin-step-up-routes.test.ts.
+vi.mock('@/lib/operator-totp-stepup', () => ({
+  requireTotpStepUp: async () => ({ ok: true, operatorId: 'op_1', sessionId: 's_1' }),
+}));
 vi.mock('@/lib/client-site', () => ({
   assignSiteToNewContract: (...a: unknown[]) => state.assignSiteToNewContract(...a),
 }));

@@ -2,6 +2,8 @@
 
 import { useState, useTransition, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
+import { errorText, NETWORK_ERROR_TEXT } from '@/lib/error-text';
+import { milestoneLabel, type MilestoneId } from '@/lib/onboarding-milestones';
 
 type ToastKind = 'success' | 'info' | 'error';
 
@@ -15,7 +17,7 @@ export interface SelfServiceActionsProps {
    * The active milestone, if any. Used to enable/disable the snooze
    * button and to render the milestone label inside the help form.
    */
-  activeMilestoneId: 'T+0' | 'T+3' | 'T+7' | 'T+14' | null;
+  activeMilestoneId: MilestoneId | null;
   /**
    * Whether the go-live-ready button should be visible. The server
    * derives this from the client's `state` and the activity log so a
@@ -87,7 +89,7 @@ export function SelfServiceActions({
         const detail = await safeReadDetail(res);
         showToast({
           kind: 'error',
-          message: `No hemos podido registrar la subida. ${detail ?? res.statusText}`,
+          message: `No hemos podido avisar al equipo. ${detail}`,
         });
         return;
       }
@@ -95,14 +97,14 @@ export function SelfServiceActions({
       showToast({
         kind: 'success',
         message: data.deduped
-          ? 'Ya habías marcado la subida; el operador ya estaba avisado.'
-          : 'Subida registrada. El operador la verá en la siguiente revisión.',
+          ? 'Ya nos habías avisado. Lo estamos revisando.'
+          : 'Gracias, avisado. Lo miramos en la próxima revisión.',
       });
       refresh();
-    } catch (err) {
+    } catch {
       showToast({
         kind: 'error',
-        message: `Error de red: ${err instanceof Error ? err.message : 'desconocido'}`,
+        message: NETWORK_ERROR_TEXT,
       });
     } finally {
       setBusyAction(null);
@@ -122,19 +124,19 @@ export function SelfServiceActions({
         const detail = await safeReadDetail(res);
         showToast({
           kind: 'error',
-          message: `No hemos podido aplazar el paso. ${detail ?? res.statusText}`,
+          message: `No hemos podido aplazar el paso. ${detail}`,
         });
         return;
       }
       showToast({
         kind: 'info',
-        message: `Has aplazado ${activeMilestoneId} un día. Te avisaremos mañana.`,
+        message: `Has aplazado «${milestoneLabel(activeMilestoneId)}» un día.`,
       });
       refresh();
-    } catch (err) {
+    } catch {
       showToast({
         kind: 'error',
-        message: `Error de red: ${err instanceof Error ? err.message : 'desconocido'}`,
+        message: NETWORK_ERROR_TEXT,
       });
     } finally {
       setBusyAction(null);
@@ -152,7 +154,7 @@ export function SelfServiceActions({
         const detail = await safeReadDetail(res);
         showToast({
           kind: 'error',
-          message: `No hemos podido enviar la confirmación. ${detail ?? res.statusText}`,
+          message: `No hemos podido enviar la confirmación. ${detail}`,
         });
         return;
       }
@@ -163,14 +165,14 @@ export function SelfServiceActions({
       showToast({
         kind: 'success',
         message: data.deduped
-          ? 'Ya habías confirmado; el operador sigue revisando tu cuenta.'
-          : 'Listo, avisamos al operador. Te confirmaremos la puesta en producción en breve.',
+          ? 'Ya lo habías confirmado. Seguimos revisando tu cuenta.'
+          : 'Avisado. Lo revisamos y te confirmamos cuándo queda en marcha.',
       });
       refresh();
-    } catch (err) {
+    } catch {
       showToast({
         kind: 'error',
-        message: `Error de red: ${err instanceof Error ? err.message : 'desconocido'}`,
+        message: NETWORK_ERROR_TEXT,
       });
     } finally {
       setBusyAction(null);
@@ -186,7 +188,7 @@ export function SelfServiceActions({
     if (subject.length < 3 || message.length < 10) {
       showToast({
         kind: 'error',
-        message: 'Indica un asunto (≥3 caracteres) y un mensaje (≥10 caracteres).',
+        message: 'Escribe un asunto y un mensaje un poco más largos, por favor.',
       });
       return;
     }
@@ -201,7 +203,7 @@ export function SelfServiceActions({
         const detail = await safeReadDetail(res);
         showToast({
           kind: 'error',
-          message: `No hemos podido enviar la solicitud. ${detail ?? res.statusText}`,
+          message: `No hemos podido enviar la solicitud. ${detail}`,
         });
         return;
       }
@@ -210,14 +212,14 @@ export function SelfServiceActions({
         kind: 'success',
         message: data.deduped
           ? 'Ya nos has pedido ayuda hoy; te responderemos en cuanto sea posible.'
-          : 'Hemos enviado tu mensaje al operador. Te responderemos en horario laboral.',
+          : 'Hemos recibido tu mensaje. Te responderemos en horario laboral.',
       });
       form.reset();
       setShowHelpForm(false);
-    } catch (err) {
+    } catch {
       showToast({
         kind: 'error',
-        message: `Error de red: ${err instanceof Error ? err.message : 'desconocido'}`,
+        message: NETWORK_ERROR_TEXT,
       });
     } finally {
       setBusyAction(null);
@@ -242,11 +244,11 @@ export function SelfServiceActions({
       ) : null}
 
       {showOnboardingActions ? (
-        <section className="card" aria-label="Acciones de onboarding">
+        <section className="card" aria-label="Acciones de la puesta en marcha">
           <header className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-lg font-semibold">Acciones</h2>
             <span className="text-xs text-kairikos-muted">
-              Todo lo que puedes hacer sin esperar al operador.
+              Lo que puedes hacer tú, sin esperarnos.
             </span>
           </header>
           <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
@@ -256,9 +258,8 @@ export function SelfServiceActions({
               data-testid="self-service-assets-uploaded"
               onClick={onMarkAssetsUploaded}
               disabled={!canMarkAssetsUploaded || busyAction === 'assets-uploaded'}
-              aria-label="He subido mis assets"
             >
-              {busyAction === 'assets-uploaded' ? 'Enviando…' : 'He subido mis assets'}
+              {busyAction === 'assets-uploaded' ? 'Enviando…' : 'Ya he enviado mi material'}
             </button>
             <button
               type="button"
@@ -266,13 +267,12 @@ export function SelfServiceActions({
               data-testid="self-service-snooze"
               onClick={onSnoozeMilestone}
               disabled={!activeMilestoneId || busyAction === 'snooze'}
-              aria-label="Aplazar el paso activo un día"
             >
               {busyAction === 'snooze'
                 ? 'Aplazando…'
                 : activeMilestoneId
-                  ? `Aplazar ${activeMilestoneId} un día`
-                  : 'No hay paso activo para aplazar'}
+                  ? `Aplazar «${milestoneLabel(activeMilestoneId)}» un día`
+                  : 'No hay ningún paso que aplazar'}
             </button>
             <button
               type="button"
@@ -280,23 +280,20 @@ export function SelfServiceActions({
               data-testid="self-service-go-live-ready"
               onClick={onGoLiveReady}
               disabled={!canGoLiveReady || busyAction === 'go-live-ready'}
-              aria-label="Confirmar que estoy listo para puesta en producción"
             >
               {busyAction === 'go-live-ready'
                 ? 'Enviando…'
-                : 'Estoy listo para go-live'}
+                : 'Quiero ponerlo en marcha'}
             </button>
           </div>
           {!canMarkAssetsUploaded ? (
             <p className="mt-3 text-xs text-kairikos-muted">
-              La subida de assets solo se puede marcar cuando el paso activo es T+3
-              (configuración inicial).
+              «Ya he enviado mi material» (logo, textos, fotos) se activa cuando llega el paso de configuración inicial.
             </p>
           ) : null}
           {!canGoLiveReady ? (
             <p className="mt-3 text-xs text-kairikos-muted">
-              Podrás confirmar el go-live cuando los pasos T+0, T+3 y T+7 estén
-              completados.
+              Podrás pedir la puesta en marcha cuando los pasos anteriores estén completados.
             </p>
           ) : null}
         </section>
@@ -326,7 +323,7 @@ export function SelfServiceActions({
                   minLength={3}
                   required
                   defaultValue={
-                    activeMilestoneId ? `Duda en ${activeMilestoneId}` : ''
+                    activeMilestoneId ? `Duda sobre «${milestoneLabel(activeMilestoneId)}»` : ''
                   }
                   data-testid="help-subject"
                   placeholder="Ej. No encuentro dónde subir el logo"
@@ -362,7 +359,7 @@ export function SelfServiceActions({
                   data-testid="help-submit"
                   disabled={busyAction === 'help'}
                 >
-                  {busyAction === 'help' ? 'Enviando…' : 'Enviar al operador'}
+                  {busyAction === 'help' ? 'Enviando…' : 'Enviar'}
                 </button>
               </div>
             </form>
@@ -398,11 +395,7 @@ function toastClass(kind: ToastKind): string {
   }
 }
 
-async function safeReadDetail(res: Response): Promise<string | null> {
-  try {
-    const data = (await res.json()) as { detail?: string; error?: string };
-    return data?.detail ?? data?.error ?? null;
-  } catch {
-    return null;
-  }
+async function safeReadDetail(res: Response): Promise<string> {
+  const data = (await res.json().catch(() => null)) as { error?: string } | null;
+  return errorText(data?.error);
 }

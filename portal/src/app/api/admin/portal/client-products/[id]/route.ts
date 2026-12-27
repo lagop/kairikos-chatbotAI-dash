@@ -2,6 +2,8 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { authenticateAdminRequest } from '@/lib/operator-session';
+import { requireTotpStepUp } from '@/lib/operator-totp-stepup';
+import { stopStripeBillingForClientProduct } from '@/lib/stripe-billing';
 
 const IdSchema = z.string().uuid();
 const StatusSchema = z.enum(['active', 'paused', 'cancelled', 'past_due']);
@@ -19,6 +21,14 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
   if (!current) return NextResponse.json({ error: 'not_found' }, { status: 404 });
 
   const status = body.data.status;
+  // Primero deja de cobrar y luego retira: si Stripe falla, no se toca nada y el
+  // operador lo ve. Al revés quedaría un cliente pagando algo que ya no tiene.
+  if (status === 'cancelled') {
+    const stepUp = await requireTotpStepUp(req);
+    if (!stepUp.ok) return NextResponse.json({ error: stepUp.error }, { status: stepUp.status });
+    const stopped = await stopStripeBillingForClientProduct(params.id);
+    if (!stopped.ok) return NextResponse.json({ error: stopped.error }, { status: 502 });
+  }
   // WP-18 — same atomicity requirement as the assign path (see
   // client-products/route.ts): retiring/changing a product's status and
   // recording the audit row happen in one transaction.

@@ -1,7 +1,6 @@
-import { NextResponse, type NextRequest } from 'next/server';
-import { prisma, isDatabaseConfigured } from '@/lib/prisma';
+import { prisma } from '@/lib/prisma';
 import { sweepPendingKnowledgeCrawls } from '@/lib/chatbot-knowledge-crawl';
-import { isAuthorizedCronRequest } from '@/lib/cron-auth';
+import { cronRoute } from '@/lib/cron-route';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -23,14 +22,7 @@ export const maxDuration = 60;
  * `Authorization: Bearer <CRON_SECRET>`, cerrado si la variable no está.
  */
 
-export async function GET(req: NextRequest) {
-  if (!isAuthorizedCronRequest(req)) {
-    return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
-  }
-  if (!isDatabaseConfigured) {
-    return NextResponse.json({ error: 'service_unavailable' }, { status: 503 });
-  }
-
+export const GET = cronRoute('crawl-knowledge', async () => {
   const result = await sweepPendingKnowledgeCrawls(prisma);
-  return NextResponse.json({ ok: true, ...result });
-}
+  return { ok: true, ...result };
+});

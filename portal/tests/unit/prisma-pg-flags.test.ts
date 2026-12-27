@@ -16,7 +16,6 @@ import { ensurePgBouncerFlags } from '@/lib/prisma-pg-flags';
 const POOLED = 'postgresql://postgres.ikexqreuvoqwvwopftkt:secret@aws-0-eu-west-3.pooler.supabase.com:6543/postgres';
 const POOLED_FIXED =
   'postgresql://postgres.ikexqreuvoqwvwopftkt:secret@aws-0-eu-west-3.pooler.supabase.com:6543/postgres?pgbouncer=true&connection_limit=1';
-const DIRECT = 'postgresql://postgres.ikexqreuvoqwvwopftkt:secret@aws-0-eu-west-3.pooler.supabase.com:5432/postgres';
 
 describe('ensurePgBouncerFlags (KAIA-2872)', () => {
   it('returns undefined when the input is undefined', () => {
@@ -73,13 +72,20 @@ describe('ensurePgBouncerFlags (KAIA-2872)', () => {
     expect(ensurePgBouncerFlags(input)).toBe(expected);
   });
 
-  it('preserves the direct (port 5432) URL but still adds the flags as a no-op safety net', () => {
-    // On a direct connection the flags are harmless (Prisma ignores
-    // pgbouncer=true when it sees the backend is the real Postgres). We
-    // still append them so a code-only deployment cannot regress.
-    const expected =
-      'postgresql://postgres.ikexqreuvoqwvwopftkt:secret@aws-0-eu-west-3.pooler.supabase.com:5432/postgres?pgbouncer=true&connection_limit=1';
-    expect(ensurePgBouncerFlags(DIRECT)).toBe(expected);
+  it('en directo no finge un pooler: pool de 10 y sin pgbouncer', () => {
+    // Lo que corre en producción desde que la base vive en la propia VPS.
+    expect(ensurePgBouncerFlags('postgresql://u:p@postgres:5432/kairikos')).toBe(
+      'postgresql://u:p@postgres:5432/kairikos?connection_limit=10',
+    );
+  });
+
+  it('respeta un connection_limit puesto a mano en directo', () => {
+    const url = 'postgresql://u:p@postgres:5432/kairikos?connection_limit=25';
+    expect(ensurePgBouncerFlags(url)).toBe(url);
+  });
+
+  it('una contraseña que contiene «pooler» no cuenta como pooler', () => {
+    expect(ensurePgBouncerFlags('postgresql://u:pooler@postgres:5432/k')).not.toContain('pgbouncer');
   });
 
   it('does not double-set pgbouncer if it is already in the URL twice (defensive)', () => {

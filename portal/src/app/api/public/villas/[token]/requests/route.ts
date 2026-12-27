@@ -5,6 +5,8 @@ import { findRentalByPublicToken } from '@/lib/villas/rental';
 import { createVillaRequest } from '@/lib/villas/requests';
 import { isIsoDate } from '@/lib/villas/dates';
 import { allowWrite, corsJson, corsPreflight } from '@/lib/villas/public-http';
+import { clientIpFromHeaders } from '@/lib/client-ip';
+import { hashIp } from '@/lib/ip-hash';
 import { logError } from '@/lib/observability';
 
 export const dynamic = 'force-dynamic';
@@ -49,7 +51,8 @@ export async function POST(req: NextRequest, props: { params: Promise<{ token: s
   const body = BodySchema.safeParse(await req.json().catch(() => null));
   if (!body.success) return corsJson({ ok: false, error: 'invalid_body', fields: Object.keys(body.error.flatten().fieldErrors) }, 400);
   if (body.data.website) return corsJson({ ok: true, reference: null }, 201);
-  if (!allowWrite(token)) return corsJson({ ok: false, error: 'too_many_requests' }, 429);
+  const ip = clientIpFromHeaders(req.headers);
+  if (!allowWrite(token, ip)) return corsJson({ ok: false, error: 'too_many_requests' }, 429);
   if (!isDatabaseConfigured) return corsJson({ ok: false, error: 'service_unavailable' }, 503);
 
   const rental = await findRentalByPublicToken(prisma, token);
@@ -68,6 +71,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ token: s
       message: body.data.message ?? null,
       lang: body.data.lang,
       source: body.data.source ?? null,
+      guestIpHash: ip === 'unknown' ? null : hashIp(ip),
     });
     if (!result.ok) {
       const status = result.error === 'villa_not_found' ? 404 : result.error === 'unavailable' ? 409 : 422;

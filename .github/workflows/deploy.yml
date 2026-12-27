@@ -202,13 +202,13 @@ jobs:
         # sí lo es. Sin este ref explícito, un push muy rápido entre la
         # construcción y el deploy podría desplegar código más nuevo del
         # que la imagen recién construida realmente contiene.
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - name: Deploy to Hostinger VPS
         if: ${{ steps.guard.outputs.saltar != 'true' && steps.turno.outputs.saltar != 'true' }}
-        uses: hostinger/deploy-on-vps@v2
+        uses: hostinger/deploy-on-vps@b0868cec74bfa63af6bfa7bdb0dfee2f9bef13ea # v2
         with:
           api-key: ${{ secrets.HOSTINGER_API_KEY }}
           virtual-machine: ${{ vars.HOSTINGER_VM_ID }}

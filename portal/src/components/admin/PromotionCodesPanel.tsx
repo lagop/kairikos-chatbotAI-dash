@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { TotpStepUpModal } from '@/components/portal/TotpStepUpModal';
+import { useStepUpFetch } from '@/components/portal/useStepUpFetch';
 
 // =============================================================================
 // /admin/portal/settings/billing — códigos que anulan el alta de un tier.
@@ -33,6 +34,7 @@ interface WaiverCode {
 }
 
 const ERROR_LABEL: Record<string, string> = {
+  totp_step_up_required: 'Hace falta el código de tu aplicación de autenticación.',
   invalid_code: 'El código solo puede llevar letras, números, guiones y guiones bajos (3 a 40).',
   invalid_expiry: 'La fecha de caducidad tiene que ser futura.',
   code_already_exists: 'Ya existe un código activo con ese texto en Stripe.',
@@ -71,6 +73,7 @@ export function PromotionCodesPanel({ products }: { products: PromotionProductOp
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [stepUp, setStepUp] = useState<null | { onVerified: () => void; onCancel: () => void }>(null);
+  const { stepUpFetch, stepUpModal } = useStepUpFetch();
 
   const load = useCallback(async () => {
     setLoadError(null);
@@ -139,7 +142,7 @@ export function PromotionCodesPanel({ products }: { products: PromotionProductOp
     if (!window.confirm(`¿Desactivar ${item.code}? Nadie más podrá usarlo; a quien ya lo usó no le afecta.`)) return;
     setMessage(null);
     setBusy(item.id);
-    const res = await fetch(`/api/admin/portal/settings/promotions/${encodeURIComponent(item.id)}`, {
+    const res = await stepUpFetch(`/api/admin/portal/settings/promotions/${encodeURIComponent(item.id)}`, {
       method: 'DELETE',
     }).catch(() => null);
     setBusy(null);
@@ -157,6 +160,7 @@ export function PromotionCodesPanel({ products }: { products: PromotionProductOp
 
   return (
     <section className="card space-y-5" aria-label="Códigos sin alta" data-testid="promotion-codes-card">
+      {stepUpModal}
       <div>
         <h2 className="font-semibold">Códigos sin alta</h2>
         <p className="mt-1 text-sm text-kairikos-muted">

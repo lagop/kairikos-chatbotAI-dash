@@ -51,9 +51,11 @@ const state = {
   digestFindFirst: vi.fn(),
   digestCreate: vi.fn(),
   digestUpdate: vi.fn(),
+  digestClaim: vi.fn(),
   callFindMany: vi.fn(),
   reviewFindMany: vi.fn(),
   reviewUpdate: vi.fn(),
+  reviewClaim: vi.fn(),
   connectionFindFirst: vi.fn(),
 };
 
@@ -68,11 +70,14 @@ const prisma = {
     findFirst: (...a: unknown[]) => state.digestFindFirst(...a),
     create: (...a: unknown[]) => state.digestCreate(...a),
     update: (...a: unknown[]) => state.digestUpdate(...a),
+    // 26/12/2026 — la reclamación antes de enviar; send-claims.test.ts la prueba con estado.
+    updateMany: (...a: unknown[]) => state.digestClaim(...a),
   },
   callEvent: { findMany: (...a: unknown[]) => state.callFindMany(...a) },
   reviewRequest: {
     findMany: (...a: unknown[]) => state.reviewFindMany(...a),
     update: (...a: unknown[]) => state.reviewUpdate(...a),
+    updateMany: (...a: unknown[]) => state.reviewClaim(...a),
   },
   metaChannelConnection: { findFirst: (...a: unknown[]) => state.connectionFindFirst(...a) },
 } as unknown as PrismaClient;
@@ -125,6 +130,8 @@ beforeEach(() => {
   state.digestFindFirst.mockResolvedValue(null);
   state.digestCreate.mockResolvedValue({ id: 'dig_1' });
   state.digestUpdate.mockResolvedValue({});
+  state.digestClaim.mockResolvedValue({ count: 1 });
+  state.reviewClaim.mockResolvedValue({ count: 1 });
   state.callFindMany.mockResolvedValue([]);
   state.reviewFindMany.mockResolvedValue([]);
   state.reviewUpdate.mockResolvedValue({});
@@ -143,7 +150,7 @@ describe('sendDailyDigests', () => {
     expect(template.bodyParams[0]).toBe('2');
     expect(template.bodyParams[1]).toContain('1)');
     expect(template.bodyParams[1]).toContain('2)');
-    expect(state.digestUpdate.mock.calls[0][0].data.sentAt).toBe(NOW);
+    expect(state.digestClaim.mock.calls[0][0].data.sentAt).toBe(NOW);
   });
 
   it('records the call ORDER, because the owner replies by position', async () => {
@@ -191,7 +198,7 @@ describe('sendDailyDigests', () => {
 
     await expect(sendDailyDigests(prisma, { now: NOW })).resolves.toMatchObject({ failed: 1, sent: 0 });
     const data = state.digestUpdate.mock.calls[0][0].data;
-    expect(data.sentAt).toBeUndefined();
+    expect(data.sentAt).toBeNull();
     expect(data.attempts).toEqual({ increment: 1 });
   });
 
@@ -382,7 +389,7 @@ describe('sweepReviewReminders', () => {
   it('sends the nudge and stamps it', async () => {
     state.reviewFindMany.mockResolvedValue([request()]);
     await expect(sweepReviewReminders(prisma, { now: NOW })).resolves.toMatchObject({ scanned: 1, reminded: 1 });
-    expect(state.reviewUpdate.mock.calls[0][0].data).toEqual({ remindedAt: NOW });
+    expect(state.reviewClaim.mock.calls[0][0].data).toEqual({ remindedAt: NOW });
   });
 
   it('does not consume the one reminder when the send fails', async () => {
@@ -390,6 +397,14 @@ describe('sweepReviewReminders', () => {
     mockState.dispatchReviewRequest.mockResolvedValue({ ok: false, error: 'meta down' });
 
     await expect(sweepReviewReminders(prisma, { now: NOW })).resolves.toMatchObject({ failed: 1, reminded: 0 });
+    expect(state.reviewUpdate.mock.calls[0][0].data).toEqual({ remindedAt: null });
+  });
+
+  it('si pudo salir, no se repite', async () => {
+    state.reviewFindMany.mockResolvedValue([request()]);
+    mockState.dispatchReviewRequest.mockResolvedValue({ ok: false, error: 'timeout', maybeSent: true });
+
+    await expect(sweepReviewReminders(prisma, { now: NOW })).resolves.toMatchObject({ failed: 1 });
     expect(state.reviewUpdate).not.toHaveBeenCalled();
   });
 

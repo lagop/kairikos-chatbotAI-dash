@@ -3,6 +3,7 @@
 import { useId, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { withChatbot } from '@/lib/wizard-url';
+import { NETWORK_ERROR_TEXT } from '@/lib/error-text';
 
 // =============================================================================
 // WP: conexión de canales — Fase 2. First real channel card: the client
@@ -61,8 +62,8 @@ export function TelegramChannelCard({
       }
       setToken('');
       router.refresh();
-    } catch (err) {
-      setError(`Error de red: ${err instanceof Error ? err.message : 'desconocido'}`);
+    } catch {
+      setError(NETWORK_ERROR_TEXT);
     } finally {
       // router.refresh() re-fetches server data but doesn't unmount this
       // client component, so busy must be reset explicitly on success too.
@@ -81,8 +82,8 @@ export function TelegramChannelCard({
         return;
       }
       router.refresh();
-    } catch (err) {
-      setError(`Error de red: ${err instanceof Error ? err.message : 'desconocido'}`);
+    } catch {
+      setError(NETWORK_ERROR_TEXT);
     } finally {
       setBusy(false);
     }

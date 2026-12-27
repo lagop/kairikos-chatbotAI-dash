@@ -151,6 +151,7 @@ export function Step1Perfil({ value, onChange }: Props) {
 
       <FieldRow
         label={step.fields.idioma_por_defecto.label}
+        htmlFor="idioma_por_defecto"
         required
         helper={step.fields.idioma_por_defecto.helper}
         error={showError('idioma_por_defecto')}

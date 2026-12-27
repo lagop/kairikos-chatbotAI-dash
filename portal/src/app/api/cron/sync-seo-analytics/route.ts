@@ -1,7 +1,5 @@
-import { NextResponse, type NextRequest } from 'next/server';
-import { isDatabaseConfigured } from '@/lib/prisma';
 import { syncAllDueConnections } from '@/lib/seo-analytics-sync';
-import { isAuthorizedCronRequest } from '@/lib/cron-auth';
+import { cronRoute } from '@/lib/cron-route';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -16,13 +14,7 @@ export const maxDuration = 60;
  * list to actually run; it is, in the same commit that adds this route.
  */
 
-export async function GET(req: NextRequest) {
-  if (!isAuthorizedCronRequest(req)) {
-    return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
-  }
-  if (!isDatabaseConfigured) {
-    return NextResponse.json({ error: 'service_unavailable' }, { status: 503 });
-  }
+export const GET = cronRoute('sync-seo-analytics', async () => {
   const result = await syncAllDueConnections();
-  return NextResponse.json(result);
-}
+  return result;
+});

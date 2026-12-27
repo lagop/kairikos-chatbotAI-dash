@@ -5,6 +5,7 @@ import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { PageHeading } from '@/components/portal/PageHeading';
 import { SiteTemplateLab, type SiteTemplateRow } from '@/components/admin/SiteTemplateLab';
 import { listSiteTemplates } from '@/lib/site-template-library';
+import { adminLoginPathFor } from '@/lib/login-return';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,7 +20,7 @@ export const metadata: Metadata = {
 export default async function AdminSiteTemplatesPage(props: { searchParams: Promise<{ nombre?: string; encargo?: string; sector?: string }> }) {
   const searchParams = await props.searchParams;
   const session = await getSession();
-  if (!session.isOperator) redirect('/portal/login?next=/admin/portal/plantillas');
+  if (!session.isOperator) redirect(adminLoginPathFor('/admin/portal/plantillas'));
 
   let templates: SiteTemplateRow[] = [];
   if (isDatabaseConfigured) {

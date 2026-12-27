@@ -6,6 +6,7 @@ import { SITE_TEMPLATE_PARTS, type SiteTemplatePart, type SiteTemplateSource } f
 import { SITE_TEMPLATE_BASE } from './site-template-base';
 import { fontCatalogForPrompt } from './site-fonts';
 import { BLOQUES_VARIABLES } from './site-rich-blocks';
+import { fetchWithin } from './outbound-fetch';
 
 // =============================================================================
 // Webs con IA, entrega 2 (27/10/2026) — la IA DISEÑA una plantilla (marco +
@@ -35,6 +36,9 @@ import { BLOQUES_VARIABLES } from './site-rich-blocks';
 const ANTHROPIC_VERSION = '2023-06-01';
 export const DEFAULT_SITE_TEMPLATE_MODEL = 'claude-sonnet-5-5';
 const MAX_OUTPUT_TOKENS = 64_000;
+/** Una plantilla tarda 2–3 minutos; el tope de tokens entero, bastante más. En
+ *  streaming no hay corte de Node a los 5 minutos, así que cabe esperarla. */
+const STREAM_TIMEOUT_MS = 10 * 60_000;
 const REPAIR_MAX_TOKENS = 16_000;
 
 /** $/millón de tokens (entrada, salida). Solo para apuntar lo que costó cada
@@ -254,11 +258,11 @@ async function streamMessage(body: object): Promise<
   const resolved = await resolveActiveAnthropicCredentials();
   if (!resolved) return { ok: false, error: 'no_api_key' };
   try {
-    const res = await fetch(`${resolved.baseUrl}/v1/messages`, {
+    const res = await fetchWithin(`${resolved.baseUrl}/v1/messages`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-api-key': resolved.apiKey, 'anthropic-version': ANTHROPIC_VERSION },
       body: JSON.stringify({ ...body, stream: true }),
-    });
+    }, STREAM_TIMEOUT_MS);
     if (!res.ok || !res.body) {
       const detail = await res.text().catch(() => '');
       return { ok: false, error: `anthropic_api_error:${res.status}:${detail.slice(0, 300)}` };

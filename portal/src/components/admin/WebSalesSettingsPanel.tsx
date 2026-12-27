@@ -82,7 +82,8 @@ export function WebSalesSettingsPanel({
             className="input w-24"
             value={value}
             onChange={(e) => setValue(e.target.value)}
-            data-testid="web-sales-cap-input"
+            aria-label="Webs al mes"
+                data-testid="web-sales-cap-input"
           />
           <span className="text-sm text-kairikos-muted">webs al mes</span>
         </div>

@@ -645,7 +645,8 @@ export default function AdminConfigReview({ clientId, productCode = 'chatbot', c
                               <textarea
                                 value={revisionComment}
                                 onChange={(e) => setRevisionComment(e.target.value)}
-                                placeholder="Describe los cambios necesarios…"
+                                aria-label="Cambios que tiene que hacer el cliente"
+                placeholder="Describe los cambios necesarios…"
                                 rows={3}
                                 className="input w-full resize-none"
                                 data-testid="config-revision-comment"

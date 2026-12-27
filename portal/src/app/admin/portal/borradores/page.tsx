@@ -10,6 +10,7 @@ import { emailFromContact } from '@/lib/inbound-follow-up';
 import { SendPublicDraftButton } from '@/components/admin/SendPublicDraftButton';
 import { deliveryDueAt } from '@/lib/public-draft-delivery';
 import { MAX_GENERATION_ATTEMPTS } from '@/lib/public-draft-request';
+import { adminLoginPathFor } from '@/lib/login-return';
 
 export const dynamic = 'force-dynamic';
 
@@ -47,7 +48,7 @@ const FECHA = new Intl.DateTimeFormat('es-ES', {
 
 export default async function PublicDraftsPage() {
   const session = await getSession();
-  if (!session.isOperator) redirect('/admin/login');
+  if (!session.isOperator) redirect(adminLoginPathFor('/admin/portal/borradores'));
 
   // 20/10/2026 — los contactos de la calculadora. Se guardaban desde el 24/09
   // y no los enseñaba ninguna pantalla: el comentario de su ruta decía que

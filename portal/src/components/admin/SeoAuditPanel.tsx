@@ -69,7 +69,7 @@ export function SeoAuditPanel({
 
   return (
     <div className="border-t border-kairikos-border pt-4" data-testid="seo-audit-panel">
-      <div className="mb-3 flex items-center justify-between">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div>
           <p className="text-sm font-semibold">Auditoría técnica</p>
           <p className="text-xs text-kairikos-muted" data-testid="seo-audit-status">

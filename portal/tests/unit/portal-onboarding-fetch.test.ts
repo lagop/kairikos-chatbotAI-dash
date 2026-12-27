@@ -39,6 +39,10 @@ vi.mock('@/lib/supabase', () => ({
   SUPABASE_ANON_KEY: 'anon-test',
 }));
 
+// Este fichero prueba el camino sin base de datos. @prisma/client carga el .env
+// local, así que sin este mock el resultado dependía de la máquina.
+vi.mock('@/lib/prisma', () => ({ prisma: {}, isDatabaseConfigured: false }));
+
 vi.stubGlobal('fetch', fetchMock);
 
 import { getOnboarding } from '@/lib/portal-data';
@@ -123,12 +127,12 @@ describe('portalFetch URL normalisation (KAIA-11955 round 2)', () => {
     expect(calledUrl).toBe('https://project-fxidg.vercel.app/api/portal/me');
   });
 
-  it('base = ".../portal" + path = "/portal/billing" → origin/api/portal/billing', async () => {
-    mockApiResponse({ tier: 'pro' });
-    const { getBilling } = await import('@/lib/portal-data');
-    await getBilling('token-2');
+  it('base = ".../portal" + path = "/portal/conversations" → origin/api/portal/conversations', async () => {
+    mockApiResponse({ conversations: [] });
+    const { listConversations } = await import('@/lib/portal-data');
+    await listConversations('token-2');
     const calledUrl = fetchMock.mock.calls[0][0] as string;
-    expect(calledUrl).toBe('https://project-fxidg.vercel.app/api/portal/billing');
+    expect(calledUrl).toBe('https://project-fxidg.vercel.app/api/portal/conversations');
   });
 });
 

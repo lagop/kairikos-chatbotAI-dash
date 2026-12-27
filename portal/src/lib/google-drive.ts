@@ -1,5 +1,6 @@
 import 'server-only';
 import { logError } from './observability';
+import { fetchApi, fetchLong } from './outbound-fetch';
 
 // =============================================================================
 // KAIA-2913 — Google Drive folder provisioning for new client onboarding.
@@ -88,7 +89,7 @@ async function fetchAccessToken(env: DriveEnvSnapshot): Promise<string | null> {
   });
 
   try {
-    const res = await fetch('https://oauth2.googleapis.com/token', {
+    const res = await fetchApi('https://oauth2.googleapis.com/token', {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body,
@@ -154,7 +155,7 @@ export async function createClientFolderAndUploadKit(
 
   // 1. Create the folder. We always create a fresh folder per submission —
   // operator renames / merges on T+0 if the same client comes back.
-  const folderRes = await fetch(
+  const folderRes = await fetchApi(
     'https://www.googleapis.com/drive/v3/files?fields=id,webViewLink,name',
     {
       method: 'POST',
@@ -206,7 +207,7 @@ export async function createClientFolderAndUploadKit(
   // 3. Optionally upload 01_Kit_de_Onboarding.pdf from the public URL.
   if (env.kitPdfUrl) {
     try {
-      const pdfRes = await fetch(env.kitPdfUrl);
+      const pdfRes = await fetchLong(env.kitPdfUrl);
       if (pdfRes.ok) {
         const buf = Buffer.from(await pdfRes.arrayBuffer());
         const kitUpload = await uploadFile({
@@ -269,7 +270,7 @@ async function uploadFile(args: UploadArgs): Promise<
     typeof args.body === 'string' ? Buffer.from(args.body, 'utf8') : args.body;
   const payload = Buffer.concat([headBuf, sepBuf, bodyBuf, tailBuf]);
 
-  const res = await fetch(
+  const res = await fetchLong(
     'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink,name',
     {
       method: 'POST',

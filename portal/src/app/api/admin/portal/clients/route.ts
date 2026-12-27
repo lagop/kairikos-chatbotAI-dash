@@ -8,6 +8,8 @@ import { activateClientProductForOperator } from '@/lib/client-product-activatio
 import { createProductCheckoutSession } from '@/lib/stripe-billing';
 import { sendSetupPassword, sendEmail } from '@/lib/auth-email';
 import { logError } from '@/lib/observability';
+import { fetchApi } from '@/lib/outbound-fetch';
+import { portalBaseUrl } from '@/lib/portal-base-url';
 
 export async function GET(req: NextRequest) {
   const auth = await authenticateAdminRequest(req);
@@ -15,7 +17,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   }
   if (isBackendConfigured) {
-    const upstream = await fetch(`${PORTAL_API_BASE_URL}/admin/portal/clients`, {
+    const upstream = await fetchApi(`${PORTAL_API_BASE_URL}/admin/portal/clients`, {
       headers: { Authorization: req.headers.get('authorization') ?? '' },
       cache: 'no-store',
     });
@@ -139,7 +141,7 @@ export async function POST(req: NextRequest) {
   try {
     const normalizedEmail = email.toLowerCase().trim();
     const token = await mintSetupPasswordToken(prisma, normalizedEmail);
-    const setupUrl = `${process.env.NEXT_PUBLIC_PORTAL_URL ?? 'http://localhost:3001'}/portal/setup-password?email=${encodeURIComponent(normalizedEmail)}&token=${encodeURIComponent(token)}`;
+    const setupUrl = `${portalBaseUrl('http://localhost:3001')}/portal/setup-password?email=${encodeURIComponent(normalizedEmail)}&token=${encodeURIComponent(token)}`;
     await sendSetupPassword({ to: email, setupUrl });
   } catch (err) {
     logError('admin_clients.setup_email_failed', err, { clientId }, 'warn');

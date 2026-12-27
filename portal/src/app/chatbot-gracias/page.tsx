@@ -5,13 +5,13 @@ const SITE_URL = "https://www.kairikos.com";
 const PAGE_PATH = "/chatbot-gracias";
 
 export const metadata: Metadata = {
-  title: "¡Gracias! Revisa tu email — Kairikos",
+  title: { absolute: "¡Gracias! Hemos recibido tu solicitud — Kairikos" },
   description:
-    "Te hemos enviado un email con el enlace mágico para activar tu portal Kairikos. Sigue los siguientes pasos para acceder a tu área de cliente.",
+    "Hemos recibido tu solicitud. Te escribiremos al correo que nos dejaste.",
   openGraph: {
-    title: "¡Gracias! Revisa tu email — Kairikos",
+    title: "¡Gracias! Hemos recibido tu solicitud — Kairikos",
     description:
-      "Te hemos enviado un email con el enlace mágico para activar tu portal Kairikos.",
+      "Hemos recibido tu solicitud. Te escribiremos al correo que nos dejaste.",
     type: "website",
     locale: "es_ES",
     siteName: "Kairikos",
@@ -19,9 +19,9 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "¡Gracias! Revisa tu email — Kairikos",
+    title: "¡Gracias! Hemos recibido tu solicitud — Kairikos",
     description:
-      "Te hemos enviado un email con el enlace mágico para activar tu portal Kairikos.",
+      "Hemos recibido tu solicitud. Te escribiremos al correo que nos dejaste.",
   },
   alternates: {
     canonical: `${SITE_URL}${PAGE_PATH}`,
@@ -47,18 +47,13 @@ export default async function ChatbotGraciasPage(
   const ref = firstParam(searchParams.ref);
   const intakeId = firstParam(searchParams.intake_id);
 
-  const refCopy =
-    ref === "intake"
-      ? "Tu configuración del chatbot"
-      : ref
-        ? "Tu solicitud"
-        : "Tu solicitud";
-
   const trackingPayload = JSON.stringify({
     event: "chatbot_gracias_view",
     ref,
     intake_id: intakeId,
-  });
+    // Los dos vienen de la URL: sin escapar «<», un </script> en el enlace
+    // cerraría el nuestro.
+  }).replace(/</g, "\\u003c");
 
   return (
     <div className="mx-auto flex min-h-screen max-w-xl flex-col justify-center px-4 py-10 sm:px-6">
@@ -87,59 +82,23 @@ export default async function ChatbotGraciasPage(
           className="mt-4 text-2xl font-semibold tracking-tight sm:text-3xl"
           data-testid="gracias-title"
         >
-          ¡Gracias! Te hemos enviado un email con el enlace mágico para activar
-          tu portal.
+          ¡Gracias! Hemos recibido tu solicitud.
         </h1>
 
+        {/* Decía «te hemos enviado un email con el enlace mágico», y ese correo
+            no lo manda nadie. El acceso inmediato es crear la cuenta. */}
         <p className="mt-3 text-sm text-kairikos-muted sm:text-base">
-          {refCopy} ha sido recibida correctamente. En los próximos minutos
-          recibirás un correo con un enlace mágico para activar tu portal de
-          cliente y empezar a configurar tu chatbot.
+          Te escribiremos al correo que nos dejaste. Si prefieres no esperar, crea tu cuenta ahora y empieza a
+          configurar tu chatbot.
         </p>
-
-        <ol className="mt-6 space-y-3 text-sm text-kairikos-text">
-          <li className="flex items-start gap-3">
-            <span
-              className="mt-0.5 inline-flex h-6 w-6 flex-none items-center justify-center rounded-full bg-kairikos-accent/15 text-xs font-semibold text-kairikos-accent"
-              aria-hidden="true"
-            >
-              1
-            </span>
-            <span>Revisa tu bandeja de entrada (y la carpeta de spam).</span>
-          </li>
-          <li className="flex items-start gap-3">
-            <span
-              className="mt-0.5 inline-flex h-6 w-6 flex-none items-center justify-center rounded-full bg-kairikos-accent/15 text-xs font-semibold text-kairikos-accent"
-              aria-hidden="true"
-            >
-              2
-            </span>
-            <span>
-              Pulsa el enlace mágico del email para activar tu portal y crear
-              tu contraseña.
-            </span>
-          </li>
-          <li className="flex items-start gap-3">
-            <span
-              className="mt-0.5 inline-flex h-6 w-6 flex-none items-center justify-center rounded-full bg-kairikos-accent/15 text-xs font-semibold text-kairikos-accent"
-              aria-hidden="true"
-            >
-              3
-            </span>
-            <span>
-              Una vez dentro, sigue los pasos del wizard para terminar de
-              configurar tu chatbot.
-            </span>
-          </li>
-        </ol>
 
         <div className="mt-8 flex flex-col gap-2 sm:flex-row">
           <a
-            href="https://kairikos.com/portal/login"
+            href="/empezar?producto=chatbot"
             className="btn-primary"
-            data-testid="gracias-cta-login"
+            data-testid="gracias-cta-empezar"
           >
-            Ir al portal
+            Crear mi cuenta
           </a>
           <a
             href="https://kairikos.com"
@@ -151,11 +110,11 @@ export default async function ChatbotGraciasPage(
         </div>
 
         <p className="mt-6 text-xs text-kairikos-muted">
-          ¿No has recibido el email en 10 minutos? Escríbenos a{" "}
+          ¿Alguna duda? Escríbenos a{" "}
           <a className="underline" href="mailto:hola@kairikos.com">
             hola@kairikos.com
-          </a>{" "}
-          y te lo reenviamos.
+          </a>
+          .
         </p>
       </div>
 

@@ -111,9 +111,9 @@ export function PremiumQuoterSettingsPanel({ initialData, version, versions }: {
           Una opción con <code>catalog</code> toma su precio del catálogo; dentro de un texto, <code>{'{chatbot.starter.mes}'}</code> pone ese importe. En titulares y recomendaciones valen{' '}
           <code>&lt;em&gt;</code> y <code>&lt;b&gt;</code>.
         </p>
-        <textarea className="input h-96 w-full font-mono text-xs" spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} data-testid="quoter-json" />
+        <textarea aria-label="Datos del presupuestador en JSON" className="input h-96 w-full font-mono text-xs" spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} data-testid="quoter-json" />
         {parsed ? null : <p className="text-sm text-kairikos-danger">El JSON no es válido.</p>}
-        <input className="input w-full" placeholder="Qué has cambiado (opcional)" maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />
+        <input aria-label="Qué has cambiado" className="input w-full" placeholder="Qué has cambiado (opcional)" maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />
         {problems.length > 0 ? (
           <ul className="list-disc space-y-1 pl-5 text-sm text-kairikos-danger" data-testid="quoter-problems">
             {problems.map((p) => (

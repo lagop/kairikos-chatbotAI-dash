@@ -7,13 +7,6 @@ const DATE_FORMAT = new Intl.DateTimeFormat('es-ES', {
   minute: '2-digit',
 });
 
-const STEP_LABEL: Record<OnboardingTimelineRow['step'], string> = {
-  t_plus_0: 'T+0',
-  t_plus_3: 'T+3',
-  t_plus_7: 'T+7',
-  t_plus_14: 'T+14',
-};
-
 export function OnboardingTimeline({ rows }: { rows: OnboardingTimelineRow[] }) {
   if (!rows.length) {
     return (
@@ -27,7 +20,7 @@ export function OnboardingTimeline({ rows }: { rows: OnboardingTimelineRow[] }) 
       data-testid="onboarding-timeline"
       className="relative space-y-5 border-l border-kairikos-border pl-5"
     >
-      {rows.map((row) => {
+      {rows.map((row, i) => {
         const isDone = row.status === 'done';
         const isCurrent = row.status === 'current';
         const dotClass = isDone
@@ -49,7 +42,7 @@ export function OnboardingTimeline({ rows }: { rows: OnboardingTimelineRow[] }) 
             />
             <div className="flex flex-col gap-1">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="pill-muted">{STEP_LABEL[row.step]}</span>
+                <span className="pill-muted">Paso {i + 1}</span>
                 <h3 className="text-sm font-semibold">{row.label}</h3>
                 {isCurrent ? (
                   <span className="pill-warning" aria-label="Paso en curso">
@@ -69,7 +62,7 @@ export function OnboardingTimeline({ rows }: { rows: OnboardingTimelineRow[] }) 
               >
                 {row.occurredAt
                   ? `Realizado el ${DATE_FORMAT.format(new Date(row.occurredAt))}`
-                  : 'Pendiente de realización'}
+                  : 'Pendiente'}
               </p>
             </div>
           </li>

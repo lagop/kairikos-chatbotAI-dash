@@ -21,7 +21,7 @@ function StepMark({ status }: { status: string }) {
   if (status === 'done') {
     return (
       <span
-        className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-kairikos-success text-[11px] font-bold text-white"
+        className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-kairikos-success text-[11px] font-bold text-kairikos-surface"
         aria-hidden="true"
       >
         ✓
