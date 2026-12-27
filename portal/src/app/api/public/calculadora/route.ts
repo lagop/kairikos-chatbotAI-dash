@@ -2,7 +2,8 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { estimateMissedCallValue, defaultAssumptionsFor } from '@/lib/prospecting-report';
-import { PUBLIC_SECTORS, hashIp } from '@/lib/public-draft-request';
+import { hashIp } from '@/lib/ip-hash';
+import { PUBLIC_SECTORS } from '@/lib/public-draft-request';
 import { logError } from '@/lib/observability';
 import { clientIpFromHeaders } from '@/lib/client-ip';
 

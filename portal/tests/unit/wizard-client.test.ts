@@ -93,6 +93,20 @@ describe('saveWizardStep', () => {
     }
   });
 
+  // 26/12/2026 — sin tope, un cliente podía llenar la base a base de autoguardados.
+  it('un paso de más de 64 KB se rechaza sin escribir nada (cuenta bytes, no letras)', async () => {
+    for (const texto of ['a'.repeat(64 * 1024), 'ñ'.repeat(40 * 1024)]) {
+      await expect(
+        saveWizardStep({ $transaction: mockState.$transaction } as never, CTX, {
+          stepKey: '1',
+          data: { texto },
+          status: 'draft',
+        }),
+      ).rejects.toMatchObject({ error: { code: 'payload_too_large' } });
+    }
+    expect(mockState.tx.chatbotConfigStep.create).not.toHaveBeenCalled();
+  });
+
   it('rejects with invalid_data when data is an array', async () => {
     try {
       await saveWizardStep(

@@ -1,5 +1,4 @@
-import { NextResponse, type NextRequest } from 'next/server';
-import { prisma, isDatabaseConfigured } from '@/lib/prisma';
+import { prisma } from '@/lib/prisma';
 import { runProspectingSearch, isProspectingRunDue } from '@/lib/prospecting';
 import { sweepPendingEnrichment, type EnrichmentSweepResult } from '@/lib/prospecting-enrichment';
 import { runProspectingContact } from '@/lib/prospecting-contact';
@@ -7,7 +6,7 @@ import { sendProspectingBatchEmail } from '@/lib/leads-email';
 import { ensureProspectingTemplatesSubmitted, type EnsureProspectingTemplatesResult } from '@/lib/prospecting-templates';
 import { sweepPendingWebDrafts, type WebDraftSweepResult } from '@/lib/web-draft-sweep';
 import { logError } from '@/lib/observability';
-import { isAuthorizedCronRequest } from '@/lib/cron-auth';
+import { cronRoute } from '@/lib/cron-route';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -61,14 +60,7 @@ type CampaignOutcome =
   | { ok: true; created: number; capReached: boolean }
   | { ok: false; error: string };
 
-export async function GET(req: NextRequest) {
-  if (!isAuthorizedCronRequest(req)) {
-    return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
-  }
-  if (!isDatabaseConfigured) {
-    return NextResponse.json({ error: 'service_unavailable' }, { status: 503 });
-  }
-
+export const GET = cronRoute('prospecting-tick', async (cron) => {
   const now = new Date();
 
   const campaigns = await prisma.prospectingCampaign.findMany({
@@ -139,7 +131,7 @@ export async function GET(req: NextRequest) {
         }
       }
     } catch (err) {
-      logError('prospecting_tick.campaign_failed', err, { campaignId: campaign.id }, 'warn');
+      cron.fail(`search ${campaign.id}`, err);
       results[campaign.id] = { ok: false, error: err instanceof Error ? err.message : 'unknown error' };
     }
   }
@@ -151,7 +143,7 @@ export async function GET(req: NextRequest) {
     const result = await sweepPendingEnrichment(prisma, now);
     enrichment = { ok: true, ...result };
   } catch (err) {
-    logError('prospecting_tick.enrichment_failed', err, {}, 'warn');
+    cron.fail('enrichment', err);
     enrichment = { ok: false, error: err instanceof Error ? err.message : 'unknown error' };
   }
 
@@ -164,7 +156,7 @@ export async function GET(req: NextRequest) {
     const result = await sweepPendingWebDrafts(prisma, now);
     webDrafts = { ok: true, ...result };
   } catch (err) {
-    logError('prospecting_tick.web_drafts_failed', err, {}, 'warn');
+    cron.fail('webDrafts', err);
     webDrafts = { ok: false, error: err instanceof Error ? err.message : 'unknown error' };
   }
 
@@ -177,7 +169,7 @@ export async function GET(req: NextRequest) {
     try {
       contact[campaign.id] = await runProspectingContact(prisma, campaign, now);
     } catch (err) {
-      logError('prospecting_tick.contact_failed', err, { campaignId: campaign.id }, 'warn');
+      cron.fail(`contact ${campaign.id}`, err);
       contact[campaign.id] = { ok: false, error: err instanceof Error ? err.message : 'unknown error' };
     }
   }
@@ -187,9 +179,9 @@ export async function GET(req: NextRequest) {
     const result = await ensureProspectingTemplatesSubmitted(prisma, { now });
     templates = { ok: true, ...result };
   } catch (err) {
-    logError('prospecting_tick.templates_failed', err, {}, 'warn');
+    cron.fail('templates', err);
     templates = { ok: false, error: err instanceof Error ? err.message : 'unknown error' };
   }
 
-  return NextResponse.json({ ok: true, dueCount: due.length, results, enrichment, webDrafts, contact, templates });
-}
+  return { ok: true, dueCount: due.length, results, enrichment, webDrafts, contact, templates };
+});

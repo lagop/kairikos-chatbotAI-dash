@@ -108,7 +108,8 @@ export function HandoffReplyPanel({
             onChange={(e) => setText(e.target.value)}
             placeholder="Escribe tu respuesta. Le llegará por el mismo canal por el que escribió."
             maxLength={4000}
-            data-testid="handoff-text"
+            aria-label="Tu respuesta"
+                data-testid="handoff-text"
           />
           <div className="flex flex-wrap items-center gap-3">
             <button

@@ -11,7 +11,7 @@ import { requirePortalSession } from '@/lib/session';
 import { resolveClientFromSession } from '@/lib/portal-session';
 import { WEB_ACCESSIBLE_STATUSES } from '@/lib/client-product-access';
 import { tierLabel } from '@/lib/public-catalog';
-import { PRODUCT_CODES, PRODUCT_CATALOGS, type ProductCode } from '@/lib/catalogs';
+import { portalProductName } from '@/lib/product-home';
 
 // WP-XX — mirrors the status vocabulary/labels used by /portal/web's own
 // project picker (see that page) — duplicated rather than shared, same
@@ -32,17 +32,13 @@ export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
   title: 'Añadir producto',
-  description: 'Contrata un producto adicional sin pasar por un operador.',
+  description: 'Contrata otro producto para tu negocio.',
   alternates: { canonical: '/portal/productos' },
   robots: { index: false, follow: false },
 };
 
 // Los nombres de escalón salen de lib/public-catalog, que es también lo que
 // se publica en kairikos.com. Ver allí por qué dejaron de estar duplicados.
-
-function isProductCode(value: string): value is ProductCode {
-  return (PRODUCT_CODES as readonly string[]).includes(value);
-}
 
 export default async function PortalProductsPage(
   props: {
@@ -152,12 +148,12 @@ export default async function PortalProductsPage(
       <PageHeading
         eyebrow="Portal · productos"
         title="Añadir producto"
-        description="Contrata un producto adicional sin pasar por un operador. El pago se gestiona con Stripe."
+        description="Contrata otro producto tú mismo, desde aquí. El pago se hace con Stripe."
       />
 
       {searchParams.checkout === 'cancelled' ? (
         <div className="card border-kairikos-warning/40 bg-kairikos-warning/10 p-4 text-sm" data-testid="checkout-cancelled-banner">
-          Cancelaste el pago — no se ha cobrado nada. Puedes intentarlo de nuevo cuando quieras.
+          Has cancelado el pago y no se ha cobrado nada. Puedes intentarlo de nuevo cuando quieras.
         </div>
       ) : null}
 
@@ -191,10 +187,10 @@ export default async function PortalProductsPage(
           ) : null}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             {canRequestWebQuote ? (
-              <RequestWebQuoteCard label={webRows.length > 0 ? 'Solicitar otro proyecto web' : PRODUCT_CATALOGS.web.label} />
+              <RequestWebQuoteCard label={webRows.length > 0 ? 'Solicitar otro proyecto web' : portalProductName('web')} />
             ) : null}
             {availableCodes.map((code) => {
-              const label = isProductCode(code) ? PRODUCT_CATALOGS[code].label : code;
+              const label = portalProductName(code);
               const pendingProductId = pendingByCode.get(code);
               const card = pendingProductId ? (
                 <SelfServeProductCard key={code} code={code} label={label} status="pending" productId={pendingProductId} />

@@ -1,6 +1,7 @@
 import 'server-only';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { canSignContract } from './recall';
+import { resolveClientTimezone } from './client-timezone';
 
 // =============================================================================
 // Fase 6 — los dos huecos de "Cadena de entrega por producto" para
@@ -62,6 +63,8 @@ export async function ensureRecallSubscription(
   });
   if (existing) return { created: false, subscriptionId: existing.id };
 
+  const timezone = await resolveClientTimezone(prisma, params);
+
   try {
     const created = await prisma.$transaction(async (tx) => {
       const row = await tx.recallSubscription.create({
@@ -69,6 +72,7 @@ export async function ensureRecallSubscription(
           clientId: params.clientId,
           clientProductId: params.clientProductId,
           tenantId: params.tenantId,
+          timezone,
           // status: 'paid' es el default del esquema — el primer paso
           // de la secuencia feliz, exactamente lo que "recién pagado,
           // sin contrato todavía" significa.

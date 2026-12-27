@@ -37,7 +37,6 @@ vi.mock('@/lib/observability', () => ({ logError: (...a: unknown[]) => mockState
 import {
   createPublicDraft,
   generatePublicDraft,
-  hashIp,
   MAX_GENERATION_ATTEMPTS,
   PUBLIC_SECTORS,
   MAX_DRAFTS_PER_DAY_GLOBAL,
@@ -80,19 +79,6 @@ beforeEach(() => {
     themeKey: 'trades-1',
   });
   mockState.logError.mockReset();
-});
-
-describe('hashIp', () => {
-  it('la IP no se guarda en claro', () => {
-    const hash = hashIp('88.1.2.3');
-    expect(hash).toMatch(/^[0-9a-f]{64}$/);
-    expect(hash).not.toContain('88.1.2.3');
-  });
-
-  it('la misma IP da el mismo hash, que es lo que permite contar', () => {
-    expect(hashIp('88.1.2.3')).toBe(hashIp('88.1.2.3'));
-    expect(hashIp('88.1.2.3')).not.toBe(hashIp('88.1.2.4'));
-  });
 });
 
 describe('createPublicDraft', () => {

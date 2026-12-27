@@ -8,6 +8,7 @@ import { villaStartsOpen, villaSyncSummary } from '@/lib/villas/panel-summary';
 import { feedErrorText } from '@/lib/villas/feed-alert-rules';
 import { VillasCalendar, type CalendarFocus } from '@/components/portal/VillasCalendar';
 import { VillasMonthSummary } from '@/components/portal/VillasMonthSummary';
+import { errorText } from '@/lib/error-text';
 
 // =============================================================================
 // Reserva propia para villas — el panel del dueño (cliente). Los datos llegan
@@ -127,7 +128,7 @@ async function call(method: string, url: string, body?: unknown): Promise<{ ok: 
 function errorMessage(data: Record<string, unknown>): string {
   if (typeof data.message === 'string') return data.message;
   const code = typeof data.error === 'string' ? data.error : 'error';
-  return ERROR_TEXT[code] ?? `No se ha podido guardar (${code}).`;
+  return ERROR_TEXT[code] ?? `No se ha podido guardar. ${errorText(code)}`;
 }
 
 function useAction() {

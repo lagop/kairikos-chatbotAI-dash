@@ -2,6 +2,7 @@ import 'server-only';
 import type { PrismaClient } from '@prisma/client';
 import { notifyFromAddress } from './email-sender';
 import { logError } from './observability';
+import { RetryLater } from './tick-cadence';
 
 // =============================================================================
 // A4 — el informe de valor semanal: qué le ha dado Kairikos a este cliente
@@ -100,6 +101,9 @@ export interface ValueReportSweepResult {
   failed: number;
 }
 
+/** Un correo que no sale se reintenta a la hora, no en el tick siguiente. */
+const retry = new RetryLater(60);
+
 /** Barrido semanal. Como el resto del repo, la cadencia la decide TypeScript
  *  (`lastValueReportAt`) y no el scheduler: se puede llamar cada cinco
  *  minutos sin que nadie reciba dos correos. */
@@ -122,42 +126,65 @@ export async function sweepValueReports(
   let failed = 0;
 
   for (const client of clients) {
-    // La ventana es desde el último informe, no siempre 7 días: si el barrido
-    // estuvo parado tres semanas, el cliente recibe lo que pasó en esas tres,
-    // no una semana suelta y dos perdidas.
-    const desde = client.lastValueReportAt ?? corte;
+    if (retry.waiting(client.id, now)) continue;
+    // Por cliente: hasta el 26/12/2026 un fallo con uno dejaba sin informe a
+    // todos los que venían detrás, cada cinco minutos y sin que se notara.
+    try {
+      // La ventana es desde el último informe, no siempre 7 días: si el barrido
+      // estuvo parado tres semanas, el cliente recibe lo que pasó en esas tres,
+      // no una semana suelta y dos perdidas.
+      const desde = client.lastValueReportAt ?? corte;
 
-    const [llamadas, resenas, leads, conversaciones] = await Promise.all([
-      prisma.callEvent.count({ where: { clientId: client.id, startedAt: { gte: desde } } }),
-      prisma.googleReview.count({ where: { clientId: client.id, createTime: { gte: desde } } }),
-      prisma.lead.count({ where: { clientId: client.id, createdAt: { gte: desde } } }),
-      prisma.chatbotConversation.count({ where: { clientId: client.id, startedAt: { gte: desde } } }),
-    ]);
+      const [llamadas, resenas, leads, conversaciones] = await Promise.all([
+        prisma.callEvent.count({ where: { clientId: client.id, startedAt: { gte: desde } } }),
+        prisma.googleReview.count({ where: { clientId: client.id, createTime: { gte: desde } } }),
+        prisma.lead.count({ where: { clientId: client.id, createdAt: { gte: desde } } }),
+        prisma.chatbotConversation.count({ where: { clientId: client.id, startedAt: { gte: desde } } }),
+      ]);
 
-    const metrics: ClientValueMetrics = {
-      llamadasRecuperadas: llamadas,
-      resenasNuevas: resenas,
-      leadsNuevos: leads,
-      conversaciones,
-    };
+      const metrics: ClientValueMetrics = {
+        llamadasRecuperadas: llamadas,
+        resenasNuevas: resenas,
+        leadsNuevos: leads,
+        conversaciones,
+      };
 
-    if (!hasSomethingToTell(metrics)) {
-      skippedNothingToTell += 1;
-      // El cursor avanza igual: si no, una semana vacía haría que a la
-      // siguiente se contara el doble de tiempo y el correo mintiera.
-      await prisma.chatbotClient.update({
-        where: { id: client.id },
+      if (!hasSomethingToTell(metrics)) {
+        skippedNothingToTell += 1;
+        // El cursor avanza igual: si no, una semana vacía haría que a la
+        // siguiente se contara el doble de tiempo y el correo mintiera.
+        await prisma.chatbotClient.update({
+          where: { id: client.id },
+          data: { lastValueReportAt: now },
+        });
+        continue;
+      }
+
+      const rendered = buildValueEmail(client.name ?? 'tu negocio', metrics);
+      // El cursor se mueve antes de enviar, para que dos pasadas a la vez manden
+      // un correo; y vuelve atrás si no sale. Antes se quedaba movido y el cliente
+      // perdía la semana entera.
+      const claimed = await prisma.chatbotClient.updateMany({
+        where: { id: client.id, lastValueReportAt: client.lastValueReportAt },
         data: { lastValueReportAt: now },
       });
-      continue;
+      if (claimed.count === 0) continue;
+
+      if (await sendValueEmail(client.email, rendered)) {
+        sent += 1;
+      } else {
+        failed += 1;
+        retry.postpone(client.id, now);
+        await prisma.chatbotClient.update({
+          where: { id: client.id },
+          data: { lastValueReportAt: client.lastValueReportAt },
+        });
+      }
+    } catch (err) {
+      failed += 1;
+      retry.postpone(client.id, now);
+      logError('value_report.client_failed', err, { clientId: client.id }, 'warn');
     }
-
-    const rendered = buildValueEmail(client.name ?? 'tu negocio', metrics);
-    const ok = await sendValueEmail(client.email, rendered);
-    if (ok) sent += 1;
-    else failed += 1;
-
-    await prisma.chatbotClient.update({ where: { id: client.id }, data: { lastValueReportAt: now } });
   }
 
   return { considered: clients.length, sent, skippedNothingToTell, failed };

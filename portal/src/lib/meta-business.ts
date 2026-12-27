@@ -5,6 +5,7 @@ import { logError } from './observability';
 import { resolveActiveMetaCredentials } from './meta-credentials';
 import { recallSignupConfigId } from './meta-signup-extras';
 import { parseDebugTokenResponse, type InspectedMetaToken } from './meta-token-expiry';
+import { fetchApi } from './outbound-fetch';
 
 // =============================================================================
 // WP: conexión de canales — Meta (WhatsApp/Messenger/Instagram), Fase 3.
@@ -119,7 +120,7 @@ export async function exchangeCodeForToken(code: string): Promise<ExchangedMetaT
   const { appId, appSecret } = await getAppCredentials();
   const params = new URLSearchParams({ client_id: appId, client_secret: appSecret, code });
   try {
-    const res = await fetch(`${graphUrl('/oauth/access_token')}?${params.toString()}`);
+    const res = await fetchApi(`${graphUrl('/oauth/access_token')}?${params.toString()}`);
     if (!res.ok) {
       // 03/12/2026 — esto devolvía null sin más, y el primer alta real de
       // Messenger e Instagram falló con un `code_exchange_failed` que no decía
@@ -160,7 +161,7 @@ export async function exchangeForLongLivedToken(shortLivedToken: string): Promis
     fb_exchange_token: shortLivedToken,
   });
   try {
-    const res = await fetch(`${graphUrl('/oauth/access_token')}?${params.toString()}`);
+    const res = await fetchApi(`${graphUrl('/oauth/access_token')}?${params.toString()}`);
     if (!res.ok) return null;
     const json = (await res.json()) as { access_token?: string; expires_in?: number };
     if (!json.access_token) return null;
@@ -183,7 +184,7 @@ export async function inspectAccessToken(token: string): Promise<InspectedMetaTo
   try {
     const { appId, appSecret } = await getAppCredentials();
     const params = new URLSearchParams({ input_token: token, access_token: `${appId}|${appSecret}` });
-    const res = await fetch(`${graphUrl('/debug_token')}?${params.toString()}`);
+    const res = await fetchApi(`${graphUrl('/debug_token')}?${params.toString()}`);
     if (!res.ok) return null;
     return parseDebugTokenResponse(await res.json());
   } catch (err) {
@@ -226,7 +227,7 @@ export async function verifyBrowserUserToken(token: string): Promise<boolean> {
   try {
     const { appId, appSecret } = await getAppCredentials();
     const params = new URLSearchParams({ input_token: token, access_token: `${appId}|${appSecret}` });
-    const res = await fetch(`${graphUrl('/debug_token')}?${params.toString()}`);
+    const res = await fetchApi(`${graphUrl('/debug_token')}?${params.toString()}`);
     if (!res.ok) return false;
     return isBrowserUserTokenForApp(await res.json(), appId);
   } catch (err) {
@@ -266,7 +267,7 @@ export async function fetchPagesWithInstagram(accessToken: string): Promise<Meta
       access_token: accessToken,
       fields: 'id,name,instagram_business_account,access_token',
     });
-    const res = await fetch(`${graphUrl('/me/accounts')}?${params.toString()}`);
+    const res = await fetchApi(`${graphUrl('/me/accounts')}?${params.toString()}`);
     if (!res.ok) return [];
     const json = (await res.json()) as {
       data?: Array<{ id?: string; name?: string; instagram_business_account?: { id?: string }; access_token?: string }>;
@@ -298,7 +299,7 @@ export async function fetchPagesWithInstagram(accessToken: string): Promise<Meta
  */
 export async function revokeMetaAccess(accessToken: string): Promise<boolean> {
   try {
-    const res = await fetch(`${graphUrl('/me/permissions')}?${new URLSearchParams({ access_token: accessToken }).toString()}`, {
+    const res = await fetchApi(`${graphUrl('/me/permissions')}?${new URLSearchParams({ access_token: accessToken }).toString()}`, {
       method: 'DELETE',
     });
     return res.ok;

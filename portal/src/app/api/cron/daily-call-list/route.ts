@@ -1,7 +1,6 @@
-import { NextResponse, type NextRequest } from 'next/server';
-import { prisma, isDatabaseConfigured } from '@/lib/prisma';
+import { prisma } from '@/lib/prisma';
 import { sendDailyCallList } from '@/lib/daily-call-list';
-import { isAuthorizedCronRequest } from '@/lib/cron-auth';
+import { cronRoute } from '@/lib/cron-route';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -15,13 +14,7 @@ export const maxDuration = 60;
  * al día: el scheduler la llama cada 5 minutos y la lógica de «¿toca ya?»
  * vive en sendDailyCallList. Añadida a scripts/scheduler.sh en el mismo commit.
  */
-export async function GET(req: NextRequest) {
-  if (!isAuthorizedCronRequest(req)) {
-    return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
-  }
-  if (!isDatabaseConfigured) {
-    return NextResponse.json({ error: 'service_unavailable' }, { status: 503 });
-  }
+export const GET = cronRoute('daily-call-list', async () => {
   const result = await sendDailyCallList(prisma);
-  return NextResponse.json(result);
-}
+  return result;
+});

@@ -5,6 +5,7 @@ import { getSession } from '@/lib/session';
 import { PageHeading } from '@/components/portal/PageHeading';
 import { getTwilioCredentialStatus } from '@/lib/twilio-credentials';
 import { TwilioCredentialsPanel } from '@/components/portal/TwilioCredentialsPanel';
+import { adminLoginPathFor } from '@/lib/login-return';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,7 +19,7 @@ export const metadata: Metadata = {
 export default async function AdminTelephonySettingsPage() {
   const session = await getSession();
   if (!session.isOperator) {
-    redirect('/portal/login?next=/admin/portal/settings/telephony');
+    redirect(adminLoginPathFor('/admin/portal/settings/telephony'));
   }
 
   const status = await getTwilioCredentialStatus();

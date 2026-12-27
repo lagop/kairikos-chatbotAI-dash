@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import type { ProductCardSummary } from '@/lib/dashboard-data';
+import { productStateTitle } from '@/lib/product-home';
 
 // =============================================================================
 // WP-17 — one card per contracted ClientProduct for the multi-product
@@ -38,7 +39,7 @@ export function ProductSummaryCard({ product }: { product: ProductCardSummary })
             {product.label}
           </p>
           <h2 className="mt-1 text-lg font-semibold">
-            {product.onboardingState === 'live' ? 'En producción' : product.progressPercent !== null ? 'Configurando' : 'Próximamente'}
+            {productStateTitle(product.onboardingState)}
           </h2>
         </div>
         <TurnBadge turn={product.turn} />

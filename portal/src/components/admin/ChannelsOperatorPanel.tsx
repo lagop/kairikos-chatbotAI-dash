@@ -128,7 +128,7 @@ export function ChannelsOperatorPanel({
                 data-status={row.status}
               >
                 <div className="flex items-center justify-between gap-3">
-                  <span className="text-sm text-kairikos-text">
+                  <span className="min-w-0 break-words text-sm text-kairikos-text">
                     <span className="font-semibold">{CHANNEL_LABEL[row.channel]}</span> — {row.label}
                   </span>
                   <span className={STATUS_PILL[row.status]}>{STATUS_LABEL[row.status]}</span>
@@ -157,10 +157,10 @@ export function ChannelsOperatorPanel({
             {failedDeliveries.map((d) => (
               <li
                 key={d.id}
-                className="flex items-center justify-between gap-3 rounded-lg border border-kairikos-border px-3 py-2"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-kairikos-border px-3 py-2"
                 data-testid="failed-delivery-row"
               >
-                <div className="text-sm text-kairikos-text">
+                <div className="min-w-0 break-words text-sm text-kairikos-text">
                   <p>
                     <span className="font-semibold">{CONNECTION_TYPE_LABEL[d.connectionType]}</span> — {d.attempts}{' '}
                     intento{d.attempts === 1 ? '' : 's'}

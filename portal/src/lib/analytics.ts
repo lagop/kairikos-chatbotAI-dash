@@ -1,4 +1,5 @@
 import 'server-only';
+import { fetchApi } from './outbound-fetch';
 
 const ANALYTICS_ENDPOINT = process.env.PORTAL_ANALYTICS_ENDPOINT ?? '';
 const ANALYTICS_SITE_ID = process.env.PORTAL_ANALYTICS_SITE_ID ?? 'kairikos-portal';
@@ -14,7 +15,7 @@ export interface PageViewEvent {
 export async function trackPageView(event: PageViewEvent): Promise<void> {
   if (!ANALYTICS_ENDPOINT) return;
   try {
-    await fetch(ANALYTICS_ENDPOINT, {
+    await fetchApi(ANALYTICS_ENDPOINT, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({

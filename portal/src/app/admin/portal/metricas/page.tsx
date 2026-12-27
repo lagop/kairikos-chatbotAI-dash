@@ -6,6 +6,7 @@ import { PageHeading } from '@/components/portal/PageHeading';
 import { EmptyState } from '@/components/portal/EmptyState';
 import { loadBusinessMetrics } from '@/lib/business-metrics';
 import { PRODUCT_CATALOGS, type ProductCode } from '@/lib/catalogs';
+import { adminLoginPathFor } from '@/lib/login-return';
 
 export const dynamic = 'force-dynamic';
 
@@ -33,7 +34,7 @@ const PCT = new Intl.NumberFormat('es-ES', { style: 'percent', maximumFractionDi
 
 export default async function BusinessMetricsPage() {
   const session = await getSession();
-  if (!session.isOperator) redirect('/admin/login');
+  if (!session.isOperator) redirect(adminLoginPathFor('/admin/portal/metricas'));
 
   if (!isDatabaseConfigured) {
     return (

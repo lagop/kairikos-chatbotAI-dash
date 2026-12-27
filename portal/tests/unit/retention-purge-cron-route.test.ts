@@ -113,7 +113,7 @@ describe('GET /api/cron/retention-purge', () => {
     const { GET } = await import('@/app/api/cron/retention-purge/route');
     const res = await GET(makeRequest({ authorization: 'Bearer test_cron_secret' }));
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ ok: false, error: 'chat caído' });
+    expect(await res.json()).toEqual({ ok: false, error: 'chat caído', ...COUNTS, processor: PROCESSOR, exits: EXITS });
   });
 
   it('la baja automática de datos también: si falla, 500', async () => {
@@ -121,7 +121,7 @@ describe('GET /api/cron/retention-purge', () => {
     const { GET } = await import('@/app/api/cron/retention-purge/route');
     const res = await GET(makeRequest({ authorization: 'Bearer test_cron_secret' }));
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ ok: false, error: 'bajas caídas' });
+    expect(await res.json()).toMatchObject({ ok: false, error: 'bajas caídas' });
   });
 
   it('los plazos de los envíos al CRM y de los números también: si fallan, 500', async () => {
@@ -129,7 +129,7 @@ describe('GET /api/cron/retention-purge', () => {
     const { GET } = await import('@/app/api/cron/retention-purge/route');
     const res = await GET(makeRequest({ authorization: 'Bearer test_cron_secret' }));
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ ok: false, error: 'plazos caídos' });
+    expect(await res.json()).toMatchObject({ ok: false, error: 'plazos caídos' });
   });
 
   it('un fallo responde 500, no un 200 con ok:false', async () => {
@@ -137,6 +137,17 @@ describe('GET /api/cron/retention-purge', () => {
     const { GET } = await import('@/app/api/cron/retention-purge/route');
     const res = await GET(makeRequest({ authorization: 'Bearer test_cron_secret' }));
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ ok: false, error: 'db caída' });
+    expect(await res.json()).toMatchObject({ ok: false, error: 'db caída' });
+  });
+
+  // 26/12/2026 — los cuatro iban en el mismo try: si fallaba el primero, los
+  // otros tres plazos legales no corrían.
+  it('si falla el primero, los otros tres corren igual', async () => {
+    mockState.runRetentionPurge.mockRejectedValue(new Error('db caída'));
+    const { GET } = await import('@/app/api/cron/retention-purge/route');
+    await GET(makeRequest({ authorization: 'Bearer test_cron_secret' }));
+    expect(mockState.runChatRetention).toHaveBeenCalledTimes(1);
+    expect(mockState.runProcessorDataRetention).toHaveBeenCalledTimes(1);
+    expect(mockState.runClientDataExits).toHaveBeenCalledTimes(1);
   });
 });

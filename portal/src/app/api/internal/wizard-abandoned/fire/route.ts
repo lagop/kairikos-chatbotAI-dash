@@ -15,6 +15,7 @@ import {
   sendRecoveryEmail,
 } from '@/lib/wizard-recovery-email';
 import { CHATBOT_PRODUCT_CODE } from '@/lib/wizard-catalog';
+import { portalBaseUrl } from '@/lib/portal-base-url';
 
 // =============================================================================
 // POST /api/internal/wizard-abandoned/fire
@@ -168,7 +169,7 @@ export async function POST(req: NextRequest) {
   // Render the email payload so the ChatbotActivity notes column
   // records the exact subject + Resend message id that was sent (or
   // the skip reason in dev with no API key).
-  const portalUrl = process.env.NEXT_PUBLIC_PORTAL_URL ?? 'https://portal.kairikos.com';
+  const portalUrl = portalBaseUrl();
   const humanStep = resolveLastStepHuman(parsed.value.lastStepKey);
   const rendered = buildRecoveryEmail({
     clientFirstName: firstNameOf(client.name),

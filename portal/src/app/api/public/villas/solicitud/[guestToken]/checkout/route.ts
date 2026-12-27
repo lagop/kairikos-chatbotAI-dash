@@ -3,6 +3,7 @@ import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { startDepositCheckout } from '@/lib/villas/requests';
 import { guestRequestUrl } from '@/lib/villas/emails';
 import { InMemoryRateLimiter } from '@/lib/operator-crypto';
+import { clientIpFromHeaders, rateLimitIpKey } from '@/lib/client-ip';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -17,10 +18,14 @@ export const runtime = 'nodejs';
  * solicitud guardada, nunca del formulario.
  */
 const limiter = new InMemoryRateLimiter(60 * 1000);
+// Por IP también (26/12/2026): con tokens inventados, el de arriba no salta
+// nunca y cada intento es una consulta. Holgado: se cuentan solo los pagos.
+const PER_IP_MINUTE = 20;
 
-export async function POST(_req: NextRequest, props: { params: Promise<{ guestToken: string }> }) {
+export async function POST(req: NextRequest, props: { params: Promise<{ guestToken: string }> }) {
   const { guestToken } = await props.params;
   const back = (code: string) => NextResponse.redirect(`${guestRequestUrl(guestToken)}?pago=${code}`, 303);
+  if (!limiter.check(`ip:${rateLimitIpKey(clientIpFromHeaders(req.headers))}`, PER_IP_MINUTE)) return back('espera');
   if (!limiter.check(`villa-checkout:${guestToken}`, 10)) return back('espera');
   if (!isDatabaseConfigured) return back('error');
 

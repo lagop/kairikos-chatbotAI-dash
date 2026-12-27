@@ -15,6 +15,7 @@ import { createCustomCareOffer } from './custom-care';
 import { LEADS_INCLUDED_CHATBOT_TIERS } from './lead-entitlement';
 import { monthlyEquivalentCents, type BillingInterval } from './annual-billing';
 import { logError } from './observability';
+import { portalBaseUrl } from './portal-base-url';
 import type { Prisma } from '@prisma/client';
 import type Stripe from 'stripe';
 
@@ -24,9 +25,9 @@ import type Stripe from 'stripe';
  * Encapsulates all interactions with Stripe so the route handlers stay
  * declarative. Idempotent at the data layer:
  *
- *   * Tenant <-> Stripe Customer: linked via Tenant.stripe_customer_id
- *     (UNIQUE). findOrCreateCustomer upserts the Customer and writes
- *     the id back to Tenant.
+ *   * ChatbotClient <-> Stripe Customer: uno por negocio, en
+ *     ChatbotClient.stripeCustomerId (ensureCustomerForClient).
+ *     Tenant.stripe_customer_id es el compartido de antes del 26/12/2026.
  *   * ClientProduct <-> Stripe Subscription: linked via
  *     Subscription.stripe_id (UNIQUE) + Subscription.client_product_id
  *     (UNIQUE 1:1). syncSubscriptionFromStripe is upsert by stripe_id.
@@ -50,45 +51,69 @@ function notConfiguredResponse() {
 // ---------------------------------------------------------------------------
 
 /**
- * Find or create a Stripe Customer for the tenant.
+ * El cliente de Stripe de UN negocio; lo crea la primera vez.
  *
- * - If the Tenant row already has stripe_customer_id, return it.
- * - Otherwise, create the Customer in Stripe with the tenant metadata,
- *   store the id on Tenant (UPDATE … WHERE id = ? — idempotent under
- *   concurrent calls: only the first UPDATE wins, subsequent callers
- *   re-read the row).
+ * Auditoría del 26/12/2026: hasta entonces el cliente de Stripe colgaba del
+ * Tenant, y como todas las altas entran en DEFAULT_TENANT_ID, todos los
+ * negocios compartían uno solo: correos, tarjetas, recibos y saldo mezclados.
+ * Y como nada escribía ChatbotClient.stripeCustomerId, el botón del portal de
+ * pago de Stripe no salía nunca.
  *
- * Returns the Stripe customer id, or null if Stripe is not configured.
+ * Las suscripciones anteriores siguen en el cliente antiguo (cada fila
+ * Subscription guarda el suyo): Stripe no permite moverlas. Ver
+ * `managedInPortal` en getBillingForClient.
  */
-export async function ensureCustomerForTenant(tenantId: string): Promise<string | null> {
+export async function ensureCustomerForClient(clientId: string): Promise<string | null> {
   if (!(await isStripeConfigured())) return null;
-  const tenant = await prisma.tenant.findUnique({
-    where: { id: tenantId },
-    select: { id: true, stripeCustomerId: true, name: true, slug: true },
+  const client = await prisma.chatbotClient.findUnique({
+    where: { id: clientId },
+    select: {
+      id: true,
+      email: true,
+      name: true,
+      companyName: true,
+      tenantId: true,
+      stripeCustomerId: true,
+      tenant: { select: { stripeCustomerId: true } },
+    },
   });
-  if (!tenant) throw new Error(`tenant_not_found:${tenantId}`);
-  if (tenant.stripeCustomerId) return tenant.stripeCustomerId;
+  if (!client) throw new Error(`client_not_found:${clientId}`);
+  if (isOwnStripeCustomer(client)) return client.stripeCustomerId;
 
   const stripe = await getStripe();
-  const created = await stripe.customers.create({
-    name: tenant.name,
-    metadata: { kairikos_tenant_id: tenant.id, kairikos_tenant_slug: tenant.slug },
-  });
-  // Conditional update — only if stripe_customer_id is still NULL.
-  // If a concurrent caller already wrote it, the UPDATE matches 0 rows
-  // and we re-read to return the canonical id.
-  const updated = await prisma.tenant.updateMany({
-    where: { id: tenant.id, stripeCustomerId: null },
+  const created = await stripe.customers.create(
+    {
+      name: client.companyName?.trim() || client.name,
+      email: client.email,
+      preferred_locales: ['es'],
+      metadata: { kairikos_client_id: client.id, kairikos_tenant_id: client.tenantId ?? '' },
+    },
+    // Dos compras a la vez no crean dos clientes.
+    { idempotencyKey: `kairikos_client_customer:${client.id}` },
+  );
+  // Condicional sobre lo que se leyó: si otra petición lo escribió antes,
+  // manda el suyo.
+  const updated = await prisma.chatbotClient.updateMany({
+    where: { id: client.id, stripeCustomerId: client.stripeCustomerId },
     data: { stripeCustomerId: created.id },
   });
   if (updated.count === 0) {
-    const reread = await prisma.tenant.findUnique({
-      where: { id: tenant.id },
+    const reread = await prisma.chatbotClient.findUnique({
+      where: { id: client.id },
       select: { stripeCustomerId: true },
     });
     return reread?.stripeCustomerId ?? created.id;
   }
   return created.id;
+}
+
+/** El cliente de Stripe compartido por el tenant NO es de este negocio: con él,
+ *  el portal de pago enseñaría (y dejaría cancelar) lo de todos los demás. */
+function isOwnStripeCustomer(client: {
+  stripeCustomerId: string | null;
+  tenant?: { stripeCustomerId: string | null } | null;
+}): boolean {
+  return Boolean(client.stripeCustomerId) && client.stripeCustomerId !== (client.tenant?.stripeCustomerId ?? null);
 }
 
 // ---------------------------------------------------------------------------
@@ -105,13 +130,24 @@ export async function ensureCustomerForTenant(tenantId: string): Promise<string 
  * upsert naturally retry-safe.
  */
 export async function syncSubscriptionFromStripe(s: Stripe.Subscription): Promise<void> {
-  const cpId = (s.metadata?.kairikos_client_product_id ?? null) as string | null;
-  if (!cpId) {
+  const metadataCpId = (s.metadata?.kairikos_client_product_id ?? null) as string | null;
+  if (!metadataCpId) {
     throw new Error('stripe_subscription_missing_kairikos_client_product_id');
   }
+  const known = await prisma.subscription.findUnique({
+    where: { stripeId: s.id },
+    select: { id: true, clientProductId: true, status: true },
+  });
+  // Cancelada es definitivo en Stripe: un `updated` que llega tarde, después
+  // del `deleted`, no la resucita.
+  if (known?.status === 'canceled' && s.status !== 'canceled') return;
+
+  // La fila manda sobre el metadato: al cambiar de escalón la suscripción se
+  // reengancha a la contratación nueva y el metadato sigue citando la vieja.
+  const cpId = known?.clientProductId ?? metadataCpId;
   const clientProduct = await prisma.clientProduct.findUnique({
     where: { id: cpId },
-    select: { id: true, clientId: true, tenantId: true, client: { select: { stripeCustomerId: true } } },
+    select: { id: true, clientId: true, tenantId: true },
   });
   if (!clientProduct) {
     throw new Error(`client_product_not_found:${cpId}`);
@@ -135,6 +171,52 @@ export async function syncSubscriptionFromStripe(s: Stripe.Subscription): Promis
     throw new Error(`client_product_missing_tenant_id:${clientProduct.id}`);
   }
 
+  const period = subscriptionPeriod(s);
+  const mirror = {
+    status: s.status,
+    currentPeriodStart: toDate(period.start),
+    currentPeriodEnd: toDate(period.end),
+    cancelAtPeriodEnd: Boolean(s.cancel_at_period_end),
+    canceledAt: toDate(s.canceled_at ?? null),
+    stripePriceId: priceId,
+    amountCents,
+    billingInterval,
+    currency,
+    metadata: s.metadata as Prisma.InputJsonValue,
+  };
+  const stripeCustomerId = typeof s.customer === 'string' ? s.customer : s.customer.id;
+
+  // Volver a contratar tras una baja reaprovecha la contratación —de ella
+  // cuelgan el perfil de SEO, la línea de Llamadas, la web…— y ya tiene la
+  // fila de la suscripción anterior. `client_product_id` es único, así que
+  // crear otra reventaba con P2002 en cada reintento (auditoría del
+  // 26/12/2026): el cliente pagaba y el portal nunca se enteraba. La fila
+  // pasa a reflejar la nueva; las facturas de la anterior siguen en Invoice.
+  if (!known) {
+    const previous = await prisma.subscription.findUnique({
+      where: { clientProductId: clientProduct.id },
+      select: { id: true, stripeId: true, status: true },
+    });
+    if (previous) {
+      // Un evento atrasado de una suscripción ya sustituida: nada que hacer.
+      if (SUBSCRIPTION_ENDED_STATUSES.has(s.status)) return;
+      if (!SUBSCRIPTION_ENDED_STATUSES.has(previous.status) && previous.status !== 'incomplete') {
+        await alertOperatorOfPayment(
+          clientProduct.clientId,
+          s.id,
+          'suscripcion_duplicada',
+          `La contratación ${clientProduct.id} ya tiene viva la suscripción ${previous.stripeId} y Stripe ha creado otra, ${s.id}. El cliente puede estar pagando dos veces: cancela una en Stripe.`,
+        );
+        return;
+      }
+      await prisma.subscription.update({
+        where: { id: previous.id },
+        data: { ...mirror, stripeId: s.id, stripeCustomerId, packCode: null, packAppliedAt: null },
+      });
+      return;
+    }
+  }
+
   await prisma.subscription.upsert({
     where: { stripeId: s.id },
     create: {
@@ -142,34 +224,80 @@ export async function syncSubscriptionFromStripe(s: Stripe.Subscription): Promis
       clientId: clientProduct.clientId,
       clientProductId: clientProduct.id,
       stripeId: s.id,
-      stripeCustomerId: typeof s.customer === 'string' ? s.customer : s.customer.id,
-      stripePriceId: priceId,
-      status: s.status,
-      currentPeriodStart: toDate((s as unknown as { current_period_start?: number }).current_period_start),
-      currentPeriodEnd: toDate((s as unknown as { current_period_end?: number }).current_period_end),
-      cancelAtPeriodEnd: Boolean(s.cancel_at_period_end),
-      canceledAt: toDate(s.canceled_at ?? null),
-      amountCents,
-      billingInterval,
-      currency,
-      metadata: s.metadata as Prisma.InputJsonValue,
+      stripeCustomerId,
+      ...mirror,
     },
-    update: {
-      status: s.status,
-      currentPeriodStart: toDate((s as unknown as { current_period_start?: number }).current_period_start),
-      currentPeriodEnd: toDate((s as unknown as { current_period_end?: number }).current_period_end),
-      cancelAtPeriodEnd: Boolean(s.cancel_at_period_end),
-      canceledAt: toDate(s.canceled_at ?? null),
-      stripePriceId: priceId,
-      amountCents,
-      billingInterval,
-      currency,
-      metadata: s.metadata as Prisma.InputJsonValue,
-    },
+    update: mirror,
   });
 
   if (SUBSCRIPTION_ENDED_STATUSES.has(s.status)) {
     await retireClientProductForEndedSubscription(clientProduct.id);
+  } else if (known?.status === 'unpaid' && s.status === 'active') {
+    await reactivateClientProductAfterPayment(clientProduct.id, clientProduct.clientId);
+  }
+}
+
+/** Las versiones de la API de Stripe desde 2025-03-31 movieron el periodo de la
+ *  suscripción a sus líneas. El endpoint del webhook fija SU versión, no la del
+ *  SDK, así que se leen las dos formas. */
+function subscriptionPeriod(s: Stripe.Subscription): { start: number | null; end: number | null } {
+  type Period = { current_period_start?: number | null; current_period_end?: number | null };
+  const top = s as unknown as Period;
+  const line = s.items?.data?.[0] as unknown as Period | undefined;
+  return {
+    start: top.current_period_start ?? line?.current_period_start ?? null,
+    end: top.current_period_end ?? line?.current_period_end ?? null,
+  };
+}
+
+/** Un cobro que el portal no puede cuadrar solo. Best-effort: el aviso nunca
+ *  tumba el webhook. */
+async function alertOperatorOfPayment(clientId: string, reference: string, kind: string, detail: string): Promise<void> {
+  logError(`stripe_billing.${kind}`, new Error(detail), { reference });
+  try {
+    const { notifyOperatorOfExecutionFailure } = await import('./operator-notify');
+    await notifyOperatorOfExecutionFailure({ clientId, executionId: reference, workflowName: `cobros:${kind}`, error: detail });
+  } catch {
+    // logError ya lo ha dejado escrito.
+  }
+}
+
+/**
+ * Quien paga una suscripción que se dio por impagada recupera el producto.
+ * Solo si lo apagó el propio impago ('system:stripe'): una baja del operador
+ * no se deshace porque entre un pago.
+ */
+async function reactivateClientProductAfterPayment(clientProductId: string, clientId: string): Promise<void> {
+  try {
+    await prisma.$transaction(async (tx) => {
+      const { count } = await tx.clientProduct.updateMany({
+        where: { id: clientProductId, status: 'cancelled', changedBy: 'system:stripe' },
+        data: { status: 'active', cancelledAt: null, changedAt: new Date() },
+      });
+      if (count === 0) return;
+      const cp = await tx.clientProduct.findUniqueOrThrow({
+        where: { id: clientProductId },
+        select: { clientId: true, productId: true, tenantId: true },
+      });
+      await tx.clientProductAudit.create({
+        data: {
+          clientProductId,
+          ...cp,
+          action: 'reactivate',
+          statusBefore: 'cancelled',
+          statusAfter: 'active',
+          actorId: 'system:stripe',
+        },
+      });
+    });
+  } catch (err) {
+    // El índice único: ya contrató otra vez el mismo producto.
+    await alertOperatorOfPayment(
+      clientId,
+      clientProductId,
+      'pago_sin_reactivar',
+      `Se ha pagado una suscripción impagada pero no se pudo reactivar la contratación ${clientProductId}: ${err instanceof Error ? err.message : 'error'}`,
+    );
   }
 }
 
@@ -242,9 +370,76 @@ export async function deleteSubscriptionFromStripe(stripeId: string, metadataCli
       select: { clientProductId: true },
     })
     .catch(() => null);
-  const clientProductId = row?.clientProductId ?? metadataClientProductId ?? null;
-  if (clientProductId) {
-    await retireClientProductForEndedSubscription(clientProductId);
+  if (row) {
+    await retireClientProductForEndedSubscription(row.clientProductId);
+    return;
+  }
+  if (!metadataClientProductId) return;
+  // Sin fila propia pero con otra suscripción en la contratación: esta es una
+  // antigua ya sustituida (el cliente volvió a contratar). Apagar el producto
+  // aquí le cortaría el servicio que sí está pagando.
+  const current = await prisma.subscription.findUnique({
+    where: { clientProductId: metadataClientProductId },
+    select: { id: true },
+  });
+  if (current) return;
+  await retireClientProductForEndedSubscription(metadataClientProductId);
+}
+
+/**
+ * Corta el cobro en Stripe de una contratación que el operador da de baja.
+ * Auditoría del 26/12/2026: la baja solo cambiaba el portal, y Stripe seguía
+ * cobrando un servicio que ya no se prestaba.
+ *
+ * Se llama ANTES de tocar la base de datos: si Stripe no responde, la baja no
+ * se hace y el operador lo ve, en vez de quedar a medias.
+ */
+export async function stopStripeBillingForClientProduct(
+  clientProductId: string,
+): Promise<{ ok: true; cancelledSubscription: boolean } | { ok: false; error: 'stripe_cancel_failed' }> {
+  const cp = await prisma.clientProduct.findUnique({
+    where: { id: clientProductId },
+    select: { status: true, checkoutSessionId: true, subscription: { select: { id: true, stripeId: true, status: true } } },
+  });
+  if (!cp) return { ok: true, cancelledSubscription: false };
+
+  if (cp.status === 'pending_payment' && cp.checkoutSessionId) {
+    const closed = await closeCheckoutSession(cp.checkoutSessionId);
+    if (closed !== 'closed') return { ok: false, error: 'stripe_cancel_failed' };
+  }
+
+  const sub = cp.subscription;
+  // 'unpaid' sigue viva en Stripe aunque el portal ya la dé por terminada.
+  if (!sub || sub.status === 'canceled' || sub.status === 'incomplete_expired') {
+    return { ok: true, cancelledSubscription: false };
+  }
+  try {
+    const stripe = await getStripe();
+    await stripe.subscriptions.cancel(sub.stripeId);
+  } catch (err) {
+    // Ya no existe en Stripe (o ya estaba cancelada): no queda nada que cobrar.
+    if ((err as { code?: string } | null)?.code !== 'resource_missing') {
+      logError('stripe_billing.cancel_failed', err, { clientProductId });
+      return { ok: false, error: 'stripe_cancel_failed' };
+    }
+  }
+  await prisma.subscription.update({ where: { id: sub.id }, data: { status: 'canceled', canceledAt: new Date() } });
+  return { ok: true, cancelledSubscription: true };
+}
+
+/** Cierra una página de pago abierta. 'paid' = ya se completó: no hay que abrir
+ *  otra. 'unknown' = Stripe no contestó, y ante la duda no se cobra dos veces. */
+export async function closeCheckoutSession(sessionId: string): Promise<'closed' | 'paid' | 'unknown'> {
+  try {
+    const stripe = await getStripe();
+    const session = await stripe.checkout.sessions.retrieve(sessionId);
+    if (session.status === 'complete') return 'paid';
+    if (session.status === 'open') await stripe.checkout.sessions.expire(sessionId);
+    return 'closed';
+  } catch (err) {
+    if ((err as { code?: string } | null)?.code === 'resource_missing') return 'closed';
+    logError('stripe_billing.close_checkout_failed', err, { sessionId });
+    return 'unknown';
   }
 }
 
@@ -252,22 +447,43 @@ export async function deleteSubscriptionFromStripe(stripeId: string, metadataCli
 // Invoice sync
 // ---------------------------------------------------------------------------
 
+/** Igual que el periodo: desde la API 2025-03-31 la suscripción de una factura
+ *  va en `parent.subscription_details`. */
+function invoiceSubscriptionId(i: Stripe.Invoice): string | null {
+  const nested = (i as unknown as { parent?: { subscription_details?: { subscription?: string | { id: string } } } }).parent
+    ?.subscription_details?.subscription;
+  const ref = i.subscription ?? nested ?? null;
+  return typeof ref === 'string' ? ref : (ref?.id ?? null);
+}
+
 export async function syncInvoiceFromStripe(i: Stripe.Invoice): Promise<void> {
-  const subId = typeof i.subscription === 'string' ? i.subscription : i.subscription?.id;
+  // `invoice.upcoming` es una previsión y no tiene id: guardarla con '' haría
+  // que las de todos los clientes compartieran la misma fila.
+  if (!i.id) return;
+  const subId = invoiceSubscriptionId(i);
 
   let tenantId: string;
   let clientId: string;
   let link: { subscriptionId: string; clientProductId: null } | { subscriptionId: null; clientProductId: string };
 
   if (subId) {
-    const subscription = await prisma.subscription.findUnique({
-      where: { stripeId: subId },
-      select: { id: true, tenantId: true, clientId: true },
-    });
+    const find = () =>
+      prisma.subscription.findUnique({
+        where: { stripeId: subId },
+        select: { id: true, tenantId: true, clientId: true },
+      });
+    let subscription = await find();
     if (!subscription) {
-      // Subscription row not yet created. Skip — a subsequent
-      // customer.subscription.created event will land first.
-      return;
+      // Stripe no garantiza el orden: la factura puede llegar antes que su
+      // suscripción. Antes se descartaba dándola por procesada, y la primera
+      // factura del cliente no aparecía nunca. Se trae la suscripción y se
+      // guarda primero; si no es nuestra, se ignora como siempre.
+      const stripe = await getStripe();
+      const remote = await stripe.subscriptions.retrieve(subId);
+      if (!remote.metadata?.kairikos_client_product_id) return;
+      await syncSubscriptionFromStripe(remote);
+      subscription = await find();
+      if (!subscription) return;
     }
     tenantId = subscription.tenantId;
     clientId = subscription.clientId;
@@ -297,12 +513,12 @@ export async function syncInvoiceFromStripe(i: Stripe.Invoice): Promise<void> {
   }
 
   await prisma.invoice.upsert({
-    where: { stripeId: i.id ?? '' },
+    where: { stripeId: i.id },
     create: {
       tenantId,
       clientId,
       ...link,
-      stripeId: i.id ?? '',
+      stripeId: i.id,
       status: i.status ?? 'draft',
       number: i.number ?? null,
       amountDueCents: i.amount_due ?? 0,
@@ -310,7 +526,7 @@ export async function syncInvoiceFromStripe(i: Stripe.Invoice): Promise<void> {
       currency: i.currency ?? 'eur',
       issuedAt: toDate(i.created),
       dueAt: toDate(i.due_date ?? null),
-      paidAt: toDate(i.status === 'paid' ? i.created : null),
+      paidAt: toDate(i.status === 'paid' ? (i.status_transitions?.paid_at ?? i.created) : null),
       periodStart: toDate(i.period_start ?? null),
       periodEnd: toDate(i.period_end ?? null),
       hostInvoiceUrl: i.hosted_invoice_url ?? null,
@@ -323,7 +539,7 @@ export async function syncInvoiceFromStripe(i: Stripe.Invoice): Promise<void> {
       number: i.number ?? null,
       amountDueCents: i.amount_due ?? 0,
       amountPaidCents: i.amount_paid ?? 0,
-      paidAt: toDate(i.status === 'paid' ? i.created : null),
+      paidAt: toDate(i.status === 'paid' ? (i.status_transitions?.paid_at ?? i.created) : null),
       hostInvoiceUrl: i.hosted_invoice_url ?? null,
       invoicePdfUrl: i.invoice_pdf ?? null,
       invoiceRole: (i.metadata?.kairikos_invoice_role ?? null) as string | null,
@@ -351,15 +567,17 @@ export async function createOneTimeInvoice(params: {
   stripeCustomerId: string;
   stripeSetupPriceId: string;
   metadata: Record<string, string>;
+  idempotencyKey?: string;
 }): Promise<Stripe.Invoice> {
   const stripe = await getStripe();
-  const draft = await createDraftInvoice(stripe, params.stripeCustomerId, params.metadata);
+  const key = (step: string) => (params.idempotencyKey ? { idempotencyKey: `${params.idempotencyKey}:${step}` } : undefined);
+  const draft = await createDraftInvoice(stripe, params.stripeCustomerId, params.metadata, key('draft'));
   await stripe.invoiceItems.create({
     customer: params.stripeCustomerId,
     invoice: draft.id,
     price: params.stripeSetupPriceId,
-  });
-  return stripe.invoices.finalizeInvoice(draft.id);
+  }, key('item'));
+  return stripe.invoices.finalizeInvoice(draft.id, {}, key('finalize'));
 }
 
 async function createDraftInvoice(
@@ -716,11 +934,37 @@ export async function activateClientProductFromCheckout(session: Stripe.Checkout
   if (!cpId) return;
   const cp = await prisma.clientProduct.findUnique({
     where: { id: cpId },
-    select: { status: true, clientId: true, tenantId: true, product: { select: { code: true, tier: true } } },
+    select: {
+      status: true,
+      checkoutSessionId: true,
+      clientId: true,
+      tenantId: true,
+      product: { select: { code: true, tier: true } },
+    },
   });
-  if (!cp || cp.status !== 'pending_payment') return;
+  if (!cp) return;
+  // Con métodos lentos (domiciliación) la página se completa ANTES de cobrar:
+  // el producto se activa cuando llega checkout.session.async_payment_succeeded.
+  if (session.payment_status === 'unpaid') return;
 
-  await prisma.$transaction(async (tx) => {
+  // Auditoría del 26/12/2026 — los pasos de después de activar (perfil de SEO,
+  // línea de Llamadas, la web comprada…) se perdían si el proceso moría entre
+  // medias: el reintento de Stripe veía 'active' y salía aquí. Ahora el
+  // reintento de LA MISMA sesión los repite; todos son idempotentes.
+  const isRetry = cp.status === 'active' && cp.checkoutSessionId === session.id;
+  if (!isRetry && cp.status !== 'pending_payment') {
+    if (cp.checkoutSessionId) {
+      await alertOperatorOfPayment(
+        cp.clientId,
+        session.id,
+        'pago_sin_activar',
+        `Stripe ha cobrado la sesión ${session.id}, pero la contratación ${cpId} está en '${cp.status}'. Puede ser un segundo pago: revisa si hay que devolverlo o activar el producto.`,
+      );
+    }
+    return;
+  }
+
+  if (!isRetry) await prisma.$transaction(async (tx) => {
     const updated = await tx.clientProduct.update({
       where: { id: cpId },
       data: { status: 'active', subscribedAt: new Date() },
@@ -818,12 +1062,18 @@ export async function activateClientProductFromCheckout(session: Stripe.Checkout
     const { resolveWebDraft, createClientWebsiteFromDraft } = await import('./web-self-serve');
     const seed = await resolveWebDraft(prisma, draftToken);
     if (seed) {
-      await createClientWebsiteFromDraft(prisma, {
+      const website = await createClientWebsiteFromDraft(prisma, {
         clientProductId: cpId,
         clientId: cp.clientId,
         tenantId: cp.tenantId,
         seed,
       });
+      // No se lanza: Stripe reintentaría durante días un fallo que puede ser
+      // permanente, y acabaría apagando el endpoint. Pero alguien ha pagado
+      // una web que no existe, y eso no puede quedarse en un warn.
+      if (!website.ok) {
+        await alertOperatorOfPayment(cp.clientId, session.id, 'web_pagada_sin_crear', `La web de la contratación ${cpId} está pagada y no se pudo crear desde su borrador.`);
+      }
     } else {
       logError('web_self_serve.draft_gone_after_payment', new Error('draft_not_found'), { clientProductId: cpId }, 'warn');
     }
@@ -844,8 +1094,11 @@ export async function activateClientProductFromCheckout(session: Stripe.Checkout
 export async function expireClientProductFromCheckout(session: Stripe.Checkout.Session): Promise<void> {
   const cpId = (session.metadata?.kairikos_client_product_id ?? null) as string | null;
   if (!cpId) return;
-  const cp = await prisma.clientProduct.findUnique({ where: { id: cpId }, select: { status: true, customPriceCents: true } });
+  const cp = await prisma.clientProduct.findUnique({ where: { id: cpId }, select: { status: true, customPriceCents: true, checkoutSessionId: true } });
   if (!cp || cp.status !== 'pending_payment') return;
+  // Caduca una página de pago antigua, pero el cliente ya abrió otra: cancelar
+  // aquí dejaría sin activar lo que está a punto de pagar.
+  if (cp.checkoutSessionId && cp.checkoutSessionId !== session.id) return;
   // 11/11/2026 — una oferta de mantenimiento a medida (lib/custom-care.ts) la
   // creó un operador para este cliente, no el clic de comprar del cliente:
   // si abandona la página de pago, la oferta sigue ahí para reintentarlo.
@@ -888,7 +1141,12 @@ export interface ClientBillingSummary {
     status: string;
     currentPeriodEnd: string | null;
     cancelAtPeriodEnd: boolean;
-    product: { name: string; tier: string; priceCents: number; currency: string };
+    amountCents: number | null;
+    billingInterval: string;
+    // false: suscripción anterior al 26/12/2026, colgada del cliente de Stripe
+    // compartido. El portal de pago de este cliente no la enseña.
+    managedInPortal: boolean;
+    product: { code: string; name: string; tier: string; priceCents: number; currency: string };
   }>;
   // WP-19 — a ClientProduct for a one-time-purchase product (no
   // recurring price) never gets a Subscription row, so it's invisible
@@ -898,7 +1156,7 @@ export interface ClientBillingSummary {
   // desglosa".
   oneTimePurchases: Array<{
     clientProductId: string;
-    product: { name: string; tier: string; setupFeeCents: number; currency: string };
+    product: { code: string; name: string; tier: string; setupFeeCents: number; currency: string };
     invoice: {
       status: string;
       amountDueCents: number;
@@ -931,11 +1189,12 @@ export async function getBillingForClient(clientId: string): Promise<ClientBilli
       id: true,
       tenantId: true,
       stripeCustomerId: true,
+      tenant: { select: { stripeCustomerId: true } },
       clientProducts: {
-        where: { status: { in: ['active', 'paused'] } },
+        where: { status: { in: ['active', 'paused', 'past_due'] } },
         orderBy: { subscribedAt: 'asc' },
         include: {
-          product: { select: { name: true, tier: true, priceCents: true, setupFeeCents: true, currency: true } },
+          product: { select: { code: true, name: true, tier: true, priceCents: true, setupFeeCents: true, currency: true } },
           subscription: true,
           // WP-19 — one-time-purchase ClientProducts have no
           // subscription; `take: 1` + newest-first picks the latest
@@ -948,7 +1207,7 @@ export async function getBillingForClient(clientId: string): Promise<ClientBilli
   });
   if (!client) return null;
 
-  const stripeCustomerId = client.stripeCustomerId;
+  const stripeCustomerId = isOwnStripeCustomer(client) ? client.stripeCustomerId : null;
   const portalUrl = stripeCustomerId && (await isStripeConfigured())
     ? await getCustomerPortalUrl(stripeCustomerId)
     : null;
@@ -962,6 +1221,8 @@ export async function getBillingForClient(clientId: string): Promise<ClientBilli
       currentPeriodEnd: cp.subscription!.currentPeriodEnd?.toISOString() ?? null,
       cancelAtPeriodEnd: cp.subscription!.cancelAtPeriodEnd,
       amountCents: cp.subscription!.amountCents,
+      billingInterval: cp.subscription!.billingInterval,
+      managedInPortal: stripeCustomerId !== null && cp.subscription!.stripeCustomerId === stripeCustomerId,
       product: cp.product,
     }));
 
@@ -988,14 +1249,11 @@ export async function getBillingForClient(clientId: string): Promise<ClientBilli
       };
     });
 
-  const latestInvoice = await prisma.invoice.findFirst({
-    where: { clientId: client.id },
-    orderBy: { issuedAt: 'desc' },
-    select: { id: true, number: true, status: true, amountDueCents: true, amountPaidCents: true, currency: true, issuedAt: true, paidAt: true, invoicePdfUrl: true, hostInvoiceUrl: true },
-  });
-
-  const upcoming = subscriptions
-    .filter((s) => s.status === 'active' || s.status === 'trialing')
+  // La PRÓXIMA factura es la de la fecha más cercana. Antes se sumaban todas las
+  // suscripciones y se enseñaba la fecha más lejana (auditoría del 26/12/2026).
+  // Las que ya están de baja a fin de periodo no vuelven a cobrar.
+  const due = subscriptions
+    .filter((s) => (s.status === 'active' || s.status === 'trialing') && !s.cancelAtPeriodEnd)
     .map((s) => ({
       // 11/11/2026 — el importe real de la suscripción (precio pactado,
       // descuento o precio antiguo) manda sobre el del catálogo.
@@ -1003,17 +1261,16 @@ export async function getBillingForClient(clientId: string): Promise<ClientBilli
       currency: s.product.currency,
       dueAt: s.currentPeriodEnd,
     }))
-    .reduce<{ amountDueCents: number; currency: string; dueAt: string | null } | null>(
-      (acc, cur) => {
-        if (!acc) return cur;
-        return {
-          amountDueCents: acc.amountDueCents + cur.amountDueCents,
-          currency: cur.currency,
-          dueAt: cur.dueAt && (!acc.dueAt || cur.dueAt > acc.dueAt) ? cur.dueAt : acc.dueAt,
-        };
-      },
-      null,
-    );
+    .sort((a, b) => (a.dueAt ?? '9999').localeCompare(b.dueAt ?? '9999'));
+  const first = due[0];
+  const upcoming = first
+    ? {
+        ...first,
+        amountDueCents: due
+          .filter((d) => d.dueAt?.slice(0, 10) === first.dueAt?.slice(0, 10))
+          .reduce((sum, d) => sum + d.amountDueCents, 0),
+      }
+    : null;
 
   const recent = await prisma.invoice.findMany({
     where: { clientId: client.id },
@@ -1157,12 +1414,12 @@ async function getCustomerPortalUrl(stripeCustomerId: string): Promise<string | 
   try {
     const session = await stripe.billingPortal.sessions.create({
       customer: stripeCustomerId,
-      return_url: process.env.NEXT_PUBLIC_PORTAL_URL
-        ? `${process.env.NEXT_PUBLIC_PORTAL_URL}/portal/billing`
-        : undefined,
+      return_url: `${portalBaseUrl()}/portal/billing`,
+      locale: 'es',
     });
     return session.url;
-  } catch {
+  } catch (err) {
+    logError('stripe_billing.portal_session_failed', err, {}, 'warn');
     return null;
   }
 }
@@ -1310,7 +1567,7 @@ export async function createProductCheckoutSession(params: {
     return { ok: false, error: 'product_setup_price_id_missing', productId: product.id };
   }
 
-  const customerId = await ensureCustomerForTenant(client.tenantId);
+  const customerId = await ensureCustomerForClient(clientId);
   if (!customerId) {
     return { ok: false, error: 'stripe_customer_create_failed' };
   }
@@ -1340,8 +1597,16 @@ export async function createProductCheckoutSession(params: {
       ...(params.clientSiteId ? { clientSiteId: params.clientSiteId } : {}),
     },
     orderBy: { subscribedAt: 'desc' },
-    select: { id: true, status: true, cancelledAt: true },
+    select: { id: true, status: true, cancelledAt: true, checkoutSessionId: true },
   });
+
+  // Una sola página de pago viva por contratación. Con dos abiertas se podían
+  // pagar las dos, o caducar la primera y dejar sin activar la segunda.
+  if (existing?.status === 'pending_payment' && existing.checkoutSessionId) {
+    const closed = await closeCheckoutSession(existing.checkoutSessionId);
+    if (closed === 'paid') return { ok: false, error: 'already_contracted' };
+    if (closed === 'unknown') return { ok: false, error: 'stripe_error' };
+  }
 
   const cp = await prisma.$transaction(async (tx) => {
     const row = existing
@@ -1373,7 +1638,7 @@ export async function createProductCheckoutSession(params: {
     return row;
   });
 
-  const origin = process.env.NEXT_PUBLIC_PORTAL_URL ?? 'http://localhost:3001';
+  const origin = portalBaseUrl();
   const successUrl = params.returnPath
     ? `${origin}${params.returnPath}?checkout=success`
     : `${origin}/portal?checkout=success`;
@@ -1435,7 +1700,8 @@ export async function createProductCheckoutSession(params: {
     if (!session.url) {
       throw new Error('stripe_checkout_session_missing_url');
     }
-    return { ok: true, url: session.url, clientProductId: cp.id };
+    const url = await claimCheckoutSession(cp.id, existing?.checkoutSessionId ?? null, { id: session.id, url: session.url });
+    return { ok: true, url, clientProductId: cp.id };
   } catch (err) {
     // La Checkout Session nunca se abrió — revertir la fila pendiente en
     // vez de dejar un ClientProduct atascado en 'pending_payment' sin
@@ -1466,4 +1732,33 @@ export async function createProductCheckoutSession(params: {
     console.error('[createProductCheckoutSession] stripe session creation failed:', err);
     return { ok: false, error: 'stripe_error' };
   }
+}
+
+/**
+ * Apunta en la contratación cuál es su página de pago. Si otra petición
+ * simultánea (doble clic) apuntó la suya antes, se cierra esta y se devuelve
+ * la que ganó: nunca quedan dos por pagar.
+ */
+export async function claimCheckoutSession(
+  clientProductId: string,
+  previousSessionId: string | null,
+  session: { id: string; url: string },
+): Promise<string> {
+  // El estado se reafirma: al cerrar la página anterior, Stripe manda su
+  // `expired`, y si llega antes que esta línea habrá dejado en 'cancelled' una
+  // contratación que el cliente está a punto de pagar.
+  const { count } = await prisma.clientProduct.updateMany({
+    where: { id: clientProductId, checkoutSessionId: previousSessionId, status: { in: ['pending_payment', 'cancelled'] } },
+    data: { checkoutSessionId: session.id, status: 'pending_payment', cancelledAt: null },
+  });
+  if (count === 1) return session.url;
+  const winner = await prisma.clientProduct.findUnique({
+    where: { id: clientProductId },
+    select: { checkoutSessionId: true },
+  });
+  await closeCheckoutSession(session.id);
+  const stripe = await getStripe();
+  const open = winner?.checkoutSessionId ? await stripe.checkout.sessions.retrieve(winner.checkoutSessionId) : null;
+  if (!open?.url) throw new Error('checkout_session_race_lost');
+  return open.url;
 }

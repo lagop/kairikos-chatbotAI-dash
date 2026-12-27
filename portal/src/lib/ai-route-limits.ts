@@ -23,6 +23,7 @@ const LIMITS = {
   assistant: 40,
   review_reply_draft: 30,
   prospecting_suggest: 10,
+  seo_website_meta: 10,
 } as const;
 
 export type AiRouteScope = keyof typeof LIMITS;

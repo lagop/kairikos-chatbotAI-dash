@@ -42,6 +42,8 @@ vi.mock('@/lib/prisma', () => ({
   prisma: {
     chatbotClientUser: { findFirst: (...args: unknown[]) => findFirstClientUser(...args) },
     user: { update: (...args: unknown[]) => userUpdate(...args) },
+    operatorAction: { create: async () => ({}) },
+    $transaction: (ops: Promise<unknown>[]) => Promise.all(ops),
   },
   isDatabaseConfigured: true,
 }));

@@ -2,6 +2,7 @@
 
 import { useId, useRef, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
+import { errorText, NETWORK_ERROR_TEXT } from '@/lib/error-text';
 
 export interface ProfileFormProps {
   initialContactName: string;
@@ -120,7 +121,19 @@ export function ProfileForm({
         }),
       });
       if (res.ok) {
-        setState({ kind: 'success', message: 'Cambios guardados correctamente.' });
+        const data = (await res.json().catch(() => null)) as { emailChangePending?: boolean } | null;
+        if (data?.emailChangePending) {
+          // 26/12/2026 — el email no cambia hasta confirmarlo desde el buzón
+          // nuevo: el campo vuelve a enseñar el que sigue en vigor.
+          setState({
+            kind: 'success',
+            message: `Casi está: te hemos enviado un enlace a ${email.trim().toLowerCase()}. Ábrelo para confirmar el cambio; hasta entonces seguimos usando ${initialEmail}. Si no te llega, mira en spam.`,
+          });
+          setEmail(initialEmail);
+          lastEmailRef.current = initialEmail;
+        } else {
+          setState({ kind: 'success', message: 'Cambios guardados correctamente.' });
+        }
         // The Save button stays enabled as long as the form is
         // dirty; the save just succeeded so the inputs now match
         // the persisted values — clear dirty to keep the contract
@@ -136,10 +149,10 @@ export function ProfileForm({
         message:
           detail ?? 'No hemos podido guardar los cambios. Inténtalo de nuevo en unos minutos.',
       });
-    } catch (err) {
+    } catch {
       setState({
         kind: 'error',
-        message: `Error de red: ${err instanceof Error ? err.message : 'desconocido'}`,
+        message: NETWORK_ERROR_TEXT,
       });
     }
   };
@@ -225,7 +238,8 @@ export function ProfileForm({
           </p>
         ) : null}
         <p className="mt-1 text-xs text-kairikos-muted">
-          Usamos este email para enviarte avisos del portal y para recuperar el acceso.
+          Usamos este email para enviarte avisos del portal. Si lo cambias, te pediremos
+          confirmarlo desde el correo nuevo. El email con el que entras no cambia.
         </p>
       </div>
 
@@ -268,7 +282,8 @@ export function ProfileForm({
 async function safeReadDetail(res: Response): Promise<string | null> {
   try {
     const data = (await res.json()) as { detail?: string; error?: string };
-    return data.detail ?? data.error ?? null;
+    // `detail` viene ya en español de la ruta; `error` es un código.
+    return data.detail ?? (data.error ? errorText(data.error) : null);
   } catch {
     return null;
   }

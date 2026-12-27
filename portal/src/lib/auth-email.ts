@@ -295,6 +295,102 @@ export async function sendAccountExistsEmail(params: { to: string; loginUrl: str
   await sendEmail({ to: params.to, subject, text, html });
 }
 
+// 26/12/2026 — cambio del email de contacto con confirmación
+// (lib/client-email-change.ts). Tres correos con el mismo armazón: el enlace a
+// la dirección nueva, el aviso a la anterior, y el que recibe la nueva si ya es
+// de otra cuenta (la respuesta del portal es la misma en los dos casos).
+function accountNoticeHtml(title: string, paragraphs: string[], button?: { url: string; label: string }): string {
+  return `<!doctype html>
+<html lang="es">
+  <body style="font-family: -apple-system, Segoe UI, Roboto, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; color: #111;">
+    <div style="border-bottom: 1px solid #e5e7eb; padding-bottom: 12px; margin-bottom: 20px;">
+      <p style="margin: 0; font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; color: #6b7280;">Kairikos</p>
+      <h1 style="margin: 4px 0 0; font-size: 20px;">${title}</h1>
+    </div>
+    ${paragraphs.map((p) => `<p>${p}</p>`).join('\n    ')}
+    ${
+      button
+        ? `<p style="margin: 28px 0;">
+      <a href="${button.url}" style="background: #111827; color: #ffffff; padding: 12px 20px; border-radius: 8px; text-decoration: none; display: inline-block; font-weight: 600;">
+        ${button.label}
+      </a>
+    </p>
+    <p style="font-size: 12px; color: #6b7280; word-break: break-all;">${button.url}</p>`
+        : ''
+    }
+    <hr style="border: none; border-top: 1px solid #e5e7eb; margin: 28px 0;" />
+    <p style="font-size: 12px; color: #6b7280;">
+      ¿Necesitas ayuda? Escríbenos a <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a>.
+    </p>
+  </body>
+</html>`;
+}
+
+async function sendAccountNotice(params: {
+  to: string;
+  subject: string;
+  title: string;
+  paragraphs: string[];
+  button?: { url: string; label: string };
+}): Promise<void> {
+  await sendEmail({
+    to: params.to,
+    subject: params.subject,
+    text: [
+      'Hola,',
+      '',
+      ...params.paragraphs.flatMap((p) => [p, '']),
+      ...(params.button ? [params.button.url, ''] : []),
+      '— Equipo Kairikos',
+    ].join('\n'),
+    html: accountNoticeHtml(params.title, ['Hola,', ...params.paragraphs], params.button),
+  });
+}
+
+export async function sendEmailChangeConfirmation(params: { to: string; confirmUrl: string }): Promise<void> {
+  await sendAccountNotice({
+    to: params.to,
+    subject: 'Confirma tu nuevo email de contacto — Kairikos',
+    title: 'Confirma tu nuevo email',
+    paragraphs: [
+      'Has pedido usar esta dirección como email de contacto de tu cuenta de Kairikos. Confírmalo desde este enlace, que caduca en 24 horas y solo sirve una vez.',
+      'Si no lo has pedido tú, no pulses nada: sin el enlace no cambia nada.',
+    ],
+    button: { url: params.confirmUrl, label: 'Confirmar este email' },
+  });
+}
+
+/** A la dirección que tenía la ficha. No dice cuál es la nueva: si la cuenta
+ *  la está usando otra persona, ese dato no es para reenviarlo por correo. */
+export async function sendEmailChangeNotice(params: { to: string; stage: 'requested' | 'applied' }): Promise<void> {
+  const applied = params.stage === 'applied';
+  await sendAccountNotice({
+    to: params.to,
+    subject: applied
+      ? 'El email de contacto de tu cuenta ha cambiado — Kairikos'
+      : 'Han pedido cambiar el email de contacto de tu cuenta — Kairikos',
+    title: applied ? 'Tu email de contacto ha cambiado' : 'Cambio de email solicitado',
+    paragraphs: [
+      applied
+        ? 'El email de contacto de tu cuenta de Kairikos ya es otro. Los avisos y las facturas dejan de llegar a esta dirección.'
+        : 'Desde tu cuenta de Kairikos se ha pedido cambiar el email de contacto. El cambio no se aplica hasta que se confirme desde la dirección nueva.',
+      `Si has sido tú, no tienes que hacer nada. Si no, cambia tu contraseña y escríbenos a ${SUPPORT_EMAIL}.`,
+    ],
+  });
+}
+
+export async function sendEmailChangeTaken(params: { to: string }): Promise<void> {
+  await sendAccountNotice({
+    to: params.to,
+    subject: 'Tu correo ya tiene una cuenta en Kairikos',
+    title: 'Este correo ya tiene una cuenta',
+    paragraphs: [
+      'Alguien ha intentado poner esta dirección como email de contacto de otra cuenta de Kairikos. No se ha cambiado nada: este correo ya tiene la suya.',
+      'Si has sido tú y quieres juntar las dos cuentas, escríbenos. Si no, no tienes que hacer nada.',
+    ],
+  });
+}
+
 export {
   FROM_ADDRESS,
   SUPPORT_EMAIL,

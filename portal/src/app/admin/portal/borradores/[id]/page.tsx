@@ -7,6 +7,7 @@ import { PageHeading } from '@/components/portal/PageHeading';
 import { SiteContentEditor } from '@/components/portal/SiteContentEditor';
 import { loadPublicDraftEditor } from '@/lib/public-draft-editor';
 import { DraftVersionsPanel } from '@/components/admin/DraftVersionsPanel';
+import { adminLoginPathFor } from '@/lib/login-return';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,7 +27,7 @@ export const metadata: Metadata = {
 export default async function AdminPublicDraftEditorPage(props: { params: Promise<{ id: string }> }) {
   const { id } = await props.params;
   const session = await getSession();
-  if (!session.isOperator) redirect(`/portal/login?next=/admin/portal/borradores/${encodeURIComponent(id)}`);
+  if (!session.isOperator) redirect(adminLoginPathFor(`/admin/portal/borradores/${encodeURIComponent(id)}`));
   if (!isDatabaseConfigured) notFound();
 
   const loaded = await loadPublicDraftEditor(prisma, id);

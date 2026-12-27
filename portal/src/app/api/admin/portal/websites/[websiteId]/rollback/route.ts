@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { authenticateAdminRequest } from '@/lib/operator-session';
+import { requireTotpStepUp } from '@/lib/operator-totp-stepup';
 import { rollbackWebsite } from '@/lib/website-publish';
 
 export const dynamic = 'force-dynamic';
@@ -24,6 +25,8 @@ export async function POST(req: NextRequest, props: { params: Promise<{ websiteI
   const params = await props.params;
   const auth = await authenticateAdminRequest(req);
   if (!auth.ok) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  const stepUp = await requireTotpStepUp(req);
+  if (!stepUp.ok) return NextResponse.json({ error: stepUp.error }, { status: stepUp.status });
   if (!isDatabaseConfigured) return NextResponse.json({ error: 'service_unavailable' }, { status: 503 });
 
   const body = BodySchema.safeParse(await req.json().catch(() => null));

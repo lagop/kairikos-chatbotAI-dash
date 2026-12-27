@@ -9,6 +9,10 @@
 //   - Revelaba si el correo existe: respondía 500 «email_send_failed» solo
 //     cuando la cuenta existía y el envío fallaba. Ahora siempre {ok:true}; el
 //     fallo se registra, que es donde tiene que verse.
+//
+// 26/12/2026 — y tampoco lo dice el reloj: esperar al envío tardaba lo que
+// tardara Resend solo si la cuenta existía. Ahora se responde primero y se
+// busca, se crea el token y se manda después.
 
 import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
@@ -92,24 +96,29 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'too_many_requests' }, { status: 429 });
   }
 
+  // Sin await a propósito: ver la cabecera. El servidor es un proceso de Node
+  // que sigue vivo (no una función que se congela al responder).
+  void sendReset(normalizedEmail).catch((err) =>
+    // Sin el correo en el registro: el fallo es del envío, no de la persona.
+    logError('forgot_password.failed', err, { route: 'api/portal/forgot-password' }, 'error'),
+  );
+  return NextResponse.json({ ok: true });
+}
+
+async function sendReset(normalizedEmail: string): Promise<void> {
   const clientUser = await prisma.chatbotClientUser.findUnique({
     where: { nextAuthEmail: normalizedEmail },
     select: { id: true, userId: true },
   });
 
-  if (!clientUser || !clientUser.userId) {
-    return NextResponse.json({ ok: true });
-  }
+  if (!clientUser || !clientUser.userId) return;
 
   const user = await prisma.user.findUnique({
     where: { id: clientUser.userId },
     select: { id: true, passwordHash: true },
   });
 
-  // Security: always return ok even if the email doesn't exist.
-  if (!user || !user.passwordHash) {
-    return NextResponse.json({ ok: true });
-  }
+  if (!user || !user.passwordHash) return;
 
   // Invalidate any existing unused tokens for this email.
   await prisma.passwordResetToken.updateMany({
@@ -126,14 +135,7 @@ export async function POST(req: NextRequest) {
 
   const resetUrl = `${PORTAL_BASE_URL}/portal/reset-password?token=${raw}&email=${encodeURIComponent(normalizedEmail)}`;
 
-  try {
-    await sendResetEmail({ to: normalizedEmail, resetUrl });
-  } catch (err) {
-    // Sin el correo en el registro: el fallo es del envío, no de la persona.
-    logError('forgot_password.email_failed', err, { route: 'api/portal/forgot-password' }, 'error');
-  }
-
-  return NextResponse.json({ ok: true });
+  await sendResetEmail({ to: normalizedEmail, resetUrl });
 }
 
 export const dynamic = 'force-dynamic';

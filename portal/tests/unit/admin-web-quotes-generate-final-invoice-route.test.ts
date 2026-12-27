@@ -14,7 +14,7 @@ const mockState = vi.hoisted(() => ({
   findUniqueClientProduct: vi.fn(),
   findUniqueInvoice: vi.fn(),
   findUniqueChatbotClient: vi.fn(),
-  ensureCustomerForTenant: vi.fn(),
+  ensureCustomerForClient: vi.fn(),
   createWebQuoteInvoice: vi.fn(),
   syncInvoiceFromStripe: vi.fn(),
   webQuoteUpdate: vi.fn(),
@@ -41,7 +41,7 @@ vi.mock('@/lib/stripe', () => ({
 }));
 
 vi.mock('@/lib/stripe-billing', () => ({
-  ensureCustomerForTenant: (...args: unknown[]) => mockState.ensureCustomerForTenant(...args),
+  ensureCustomerForClient: (...args: unknown[]) => mockState.ensureCustomerForClient(...args),
   createWebQuoteInvoice: (...args: unknown[]) => mockState.createWebQuoteInvoice(...args),
   syncInvoiceFromStripe: (...args: unknown[]) => mockState.syncInvoiceFromStripe(...args),
 }));
@@ -84,7 +84,7 @@ beforeEach(() => {
   mockState.findUniqueWebQuote.mockReset().mockResolvedValue(DEPOSIT_PAID_QUOTE);
   mockState.findUniqueClientProduct.mockReset().mockResolvedValue({ id: 'cp_1', tenantId: 'tenant_1' });
   mockState.findUniqueInvoice.mockReset().mockResolvedValue({ id: 'inv_2', stripeId: 'in_2' });
-  mockState.ensureCustomerForTenant.mockReset().mockResolvedValue('cus_1');
+  mockState.ensureCustomerForClient.mockReset().mockResolvedValue('cus_1');
   mockState.createWebQuoteInvoice.mockReset().mockResolvedValue({ id: 'in_2', status: 'open' });
   mockState.syncInvoiceFromStripe.mockReset().mockResolvedValue(undefined);
   mockState.webQuoteUpdate.mockReset().mockResolvedValue({ ...DEPOSIT_PAID_QUOTE, status: 'invoiced_final' });

@@ -5,7 +5,8 @@ import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { requirePortalSession } from '@/lib/session';
 import { resolveClientFromSession } from '@/lib/portal-session';
 import { isProductContracted } from '@/lib/client-product-access';
-import { PRODUCT_CODES, PRODUCT_CATALOGS, type ProductCode } from '@/lib/catalogs';
+import { PRODUCT_HOME_HREF, portalProductName } from '@/lib/product-home';
+import { PRODUCT_CODES, type ProductCode } from '@/lib/catalogs';
 import { PageHeading } from '@/components/portal/PageHeading';
 import { EmptyState } from '@/components/portal/EmptyState';
 
@@ -13,11 +14,11 @@ export const dynamic = 'force-dynamic';
 
 // =============================================================================
 // Generic home page for a contracted product that doesn't have its own,
-// richer page yet — today that's Web/Leads/SEO. Chatbot (/portal/status)
-// and Reviews (/portal/resenas) predate this route and keep their own
-// folders (redirected to below), because a static folder always wins
-// over a dynamic [product] segment in the App Router, and neither is
-// named to match its product code anyway.
+// richer page yet. Today every product has one: web, leads and seo in a
+// static folder (which always wins over a dynamic [product] segment), and
+// the rest in folders not named after their code, redirected to below from
+// lib/product-home.ts. What follows the redirect only runs for a product
+// added to the catalogue before its page exists.
 //
 // Deliberately minimal: kairikos.com has no dedicated feature page for
 // Web/Leads/SEO the way it does for Reviews
@@ -29,18 +30,13 @@ export const dynamic = 'force-dynamic';
 // already did.
 // =============================================================================
 
-const CANONICAL_HREF: Readonly<Partial<Record<string, string>>> = {
-  chatbot: '/portal/status',
-  reviews: '/portal/resenas',
-};
-
 function isProductCode(value: string): value is ProductCode {
   return (PRODUCT_CODES as readonly string[]).includes(value);
 }
 
 export async function generateMetadata(props: { params: Promise<{ product: string }> }): Promise<Metadata> {
   const params = await props.params;
-  const label = isProductCode(params.product) ? PRODUCT_CATALOGS[params.product].label : 'Producto';
+  const label = isProductCode(params.product) ? portalProductName(params.product) : 'Producto';
   return {
     title: `${label} · Portal Kairikos`,
     robots: { index: false, follow: false },
@@ -49,7 +45,7 @@ export async function generateMetadata(props: { params: Promise<{ product: strin
 
 export default async function PortalProductPage(props: { params: Promise<{ product: string }> }) {
   const params = await props.params;
-  const canonical = CANONICAL_HREF[params.product];
+  const canonical = PRODUCT_HOME_HREF[params.product];
   if (canonical) {
     redirect(canonical);
   }
@@ -64,7 +60,7 @@ export default async function PortalProductPage(props: { params: Promise<{ produ
     redirect(`/portal/login?next=/portal/${productCode}`);
   }
 
-  const label = PRODUCT_CATALOGS[productCode].label;
+  const label = portalProductName(productCode);
 
   // Same gate used everywhere else in the portal (wizard routes,
   // /portal/resenas) — the single source of truth for "does this client
@@ -80,7 +76,7 @@ export default async function PortalProductPage(props: { params: Promise<{ produ
         <PageHeading eyebrow="Portal" title={label} />
         <EmptyState
           title="No incluido en tu plan actual"
-          description="Este producto no está contratado en tu cuenta. Puedes añadirlo desde el catálogo de autoservicio."
+          description="Este producto no está contratado en tu cuenta. Puedes añadirlo desde «Añadir producto»."
           action={
             <Link href="/portal/productos" className="btn-primary" data-testid="product-page-add-link">
               Ver productos disponibles

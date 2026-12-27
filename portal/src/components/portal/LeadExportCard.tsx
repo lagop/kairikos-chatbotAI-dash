@@ -118,8 +118,8 @@ export function LeadExportCard({ webhook }: { webhook: LeadWebhookState | null }
         <div>
           <p className="text-sm font-medium">Enviarlos a tu CRM</p>
           <p className="mt-0.5 text-xs text-kairikos-muted">
-            Cada vez que entre un lead te lo mandamos a esta dirección. Sirve cualquier CRM que acepte webhooks, y
-            también Zapier, Make o n8n.
+            Cada vez que entre un lead te lo mandamos a esta dirección. Sirve cualquier programa que
+            reciba datos en una dirección web (lo suelen llamar «webhook»), y también Zapier o Make.
           </p>
         </div>
 

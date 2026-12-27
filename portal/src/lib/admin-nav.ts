@@ -89,3 +89,15 @@ export const ADMIN_NAV: readonly AdminNavGroup[] = [
     ],
   },
 ] as const;
+
+/** Las pantallas de acceso del operador: sin barra lateral ni «Salir». */
+const PAGES_WITHOUT_NAV: readonly string[] = [
+  '/admin/login',
+  '/admin/forgot-password',
+  '/admin/reset-password',
+  '/admin/setup-password',
+];
+
+export function isAdminPageWithoutNav(pathname: string): boolean {
+  return PAGES_WITHOUT_NAV.some((page) => pathname === page || pathname.startsWith(`${page}/`));
+}

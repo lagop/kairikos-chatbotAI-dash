@@ -1,6 +1,6 @@
 import 'server-only';
 import type { PrismaClient, WebQuote, Invoice } from '@prisma/client';
-import { ensureCustomerForTenant, createWebQuoteInvoice, syncInvoiceFromStripe } from './stripe-billing';
+import { ensureCustomerForClient, createWebQuoteInvoice, syncInvoiceFromStripe } from './stripe-billing';
 import {
   installmentLabel,
   invoiceRoleFor,
@@ -141,7 +141,7 @@ async function billInstallment(
   });
   if (!clientProduct || !clientProduct.tenantId) return { ok: false, error: 'no_tenant' };
 
-  const stripeCustomerId = await ensureCustomerForTenant(clientProduct.tenantId);
+  const stripeCustomerId = await ensureCustomerForClient(webQuote.clientId);
   if (!stripeCustomerId) return { ok: false, error: 'stripe_customer_create_failed' };
 
   const role = invoiceRoleFor(index, count);

@@ -160,6 +160,38 @@ describe('la descarga', () => {
   });
 });
 
+// 26/12/2026 — una descarga que falla no deja fila, y el tope contaba filas.
+describe('las que fallan también cuentan', () => {
+  it('pidiendo webs que no contestan se llega al tope igualmente', async () => {
+    auditar.mockResolvedValue({ ok: false, error: 'timeout' });
+    const { prisma } = prismaFalso(null);
+    const errores: string[] = [];
+    for (let i = 0; i < MAX_AUDITORIAS_NUEVAS_POR_IP + 3; i++) {
+      const r = await fotoDeWeb(prisma, { url: `caida-${i}.com`, ipHash: 'machacona' }, AHORA);
+      if (!r.ok) errores.push(r.error);
+    }
+    expect(auditar).toHaveBeenCalledTimes(MAX_AUDITORIAS_NUEVAS_POR_IP);
+    expect(errores.slice(-3)).toEqual(['tope_ip', 'tope_ip', 'tope_ip']);
+  });
+
+  it('cien a la vez no pasan todas', async () => {
+    auditar.mockImplementation(() => new Promise((ok) => setTimeout(() => ok({ ok: false, error: 'timeout' }), 5)));
+    const { prisma } = prismaFalso(null);
+    await Promise.all(
+      Array.from({ length: 100 }, (_, i) => fotoDeWeb(prisma, { url: `lenta-${i}.com`, ipHash: 'en-paralelo' }, AHORA)),
+    );
+    expect(auditar).toHaveBeenCalledTimes(MAX_AUDITORIAS_NUEVAS_POR_IP);
+  });
+
+  it('una buena no se cuenta dos veces: ya tiene su fila', async () => {
+    auditar.mockResolvedValue(pagina());
+    const { prisma } = prismaFalso(null);
+    for (let i = 0; i < MAX_AUDITORIAS_NUEVAS_POR_IP + 3; i++) {
+      expect((await fotoDeWeb(prisma, { url: `buena-${i}.com`, ipHash: 'legitima' }, AHORA)).ok).toBe(true);
+    }
+  });
+});
+
 describe('la caché', () => {
   it('media hora después no se vuelve a descargar', async () => {
     const { prisma } = prismaFalso(GUARDADA);

@@ -20,6 +20,17 @@
  * are semantic state colors and are never reused as the brand accent, so
  * the Fase 3 catalogs can key status color off `success|warning|danger`
  * without inheriting an unrelated brand-identity choice.
+ *
+ * 26/12/2026 — contraste. Dos tokens más, porque uno solo no podía cumplir:
+ *   accent-solid  fondo de botón con texto blanco. En oscuro, el violeta que se
+ *                 lee como TEXTO sobre fondo oscuro es demasiado claro para
+ *                 llevar blanco encima, así que `accent` es para texto, bordes y
+ *                 marcas, y `accent-solid` para rellenos con texto.
+ *   input         borde de los campos (3:1 con su fondo). `border` es para
+ *                 separar tarjetas y ahí puede ser casi invisible.
+ * Los de estado se eligieron para leerse también sobre su propio tinte al 10%,
+ * que es como los pintan las etiquetas. tests/unit/theme-contrast.test.ts lo
+ * comprueba: si cambias un color, es lo que hay que mirar.
  * ========================================================================== */
 :root {
   color-scheme: light;
@@ -27,13 +38,15 @@
   --kairikos-surface: 255 255 255;
   --kairikos-surface2: 236 238 247;
   --kairikos-border: 215 218 234;
+  --kairikos-input: 120 126 152;
   --kairikos-text: 18 22 43;
   --kairikos-muted: 91 97 120;
   --kairikos-accent: 109 63 242;
+  --kairikos-accent-solid: 109 63 242;
   --kairikos-accent2: 11 111 140;
-  --kairikos-success: 13 122 77;
-  --kairikos-warning: 154 91 0;
-  --kairikos-danger: 214 41 28;
+  --kairikos-success: 11 108 68;
+  --kairikos-warning: 143 84 0;
+  --kairikos-danger: 184 30 20;
 }
 
 :root[data-theme='dark'] {
@@ -42,9 +55,11 @@
   --kairikos-surface: 18 25 51;
   --kairikos-surface2: 26 33 71;
   --kairikos-border: 42 53 101;
+  --kairikos-input: 104 118 178;
   --kairikos-text: 230 235 255;
   --kairikos-muted: 154 163 199;
-  --kairikos-accent: 124 92 255;
+  --kairikos-accent: 162 142 255;
+  --kairikos-accent-solid: 109 70 242;
   --kairikos-accent2: 61 199 246;
   --kairikos-success: 52 211 153;
   --kairikos-warning: 245 158 11;
@@ -57,13 +72,15 @@
   --kairikos-surface: 255 255 255;
   --kairikos-surface2: 236 238 247;
   --kairikos-border: 215 218 234;
+  --kairikos-input: 120 126 152;
   --kairikos-text: 18 22 43;
   --kairikos-muted: 91 97 120;
   --kairikos-accent: 109 63 242;
+  --kairikos-accent-solid: 109 63 242;
   --kairikos-accent2: 11 111 140;
-  --kairikos-success: 13 122 77;
-  --kairikos-warning: 154 91 0;
-  --kairikos-danger: 214 41 28;
+  --kairikos-success: 11 108 68;
+  --kairikos-warning: 143 84 0;
+  --kairikos-danger: 184 30 20;
 }
 
 html,
@@ -89,7 +106,7 @@ a {
     @apply inline-flex items-center justify-center rounded-xl px-4 py-2.5 text-sm font-semibold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-kairikos-accent focus-visible:ring-offset-2 focus-visible:ring-offset-kairikos-bg disabled:opacity-50 disabled:cursor-not-allowed;
   }
   .btn-primary {
-    @apply btn bg-kairikos-accent text-white hover:bg-kairikos-accent/90;
+    @apply btn bg-kairikos-accent-solid text-white hover:bg-kairikos-accent-solid/90;
   }
   .btn-ghost {
     @apply btn border border-kairikos-border text-kairikos-text hover:bg-kairikos-surface2;
@@ -101,7 +118,7 @@ a {
     @apply mb-1 block text-sm font-medium text-kairikos-muted;
   }
   .input {
-    @apply w-full rounded-xl border border-kairikos-border bg-kairikos-surface2 px-3.5 py-2.5 text-kairikos-text placeholder:text-kairikos-muted/70 focus:border-kairikos-accent focus:outline-none focus:ring-1 focus:ring-kairikos-accent;
+    @apply w-full min-w-0 max-w-full rounded-xl border border-kairikos-input bg-kairikos-surface2 px-3.5 py-2.5 text-kairikos-text placeholder:text-kairikos-muted placeholder:opacity-100 focus:border-kairikos-accent focus:outline-none focus:ring-1 focus:ring-kairikos-accent;
   }
   .pill {
     @apply inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium;

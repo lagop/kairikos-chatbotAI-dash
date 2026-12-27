@@ -4,6 +4,7 @@ import { logError } from './observability';
 import { resolveActiveAnthropicCredentials } from './anthropic-credentials';
 import { resolveHighlights, type DraftReview, type StoredHighlight } from './web-draft-reviews';
 import { WEB_DRAFT_COPY_LIMITS } from './web-draft-edit';
+import { fetchAi } from './outbound-fetch';
 
 // =============================================================================
 // A11, capa 1 — los textos del borrador de web de un prospecto.
@@ -192,7 +193,7 @@ export async function generateWebDraftCopy(input: WebDraftInput): Promise<WebDra
   // existe para evitar.
   const model = process.env.ANTHROPIC_WEB_DRAFT_MODEL ?? DEFAULT_MODEL;
   try {
-    const res = await fetch(`${resolved.baseUrl}/v1/messages`, {
+    const res = await fetchAi(`${resolved.baseUrl}/v1/messages`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',

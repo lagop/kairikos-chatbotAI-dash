@@ -1,11 +1,9 @@
-import { NextResponse, type NextRequest } from 'next/server';
-import { prisma, isDatabaseConfigured } from '@/lib/prisma';
-import { isAuthorizedCronRequest } from '@/lib/cron-auth';
+import { prisma } from '@/lib/prisma';
+import { cronRoute } from '@/lib/cron-route';
 import { sweepClientHealth, type ClientHealthResult } from '@/lib/client-health';
 import { sweepValueReports, type ValueReportSweepResult } from '@/lib/client-value-report';
 import { sweepOnboardingDrip, type DripSweepResult } from '@/lib/client-onboarding-drip';
 import { sendWebResultsReports, type WebResultsSweepResult } from '@/lib/web-results-report';
-import { logError } from '@/lib/observability';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -27,14 +25,7 @@ export const maxDuration = 60;
 // que deja de hacer las demás sin que nadie lo note.
 // =============================================================================
 
-export async function GET(req: NextRequest) {
-  if (!isAuthorizedCronRequest(req)) {
-    return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
-  }
-  if (!isDatabaseConfigured) {
-    return NextResponse.json({ error: 'service_unavailable' }, { status: 503 });
-  }
-
+export const GET = cronRoute('client-health-tick', async (cron) => {
   const now = new Date();
 
   let health: ({ ok: true } & ClientHealthResult) | { ok: false; error: string };
@@ -42,7 +33,7 @@ export async function GET(req: NextRequest) {
     const result = await sweepClientHealth(prisma, now);
     health = { ok: true, ...result };
   } catch (err) {
-    logError('client_health_tick.health_failed', err, {}, 'warn');
+    cron.fail('health', err);
     health = { ok: false, error: err instanceof Error ? err.message : 'unknown error' };
   }
 
@@ -51,7 +42,7 @@ export async function GET(req: NextRequest) {
     const result = await sweepValueReports(prisma, now);
     valueReports = { ok: true, ...result };
   } catch (err) {
-    logError('client_health_tick.value_reports_failed', err, {}, 'warn');
+    cron.fail('valueReports', err);
     valueReports = { ok: false, error: err instanceof Error ? err.message : 'unknown error' };
   }
 
@@ -60,7 +51,7 @@ export async function GET(req: NextRequest) {
     const result = await sweepOnboardingDrip(prisma, now);
     drip = { ok: true, ...result };
   } catch (err) {
-    logError('client_health_tick.drip_failed', err, {}, 'warn');
+    cron.fail('drip', err);
     drip = { ok: false, error: err instanceof Error ? err.message : 'unknown error' };
   }
 
@@ -71,9 +62,9 @@ export async function GET(req: NextRequest) {
     const result = await sendWebResultsReports(prisma, now);
     webResults = { ok: true, ...result };
   } catch (err) {
-    logError('client_health_tick.web_results_failed', err, {}, 'warn');
+    cron.fail('webResults', err);
     webResults = { ok: false, error: err instanceof Error ? err.message : 'unknown error' };
   }
 
-  return NextResponse.json({ ok: true, health, valueReports, drip, webResults });
-}
+  return { ok: true, health, valueReports, drip, webResults };
+});

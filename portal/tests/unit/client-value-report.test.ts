@@ -34,6 +34,7 @@ const prisma = {
   chatbotClient: {
     findMany: (...a: unknown[]) => mockState.findClients(...a),
     update: (...a: unknown[]) => mockState.updateClient(...a),
+    updateMany: async () => ({ count: 1 }),
   },
   callEvent: { count: (...a: unknown[]) => mockState.countCalls(...a) },
   googleReview: { count: (...a: unknown[]) => mockState.countReviews(...a) },
@@ -133,11 +134,31 @@ describe('sweepValueReports', () => {
     expect(mockState.updateClient).toHaveBeenCalled();
   });
 
-  it('sin clave de Resend no se pierde el cursor: el cliente no recibe dos veces lo mismo', async () => {
+  it('si el correo no sale, el cursor vuelve atrás y se reintenta a la hora', async () => {
+    mockState.findClients.mockResolvedValue([
+      { id: 'c_falla', name: 'X', email: 'x@x.es', lastValueReportAt: null },
+    ]);
     mockState.countCalls.mockResolvedValue(7);
+    const at = (time: string) => sweepValueReports(prisma, new Date(`2026-09-24T${time}:00Z`));
+
+    await expect(at('10:00')).resolves.toMatchObject({ failed: 1, sent: 0 });
+    expect(mockState.updateClient).toHaveBeenLastCalledWith({
+      where: { id: 'c_falla' },
+      data: { lastValueReportAt: null },
+    });
+    // En el tick siguiente no se insiste: serían 288 intentos al día.
+    await expect(at('10:05')).resolves.toMatchObject({ failed: 0 });
+    await expect(at('11:01')).resolves.toMatchObject({ failed: 1 });
+  });
+
+  it('un cliente que falla no deja sin informe a los que vienen detrás', async () => {
+    mockState.findClients.mockResolvedValue([
+      { id: 'c_roto', name: 'Roto', email: 'a@a.es', lastValueReportAt: null },
+      { id: 'c_vacio', name: 'Vacío', email: 'b@b.es', lastValueReportAt: null },
+    ]);
+    mockState.countCalls.mockRejectedValueOnce(new Error('db')).mockResolvedValue(0);
     const result = await sweepValueReports(prisma, new Date('2026-09-24T10:00:00Z'));
-    expect(result.failed).toBe(1);
-    expect(mockState.updateClient).toHaveBeenCalled();
+    expect(result).toMatchObject({ failed: 1, skippedNothingToTell: 1 });
   });
 
   it('la ventana arranca en el último informe, no siempre siete días atrás', async () => {

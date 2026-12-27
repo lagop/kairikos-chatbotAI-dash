@@ -1,54 +1,52 @@
 'use client';
 
-export default function GlobalError({
-  error,
-  reset,
-}: {
-  error: Error & { digest?: string };
-  reset: () => void;
-}) {
+import { useEffect } from 'react';
+
+// Sustituye al layout raíz cuando es él el que falla, así que lleva su propio
+// <html> y sus estilos en línea: globals.css puede no haber cargado. Sin el
+// mensaje del error, por lo mismo que en components/portal/ErrorScreen.tsx.
+export default function GlobalError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
+  useEffect(() => {
+    console.error('[root] runtime error captured by boundary:', error);
+  }, [error]);
+
   return (
     <html lang="es">
       <body
         style={{
           fontFamily: 'system-ui, sans-serif',
-          padding: '2rem',
-          maxWidth: '720px',
+          padding: '3rem 1.5rem',
+          maxWidth: '36rem',
           margin: '0 auto',
-          background: '#fafafa',
-          color: '#1a1a1a',
+          background: '#f3f4fa',
+          color: '#12162b',
+          lineHeight: 1.5,
         }}
       >
-        <h1 style={{ fontSize: '1.5rem', marginBottom: '1rem' }}>Error global</h1>
-        <pre
-          style={{
-            background: '#fee',
-            padding: '1rem',
-            border: '1px solid #fcc',
-            borderRadius: '6px',
-            overflow: 'auto',
-            fontSize: '0.875rem',
-            whiteSpace: 'pre-wrap',
-          }}
-        >
-          {error.message || '(sin mensaje)'}
-          {error.digest ? `\nDigest: ${error.digest}` : ''}
-        </pre>
+        <title>No hemos podido cargar la página · Kairikos</title>
+        <h1 style={{ fontSize: '1.5rem', marginBottom: '0.75rem' }}>No hemos podido cargar la página</h1>
+        <p style={{ color: '#5b6178', marginBottom: '1.5rem' }}>
+          Vuelve a intentarlo. Si sigue igual, escríbenos a contacto@kairikos.com y cuéntanos qué estabas haciendo.
+        </p>
         <button
           type="button"
           onClick={() => reset()}
           style={{
-            marginTop: '1rem',
-            background: '#1a1a1a',
+            background: '#6d3ff2',
             color: '#fff',
             border: 'none',
-            padding: '0.625rem 1.25rem',
-            borderRadius: '4px',
+            padding: '0.7rem 1.25rem',
+            borderRadius: '12px',
             cursor: 'pointer',
+            fontSize: '0.875rem',
+            fontWeight: 600,
           }}
         >
           Reintentar
         </button>
+        {error.digest ? (
+          <p style={{ color: '#5b6178', fontSize: '0.75rem', marginTop: '1.5rem' }}>Referencia: {error.digest}</p>
+        ) : null}
       </body>
     </html>
   );

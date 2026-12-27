@@ -1,12 +1,13 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { portalNavFor, PORTAL_PROFILE_ITEM, type PortalNavItem } from '@/lib/portal-nav';
+import { portalNavFor, PORTAL_PROFILE_ITEM, type PortalNavItem, type PortalNavOptions } from '@/lib/portal-nav';
 import { ICON_BY_HREF, FALLBACK_ICON } from '@/components/portal/portal-nav-icons';
 import { CollapsibleNavGroup } from '@/components/portal/CollapsibleNavGroup';
+import { useModalFocus } from '@/components/portal/useModalFocus';
 
 // Replaces the old horizontal-scroll pill row (sm:hidden — mobile only).
 // That row had no visual cue that "Perfil" (and sometimes "Soporte") sat
@@ -68,19 +69,21 @@ function DrawerLink({
   );
 }
 
-export function PortalMobileNav({ showVillas = false, showCartera = false }: { showVillas?: boolean; showCartera?: boolean }) {
-  const MOBILE_NAV_ITEMS: readonly PortalNavItem[] = [...portalNavFor({ villas: showVillas, cartera: showCartera }), PORTAL_PROFILE_ITEM];
+export function PortalMobileNav({ nav = {} }: { nav?: PortalNavOptions }) {
+  const MOBILE_NAV_ITEMS: readonly PortalNavItem[] = [...portalNavFor(nav), PORTAL_PROFILE_ITEM];
   const [open, setOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
+  const panelRef = useRef<HTMLDivElement>(null);
   const pathname = usePathname();
+  // Foco dentro, Escape y vuelta al botón que lo abrió.
+  useModalFocus(panelRef, () => setOpen(false), mounted && open);
 
   useEffect(() => {
     setMounted(true);
   }, []);
 
   // Auto-close on route change (covers tapping any link inside) and
-  // whenever the drawer is open, lock body scroll and let Escape close
-  // it — a full-screen overlay left open behind a new page, or one that
+  // whenever the drawer is open, lock body scroll — a full-screen overlay left open behind a new page, or one that
   // traps scroll with no keyboard escape, is a worse regression than the
   // scroll row it replaces.
   useEffect(() => {
@@ -91,13 +94,8 @@ export function PortalMobileNav({ showVillas = false, showCartera = false }: { s
     if (!open) return;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
     return () => {
       document.body.style.overflow = previousOverflow;
-      window.removeEventListener('keydown', onKeyDown);
     };
   }, [open]);
 
@@ -145,6 +143,8 @@ export function PortalMobileNav({ showVillas = false, showCartera = false }: { s
                 onClick={() => setOpen(false)}
               />
               <div
+                ref={panelRef}
+                tabIndex={-1}
                 id="portal-mobile-nav-panel"
                 role="dialog"
                 aria-label="Menú de navegación"

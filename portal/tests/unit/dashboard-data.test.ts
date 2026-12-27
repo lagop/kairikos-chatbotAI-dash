@@ -22,6 +22,14 @@ const findManyClientProducts = vi.fn();
 const findManyConfigSteps = vi.fn();
 const findManyActivities = vi.fn();
 const findManyConversations = vi.fn();
+const firstStep = {
+  googleBusinessConnection: vi.fn(),
+  recallSubscription: vi.fn(),
+  leadQualificationProfile: vi.fn(),
+  prospectingCampaign: vi.fn(),
+  webBrief: vi.fn(),
+  seoProfile: vi.fn(),
+};
 
 vi.mock('@/lib/prisma', () => ({
   isDatabaseConfigured: true,
@@ -31,6 +39,12 @@ vi.mock('@/lib/prisma', () => ({
     chatbotConfigStep: { findMany: (...args: unknown[]) => findManyConfigSteps(...args) },
     chatbotActivity: { findMany: (...args: unknown[]) => findManyActivities(...args) },
     chatbotConversation: { findMany: (...args: unknown[]) => findManyConversations(...args) },
+    googleBusinessConnection: { findFirst: () => firstStep.googleBusinessConnection() },
+    recallSubscription: { findUnique: () => firstStep.recallSubscription() },
+    leadQualificationProfile: { findUnique: () => firstStep.leadQualificationProfile() },
+    prospectingCampaign: { findUnique: () => firstStep.prospectingCampaign() },
+    webBrief: { findUnique: () => firstStep.webBrief() },
+    seoProfile: { findUnique: () => firstStep.seoProfile() },
   },
 }));
 
@@ -50,6 +64,7 @@ vi.mock('@/lib/operator-notify', () => ({
 }));
 
 import { getDashboardData } from '@/lib/dashboard-data';
+import { getProductCatalog } from '@/lib/catalogs';
 import { MOCK_CLIENT } from '@/lib/portal-data';
 import type { ResolvedClient } from '@/lib/portal-session';
 
@@ -70,6 +85,7 @@ beforeEach(() => {
   findManyConfigSteps.mockReset().mockResolvedValue([]);
   findManyActivities.mockReset().mockResolvedValue([]);
   findManyConversations.mockReset().mockResolvedValue([]);
+  for (const read of Object.values(firstStep)) read.mockReset().mockResolvedValue(null);
   loadClientProfileViaPortalApi.mockReset();
   logError.mockClear();
   notifyOperatorOfExecutionFailure.mockClear();
@@ -195,26 +211,62 @@ describe('getDashboardData — source: prisma', () => {
     expect(chatbot.ctaHref).toBe('/portal/support');
   });
 
-  it('a contracted product with an empty catalog (WP-15) and no page yet shows "Próximamente", no progress query', async () => {
+  // 26/12/2026 — productos pagados decían «Próximamente», sin enlace.
+  it.each([
+    ['recall', '/portal/llamadas', 'recallSubscription', { metaConnectedAt: new Date(), ownerWhatsapp: '+34600000000' }, 'kairikos'],
+    ['leads', '/portal/leads', 'leadQualificationProfile', { perfilClienteIdeal: 'Comunidades' }, null],
+    ['prospecting', '/portal/leads', 'prospectingCampaign', { category: 'dentistas', locationQuery: 'Telde' }, null],
+    ['reviews', '/portal/resenas', 'googleBusinessConnection', { id: 'g1' }, null],
+    ['web', '/portal/web', 'webBrief', { status: 'submitted' }, 'kairikos'],
+    ['seo', '/portal/seo', 'seoProfile', { siteUrl: 'https://a.example' }, null],
+  ] as const)('%s sin poner en marcha: primer paso con enlace, y otra cosa cuando ya está hecho', async (code, href, table, doneRow, doneTurn) => {
+    const row = { id: 'cp', onboardingState: 'in-progress', goLiveAt: null, product: { code, name: 'X' } };
+    findUniqueClient.mockResolvedValue({ companyName: 'Orly', name: 'Orly' });
+
+    findManyClientProducts.mockResolvedValueOnce([row]);
+    const [pending] = (await getDashboardData(RESOLVED)).products;
+    expect(pending.ctaHref).toBe(href);
+    expect(pending.turn).toBe('client');
+    expect(pending.ctaLabel).not.toMatch(/próximamente/i);
+    expect(pending.progressPercent).toBeNull();
+
+    firstStep[table].mockResolvedValueOnce(doneRow);
+    findManyClientProducts.mockResolvedValueOnce([row]);
+    const [done] = (await getDashboardData(RESOLVED)).products;
+    expect(done.ctaHref).toBe(href);
+    expect(done.turn).toBe(doneTurn);
+    expect(done.ctaLabel).not.toBe(pending.ctaLabel);
+    expect(findManyConfigSteps).not.toHaveBeenCalled();
+  });
+
+  it('si no se puede leer el primer paso, la tarjeta sale igual y con enlace', async () => {
     findUniqueClient.mockResolvedValueOnce({ companyName: 'Orly', name: 'Orly' });
     findManyClientProducts.mockResolvedValueOnce([
-      // 'leads' still has no dedicated pre-live page — 'web' and 'seo'
-      // are the two products with real content ahead of 'live' now (see
-      // the next two tests).
-      { onboardingState: 'in-progress', goLiveAt: null, product: { code: 'leads', name: 'Captación con IA' } },
+      { id: 'cp', onboardingState: 'in-progress', goLiveAt: null, product: { code: 'recall', name: 'Recuperación de llamadas — Equipo' } },
     ]);
+    firstStep.recallSubscription.mockRejectedValueOnce(new Error('timeout'));
 
-    const data = await getDashboardData(RESOLVED);
+    const [recall] = (await getDashboardData(RESOLVED)).products;
 
-    expect(data.products).toHaveLength(1);
-    const leads = data.products[0];
-    expect(leads.productCode).toBe('leads');
-    expect(leads.progressPercent).toBeNull();
-    expect(leads.turn).toBeNull();
-    expect(leads.ctaLabel).toBe('Próximamente');
-    expect(leads.ctaHref).toBeNull();
-    expect(leads.activity).toBeNull();
-    expect(findManyConfigSteps).not.toHaveBeenCalled();
+    expect(recall.ctaHref).toBe('/portal/llamadas');
+    expect(recall.label).toBe('Llamadas perdidas — Equipo');
+  });
+
+  it('un paso devuelto por Kairikos es turno del cliente', async () => {
+    findUniqueClient.mockResolvedValueOnce({ companyName: 'Orly', name: 'Orly' });
+    findManyClientProducts.mockResolvedValueOnce([chatbotClientProduct()]);
+    findManyConfigSteps.mockImplementationOnce(async () =>
+      getProductCatalog('chatbot').requiredStepKeys.map((stepKey, i) => ({
+        stepKey,
+        status: i === 1 ? 'needs_revision' : 'submitted',
+        activeForBot: false,
+      })),
+    );
+
+    const [chatbot] = (await getDashboardData(RESOLVED)).products;
+
+    expect(chatbot.turn).toBe('client');
+    expect(chatbot.ctaHref).not.toBeNull();
   });
 
   it('web (empty catalog, not yet live) links to its own brief page, not "Próximamente"', async () => {
@@ -227,7 +279,7 @@ describe('getDashboardData — source: prisma', () => {
 
     const web = data.products[0];
     expect(web.turn).toBe('client');
-    expect(web.ctaLabel).toBe('Completa el brief');
+    expect(web.ctaLabel).toBe('Cuéntanos cómo quieres tu web');
     expect(web.ctaHref).toBe('/portal/web');
   });
 

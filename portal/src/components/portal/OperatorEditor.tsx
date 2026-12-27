@@ -1,9 +1,11 @@
 'use client';
 
-import { useState, useTransition, type FormEvent } from 'react';
+import { useRef, useState, useTransition, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { useStepUpFetch } from '@/components/portal/useStepUpFetch';
 import { TIER_LABEL } from '@/lib/billing-tier';
+import { errorText, NETWORK_ERROR_TEXT } from '@/lib/error-text';
+import { useModalFocus } from '@/components/portal/useModalFocus';
 
 export interface OperatorEditorInitial {
   companyName: string | null;
@@ -104,18 +106,16 @@ export function OperatorEditor({ clientId, initial }: OperatorEditorProps) {
         const detail = await safeReadDetail(res);
         showToast({
           kind: 'error',
-          message: `No hemos podido guardar ${field}. ${detail ?? res.statusText}`,
+          message: `No hemos podido guardar ${field}. ${errorText(detail)}`,
         });
         return;
       }
       showToast({ kind: 'success', message: successMessage });
       refresh();
-    } catch (err) {
+    } catch {
       showToast({
         kind: 'error',
-        message: `Error de red al guardar ${field}: ${
-          err instanceof Error ? err.message : 'desconocido'
-        }`,
+        message: NETWORK_ERROR_TEXT,
       });
     } finally {
       setBusyField(null);
@@ -501,6 +501,10 @@ function ConfirmModal({
   onConfirm: () => void;
   busy: boolean;
 }) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModalFocus(dialogRef, () => {
+    if (!busy) onCancel();
+  });
   const title = field === 'email' ? 'Cambiar email de contacto' : 'Cambiar plan del cliente';
   const description =
     field === 'email'
@@ -508,6 +512,8 @@ function ConfirmModal({
       : 'Cambiar el plan no factura automáticamente. La facturación se actualizará en el siguiente ciclo de Stripe.';
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-labelledby="operator-confirm-title"

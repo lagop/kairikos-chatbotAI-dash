@@ -120,10 +120,13 @@ describe('POST publicar', () => {
     expect(mockState.publish).not.toHaveBeenCalled();
   });
 
-  it('NO pide segundo factor: es la acción del día a día', async () => {
+  // Hasta el 26/12/2026 no lo pedía; cambió con la auditoría previa al lanzamiento.
+  it('pide segundo factor reciente: sin él no se sube nada', async () => {
+    mockState.stepUp.mockResolvedValue({ ok: false, status: 403, error: 'totp_step_up_required' });
     const res = await postPublish(request() as never, PARAMS);
-    expect(res.status).toBe(200);
-    expect(mockState.stepUp).not.toHaveBeenCalled();
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: 'totp_step_up_required' });
+    expect(mockState.publish).not.toHaveBeenCalled();
   });
 
   it('sin credencial responde 409, que es un remedio distinto a un fallo de subida', async () => {

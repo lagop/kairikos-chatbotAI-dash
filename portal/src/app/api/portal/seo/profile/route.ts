@@ -8,6 +8,7 @@ import { resolveContractedInstance } from '@/lib/client-product-access';
 import { logError } from '@/lib/observability';
 import { parseSiteContent } from '@/lib/site-content';
 import { publicSiteUrl } from '@/lib/website-publish';
+import { portalBaseUrl } from '@/lib/portal-base-url';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -106,7 +107,7 @@ export async function PATCH(req: NextRequest) {
     websiteId = chosen.id;
     const parsed = parseSiteContent(chosen.content);
     linkedSiteUrl =
-      publicSiteUrl(chosen, parsed.ok ? parsed.content.urlPublica : '', process.env.NEXT_PUBLIC_PORTAL_URL || 'https://portal.kairikos.cloud') ?? undefined;
+      publicSiteUrl(chosen, parsed.ok ? parsed.content.urlPublica : '', portalBaseUrl()) ?? undefined;
   } else if (body.data.cmsType) {
     websiteId = null;
   }

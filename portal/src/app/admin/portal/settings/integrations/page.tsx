@@ -5,6 +5,7 @@ import { getSession } from '@/lib/session';
 import { PageHeading } from '@/components/portal/PageHeading';
 import { getIntegrationCredentialStatus } from '@/lib/integration-credentials';
 import { IntegrationCredentialsPanel } from '@/components/portal/IntegrationCredentialsPanel';
+import { adminLoginPathFor } from '@/lib/login-return';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,7 +19,7 @@ export const metadata: Metadata = {
 export default async function AdminIntegrationsSettingsPage() {
   const session = await getSession();
   if (!session.isOperator) {
-    redirect('/portal/login?next=/admin/portal/settings/integrations');
+    redirect(adminLoginPathFor('/admin/portal/settings/integrations'));
   }
 
   const [googlePlaces, googleBusiness, googleSeo, googleGa4, googleCalendar, microsoftCalendar, pixabay, resendWebhook] = await Promise.all([

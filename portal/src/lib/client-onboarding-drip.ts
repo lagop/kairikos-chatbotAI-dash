@@ -2,6 +2,7 @@ import 'server-only';
 import type { PrismaClient } from '@prisma/client';
 import { notifyFromAddress } from './email-sender';
 import { logError } from './observability';
+import { RetryLater } from './tick-cadence';
 
 // =============================================================================
 // A3 — la secuencia de bienvenida de un cliente recién activado.
@@ -165,6 +166,9 @@ export interface DripSweepResult {
   failed: number;
 }
 
+/** Un correo que no sale se reintenta a la hora, no en el tick siguiente. */
+const retry = new RetryLater(60);
+
 export async function sweepOnboardingDrip(
   prisma: PrismaClient,
   now: Date = new Date(),
@@ -187,46 +191,64 @@ export async function sweepOnboardingDrip(
   let failed = 0;
 
   for (const row of rows) {
-    // Un alta vieja se cierra entera de una vez: si solo se saltara el paso,
-    // se volvería a mirar en cada tick de aquí a la eternidad.
-    if (isTooOldForDrip(row.subscribedAt, now)) {
-      await prisma.clientProduct.update({
-        where: { id: row.id },
-        data: { onboardingDripStep: DRIP_STEPS.length },
+    if (retry.waiting(row.id, now)) continue;
+    // Por contratación: un fallo con una no deja sin bienvenida a las demás.
+    try {
+      // Un alta vieja se cierra entera de una vez: si solo se saltara el paso,
+      // se volvería a mirar en cada tick de aquí a la eternidad.
+      if (isTooOldForDrip(row.subscribedAt, now)) {
+        await prisma.clientProduct.update({
+          where: { id: row.id },
+          data: { onboardingDripStep: DRIP_STEPS.length },
+        });
+        skipped += 1;
+        continue;
+      }
+
+      const step = nextDripStep(row.subscribedAt, row.onboardingDripStep, now);
+      if (!step) continue;
+
+      const [llamadas, leads, resenas] = await Promise.all([
+        prisma.callEvent.count({ where: { clientId: row.clientId } }),
+        prisma.lead.count({ where: { clientId: row.clientId } }),
+        prisma.googleReview.count({ where: { clientId: row.clientId } }),
+      ]);
+
+      const email = buildDripEmail(step, {
+        businessName: row.client.name ?? 'tu negocio',
+        productCode: row.product.code,
+        yaTieneResultados: llamadas + leads + resenas > 0,
       });
-      skipped += 1;
-      continue;
+
+      // Un paso que no aplica (el recordatorio a quien ya lo tiene funcionando)
+      // se sella igual: si no, se reintentaría en cada tick para siempre.
+      //
+      // El sello va antes de enviar (dos pasadas a la vez, un correo) y se quita
+      // si no sale. Hasta el 26/12/2026 un fallo de Resend gastaba el paso y el
+      // cliente no recibía nunca la bienvenida.
+      const claimed = await prisma.clientProduct.updateMany({
+        where: { id: row.id, onboardingDripStep: row.onboardingDripStep },
+        data: { onboardingDripStep: row.onboardingDripStep + 1 },
+      });
+      if (claimed.count === 0) continue;
+
+      if (email === null) {
+        skipped += 1;
+      } else if (await sendDripEmail(row.client.email, email)) {
+        sent += 1;
+      } else {
+        failed += 1;
+        retry.postpone(row.id, now);
+        await prisma.clientProduct.update({
+          where: { id: row.id },
+          data: { onboardingDripStep: row.onboardingDripStep },
+        });
+      }
+    } catch (err) {
+      failed += 1;
+      retry.postpone(row.id, now);
+      logError('onboarding_drip.client_failed', err, { clientProductId: row.id }, 'warn');
     }
-
-    const step = nextDripStep(row.subscribedAt, row.onboardingDripStep, now);
-    if (!step) continue;
-
-    const [llamadas, leads, resenas] = await Promise.all([
-      prisma.callEvent.count({ where: { clientId: row.clientId } }),
-      prisma.lead.count({ where: { clientId: row.clientId } }),
-      prisma.googleReview.count({ where: { clientId: row.clientId } }),
-    ]);
-
-    const email = buildDripEmail(step, {
-      businessName: row.client.name ?? 'tu negocio',
-      productCode: row.product.code,
-      yaTieneResultados: llamadas + leads + resenas > 0,
-    });
-
-    // Un paso que no aplica (el recordatorio a quien ya lo tiene funcionando)
-    // se sella igual: si no, se reintentaría en cada tick para siempre.
-    if (email === null) {
-      skipped += 1;
-    } else {
-      const ok = await sendDripEmail(row.client.email, email);
-      if (ok) sent += 1;
-      else failed += 1;
-    }
-
-    await prisma.clientProduct.update({
-      where: { id: row.id },
-      data: { onboardingDripStep: row.onboardingDripStep + 1 },
-    });
   }
 
   return { considered: rows.length, sent, skipped, failed };

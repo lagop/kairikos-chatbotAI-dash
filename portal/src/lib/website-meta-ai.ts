@@ -1,5 +1,6 @@
 import 'server-only';
 import { resolveActiveAnthropicCredentials } from './anthropic-credentials';
+import { fetchAi } from './outbound-fetch';
 
 // =============================================================================
 // Webs con IA, entrega 6 (27/10/2026) — el título y la descripción para
@@ -121,7 +122,7 @@ export async function proposeWebsiteMeta(input: WebsiteMetaInput): Promise<Websi
   const model = process.env.ANTHROPIC_WEBSITE_META_MODEL || resolved.model || DEFAULT_MODEL;
   const { system, user } = buildPrompt(input);
   try {
-    const res = await fetch(`${resolved.baseUrl}/v1/messages`, {
+    const res = await fetchAi(`${resolved.baseUrl}/v1/messages`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-api-key': resolved.apiKey, 'anthropic-version': ANTHROPIC_VERSION },
       body: JSON.stringify({ model, max_tokens: 2048, system, messages: [{ role: 'user', content: user }] }),

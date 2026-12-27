@@ -13,7 +13,7 @@ export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
   title: 'Estado del chatbot',
-  description: 'Estado actual, métricas y datos técnicos de tu chatbot Kairikos.',
+  description: 'Cómo va tu chatbot: estado y actividad de los últimos 7 días.',
   alternates: { canonical: '/portal/status' },
   robots: { index: false, follow: false },
 };
@@ -55,7 +55,7 @@ export default async function StatusPage() {
         <PageHeading
           eyebrow="Chatbot"
           title="Estado del chatbot"
-          description="Comprueba el estado actual, los indicadores clave de los últimos 7 días y la información técnica."
+          description="Cómo va tu chatbot y qué ha pasado en los últimos 7 días."
         />
         <div className="card text-sm text-kairikos-muted">
           No tienes el producto Chatbot contratado en esta cuenta.
@@ -76,7 +76,7 @@ export default async function StatusPage() {
       <PageHeading
         eyebrow="Chatbot"
         title="Estado del chatbot"
-        description="Comprueba el estado actual, los indicadores clave de los últimos 7 días y la información técnica."
+        description="Cómo va tu chatbot y qué ha pasado en los últimos 7 días."
       />
       <ChatbotStatusCard summary={summary} previous7Days={chatbot.activity?.previous7Days} />
     </div>

@@ -1,9 +1,7 @@
-import { NextResponse, type NextRequest } from 'next/server';
-import { prisma, isDatabaseConfigured } from '@/lib/prisma';
+import { prisma } from '@/lib/prisma';
 import { sweepDueConversationsForClassification } from '@/lib/lead-classification-sweep';
 import { sweepStaleLeadAlerts } from '@/lib/lead-stale-alerts';
-import { logError } from '@/lib/observability';
-import { isAuthorizedCronRequest } from '@/lib/cron-auth';
+import { cronRoute } from '@/lib/cron-route';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -23,13 +21,7 @@ export const maxDuration = 60;
  * missed tick just means a conversation's lead lands later.
  */
 
-export async function GET(req: NextRequest) {
-  if (!isAuthorizedCronRequest(req)) {
-    return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
-  }
-  if (!isDatabaseConfigured) {
-    return NextResponse.json({ error: 'service_unavailable' }, { status: 503 });
-  }
+export const GET = cronRoute('classify-leads', async (cron) => {
   const result = await sweepDueConversationsForClassification(prisma);
 
   // Fase 2.4 — el aviso de leads fríos vive en este mismo tick: es el mismo
@@ -39,9 +31,9 @@ export async function GET(req: NextRequest) {
   try {
     staleAlerts = await sweepStaleLeadAlerts(prisma);
   } catch (err) {
-    logError('classify_leads_cron.stale_alerts_failed', err, {}, 'warn');
+    cron.fail('staleAlerts', err);
     staleAlerts = { error: err instanceof Error ? err.message : 'unknown error' };
   }
 
-  return NextResponse.json({ ...result, staleAlerts });
-}
+  return { ...result, staleAlerts };
+});

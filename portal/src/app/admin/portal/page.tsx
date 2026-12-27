@@ -10,6 +10,7 @@ import { listLeadsQueue } from '@/lib/leads';
 import { listWebQuoteQueue } from '@/lib/web-quotes';
 import { listSupportRequests } from '@/lib/support-requests';
 import { monthlyEquivalentCents } from '@/lib/annual-billing';
+import { adminLoginPathFor } from '@/lib/login-return';
 
 // =============================================================================
 // Inicio del panel de operador — antes, /admin/portal era un simple
@@ -50,7 +51,7 @@ function StatTile({ label, value, hint }: { label: string; value: string; hint?:
 export default async function AdminHomePage() {
   const session = await getSession();
   if (!session.isOperator) {
-    redirect('/portal/login?next=/admin/portal');
+    redirect(adminLoginPathFor('/admin/portal'));
   }
 
   if (!isDatabaseConfigured) {

@@ -10,6 +10,7 @@ import { SITE_TEMPLATE_BASE } from './site-template-base';
 import type { SiteTemplatePart, SiteTemplateSource } from './site-template';
 import { parseTemplateStyle } from './site-style';
 import { referencedImageFiles } from './site-uploads';
+import { portalBaseUrl } from './portal-base-url';
 
 // =============================================================================
 // Producto Web, Fase 1 — publicar el sitio de un cliente por SFTP en SU
@@ -352,6 +353,7 @@ export async function buildFilesForWebsite(
         integrations,
         now: options.now,
         siteUrl: publicSiteUrl(website, parsed.content.urlPublica, options.portalOrigin),
+        sinBarraFinal: website.publishTarget === 'kairikos',
         uploads: options.edicion ? [] : await referencedImageFiles(prisma, website.id, parsed.content),
         edicion: options.edicion,
       }),
@@ -408,7 +410,7 @@ export async function publishWebsite(
   // RGPD), y sin los datos del titular no hay con qué escribirlos.
   if (pendingLegalData(website.content).length > 0) return { ok: false, error: 'legal_data_missing' };
 
-  const portalOrigin = process.env.NEXT_PUBLIC_PORTAL_URL || 'https://portal.kairikos.cloud';
+  const portalOrigin = portalBaseUrl();
   const built = await buildFilesForWebsite(prisma, website, { portalOrigin, now });
   if (!built.ok) return { ok: false, error: built.error };
   const files = built.files;

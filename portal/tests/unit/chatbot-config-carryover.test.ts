@@ -84,6 +84,7 @@ interface Db {
   /** Citas, fase A — opcionales, igual. */
   calendars?: Row[];
   bookings?: Row[];
+  subscriptions?: Row[];
 }
 
 function makePrisma(db: Db) {
@@ -123,6 +124,7 @@ function makePrisma(db: Db) {
     },
     clientSite: makeTable(db.sites),
     chatbotConfigStep: makeTable(db.steps),
+    subscription: makeTable((db.subscriptions ??= [])),
     chatbotKnowledgeDocument: makeTable(db.docs),
     chatbotKnowledgeChunk: makeTable(db.chunks),
     chatWebEmbed: makeTable(db.embeds),
@@ -405,6 +407,14 @@ describe('changeChatbotTierForOperator', () => {
     expect(db.audits.map((a) => a.action)).toEqual(
       expect.arrayContaining(['tier_change_out', 'tier_change_in', 'chatbot_config_received', 'chatbot_config_handed_over']),
     );
+  });
+
+  it('la suscripción de Stripe pasa a la contratación nueva: si no, un impago no la cortaría nunca', async () => {
+    const db = liveProCase();
+    db.subscriptions = [{ id: 's1', clientProductId: 'cp_pro', stripeId: 'sub_1' }];
+    const result = await changeChatbotTierForOperator(makePrisma(db) as never, { clientProductId: 'cp_pro', productId: PREMIUM.id }, { operatorId: 'op1' });
+    if (!result.ok) throw new Error('unreachable');
+    expect(ownersOf(db.subscriptions)).toEqual([result.clientProductId]);
   });
 
   it('mantiene el negocio de un segundo chatbot, no lo manda al primario', async () => {

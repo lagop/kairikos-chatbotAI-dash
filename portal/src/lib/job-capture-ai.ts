@@ -2,6 +2,7 @@ import 'server-only';
 import { parseJsonObject } from './ai-json';
 import { logError } from './observability';
 import { resolveActiveAnthropicCredentials } from './anthropic-credentials';
+import { fetchAi } from './outbound-fetch';
 
 // =============================================================================
 // Fase 2 — captura de trabajo por voz.
@@ -196,7 +197,7 @@ export async function extractJobFromTranscript(transcript: string): Promise<JobC
   const model = process.env.ANTHROPIC_JOB_CAPTURE_MODEL ?? resolved.model;
 
   try {
-    const res = await fetch(`${baseUrl}/v1/messages`, {
+    const res = await fetchAi(`${baseUrl}/v1/messages`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',

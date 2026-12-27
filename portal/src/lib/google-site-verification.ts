@@ -1,4 +1,5 @@
 import 'server-only';
+import { fetchApi } from './outbound-fetch';
 
 // =============================================================================
 // Webs con IA, entrega 6 (27/10/2026) — verificar en Search Console una web
@@ -44,7 +45,7 @@ export function parseMetaToken(token: string): string | null {
 
 async function call(url: string, init: RequestInit, accessToken: string): Promise<{ ok: true; json: unknown } | { ok: false; error: string }> {
   try {
-    const res = await fetch(url, {
+    const res = await fetchApi(url, {
       ...init,
       headers: { authorization: `Bearer ${accessToken}`, 'content-type': 'application/json', ...(init.headers ?? {}) },
     });

@@ -8,6 +8,7 @@ import { logError } from '@/lib/observability';
 import { clientIpFromHeaders } from '@/lib/client-ip';
 import { attributeClient } from '@/lib/referrals';
 import { getWebDraftPurchase } from '@/lib/web-self-serve';
+import { portalBaseUrl } from '@/lib/portal-base-url';
 
 // =============================================================================
 // POST /api/public/self-serve-signup — WP-31.
@@ -67,6 +68,7 @@ const SelfServeSignupSchema = z.object({
 });
 
 const ipRateLimiter = new InMemoryRateLimiter(15 * 60 * 1000);
+const existingAccountMailLimiter = new InMemoryRateLimiter(60 * 60 * 1000);
 
 export async function POST(req: NextRequest) {
   if (!isDatabaseConfigured) {
@@ -101,7 +103,7 @@ export async function POST(req: NextRequest) {
   }
 
   const normalizedEmail = email.toLowerCase().trim();
-  const origin = process.env.NEXT_PUBLIC_PORTAL_URL ?? 'http://localhost:3001';
+  const origin = portalBaseUrl('http://localhost:3001');
 
   // Un login con este email puede existir sin que sea el email de contacto
   // de ningún cliente (un segundo usuario de otro cliente): también cuenta
@@ -121,6 +123,11 @@ export async function POST(req: NextRequest) {
     // cuenta existente sigue pendiente, ese enlace activaría la contraseña de
     // quien la creó, que no tiene por qué ser el dueño del buzón.
     try {
+      // Tope por correo: cada intento es un email a alguien que quizá no lo ha
+      // pedido. Se responde igual.
+      if (!existingAccountMailLimiter.check(`email:${normalizedEmail}`, 3)) {
+        return NextResponse.json(ACCEPTED, { status: 202 });
+      }
       await sendAccountExistsEmail({
         to: normalizedEmail,
         loginUrl: `${origin}/portal/login`,

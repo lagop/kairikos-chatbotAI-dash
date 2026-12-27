@@ -10,6 +10,7 @@ import {
   PAGE_OPTIONS,
   INTEGRATION_OPTIONS,
 } from '@/lib/web-brief-schema';
+import { NETWORK_ERROR_TEXT } from '@/lib/error-text';
 
 // =============================================================================
 // Standalone form for the 'web' product's brief — see
@@ -165,8 +166,8 @@ export function WebBriefForm({
       }
       setSavedDraftAt(Date.now());
       setBusy(null);
-    } catch (err) {
-      setError(`Error de red: ${err instanceof Error ? err.message : 'desconocido'}`);
+    } catch {
+      setError(NETWORK_ERROR_TEXT);
       setBusy(null);
     }
   }
@@ -183,8 +184,8 @@ export function WebBriefForm({
       <div>
         <h2 className="text-lg font-semibold">Cuéntanos sobre tu web</h2>
         <p className="mt-1 text-sm text-kairikos-muted">
-          Con esto arrancamos el diseño. Podés completarlo de a poco — lo que dejes en blanco lo coordinamos por
-          soporte más adelante.
+          Con esto empezamos el diseño. Puedes completarlo poco a poco: lo que dejes en blanco lo vemos contigo más
+          adelante.
         </p>
       </div>
 
@@ -212,7 +213,7 @@ export function WebBriefForm({
       </div>
 
       <div className="space-y-1">
-        <label htmlFor="web-brief-vertical" className="label">Sector / rubro</label>
+        <label htmlFor="web-brief-vertical" className="label">Sector</label>
         <input
           id="web-brief-vertical"
           className="input"
@@ -225,7 +226,7 @@ export function WebBriefForm({
       </div>
 
       <div className="space-y-1">
-        <label htmlFor="web-brief-goal" className="label">Objetivo principal del sitio *</label>
+        <label htmlFor="web-brief-goal" className="label">Objetivo principal de la web *</label>
         <select
           id="web-brief-goal"
           className="input"
@@ -233,7 +234,7 @@ export function WebBriefForm({
           onChange={(e) => set('goal', e.target.value)}
           data-testid="web-brief-goal"
         >
-          <option value="">— Elegí una opción —</option>
+          <option value="">— Elige una opción —</option>
           {GOAL_OPTIONS.map((opt) => (
             <option key={opt} value={opt}>{GOAL_LABELS[opt]}</option>
           ))}
@@ -241,7 +242,7 @@ export function WebBriefForm({
       </div>
 
       <div className="space-y-1">
-        <label htmlFor="web-brief-audience" className="label">¿A quién le hablás? (público objetivo)</label>
+        <label htmlFor="web-brief-audience" className="label">¿A quién te diriges? (tu público)</label>
         <textarea
           id="web-brief-audience"
           className="input min-h-[80px]"
@@ -253,7 +254,7 @@ export function WebBriefForm({
       </div>
 
       <fieldset className="space-y-2">
-        <legend className="label">¿Ya tenés marca definida (logo, colores)?</legend>
+        <legend className="label">¿Ya tienes marca definida (logo, colores)?</legend>
         <div className="flex gap-2">
           {[
             { label: 'Sí', value: true },
@@ -277,7 +278,7 @@ export function WebBriefForm({
       </fieldset>
 
       <div className="space-y-1">
-        <label htmlFor="web-brief-brand-note" className="label">Enlaces a tu logo/marca (si tenés) o notas</label>
+        <label htmlFor="web-brief-brand-note" className="label">Enlaces a tu logo/marca (si tienes) o notas</label>
         <textarea
           id="web-brief-brand-note"
           className="input min-h-[80px]"
@@ -289,7 +290,7 @@ export function WebBriefForm({
       </div>
 
       <CheckboxGroup
-        legend="Páginas que necesitás *"
+        legend="Páginas que necesitas *"
         options={PAGE_OPTIONS}
         selected={values.pagesNeeded}
         onToggle={(opt) => toggle('pagesNeeded', opt)}
@@ -309,7 +310,7 @@ export function WebBriefForm({
       </div>
 
       <div className="space-y-1">
-        <label htmlFor="web-brief-content-by" className="label">¿Quién escribe los textos del sitio?</label>
+        <label htmlFor="web-brief-content-by" className="label">¿Quién escribe los textos de la web?</label>
         <select
           id="web-brief-content-by"
           className="input"
@@ -317,7 +318,7 @@ export function WebBriefForm({
           onChange={(e) => set('contentProvidedBy', e.target.value)}
           data-testid="web-brief-content-by"
         >
-          <option value="">— Elegí una opción —</option>
+          <option value="">— Elige una opción —</option>
           {CONTENT_PROVIDED_BY_OPTIONS.map((opt) => (
             <option key={opt} value={opt}>{CONTENT_PROVIDED_BY_LABELS[opt]}</option>
           ))}
@@ -325,7 +326,7 @@ export function WebBriefForm({
       </div>
 
       <div className="space-y-1">
-        <label htmlFor="web-brief-domain" className="label">Dominio deseado (si ya tenés uno, o el que te gustaría)</label>
+        <label htmlFor="web-brief-domain" className="label">Dominio deseado (el que ya tienes o el que te gustaría)</label>
         <input
           id="web-brief-domain"
           className="input"
@@ -338,7 +339,7 @@ export function WebBriefForm({
       </div>
 
       <div className="space-y-1">
-        <label htmlFor="web-brief-references" className="label">Sitios de referencia — URLs y qué te gusta de cada uno</label>
+        <label htmlFor="web-brief-references" className="label">Webs que te gustan: la dirección y qué te gusta de cada una</label>
         <textarea
           id="web-brief-references"
           className="input min-h-[100px]"
@@ -350,7 +351,7 @@ export function WebBriefForm({
       </div>
 
       <CheckboxGroup
-        legend="Integraciones que necesitás"
+        legend="Conexiones que necesitas"
         options={INTEGRATION_OPTIONS}
         selected={values.integrationsNeeded}
         onToggle={(opt) => toggle('integrationsNeeded', opt)}
@@ -358,7 +359,7 @@ export function WebBriefForm({
       />
 
       <div className="space-y-1">
-        <label htmlFor="web-brief-other-integrations" className="label">Otras integraciones (si marcaste &quot;Otro&quot;)</label>
+        <label htmlFor="web-brief-other-integrations" className="label">Otras conexiones (si marcaste &quot;Otro&quot;)</label>
         <input
           id="web-brief-other-integrations"
           className="input"

@@ -130,6 +130,20 @@ export const MAX_AUTO_CONTACTS_PER_DAY = MAX_CONTACTOS_POR_DIA;
  *  without a bound a bad number would be retried every tick forever. */
 export const MAX_AUTO_CONTACT_ATTEMPTS = 3;
 
+/**
+ * 26/12/2026 — el lead se reclama antes de escribirle, porque el scheduler se
+ * rinde a los 120 s y la vuelta siguiente podía encontrar al mismo prospecto
+ * todavía sin apuntar. Dos primeros mensajes iguales a un desconocido son la
+ * denuncia que hunde la calidad del número del cliente.
+ *
+ * La reclamación agota sus intentos automáticos (que es lo que ya mira el
+ * barrido) y deja aquí el porqué. Al terminar se devuelven. Si el proceso muere
+ * a medias, o Meta no llega a contestar, se queda así: no se sabe si salió, así
+ * que no se repite, y el lead sigue en la lista del cliente para que decida él.
+ */
+export const AUTO_CONTACT_SENDING = 'enviando';
+export const AUTO_CONTACT_UNCERTAIN = 'sin_respuesta_de_meta_no_se_repite';
+
 /** UTC calendar day, not per-client local time — same reasoning as
  *  prospecting.ts's isNewCalendarMonth: this is a safety quota, not a
  *  client-facing report boundary. */
@@ -342,7 +356,15 @@ export async function runProspectingContact(
             // phoneHash, y su «no» tiene que seguir bloqueando ese teléfono.
             AND: [
               { OR: [{ contactPhone: { not: null } }, { phoneHash: { not: null } }] },
-              { OR: [{ followUpCount: { gt: 0 } }, { repliedAt: { not: null } }, { status: 'descartado' }] },
+              {
+                OR: [
+                  { followUpCount: { gt: 0 } },
+                  { repliedAt: { not: null } },
+                  { status: 'descartado' },
+                  // El otro local puede tener el mensaje ya en su móvil.
+                  { autoContactError: { in: [AUTO_CONTACT_SENDING, AUTO_CONTACT_UNCERTAIN] } },
+                ],
+              },
             ],
           },
           select: { id: true, contactPhone: true, phoneHash: true, optedOutAt: true },
@@ -420,6 +442,18 @@ export async function runProspectingContact(
       presentacion,
     });
 
+    const claimed = await prisma.lead.updateMany({
+      where: {
+        id: lead.id,
+        followUpCount: lead.followUpCount,
+        autoContactAttempts: lead.autoContactAttempts,
+        // Pudo contestar desde que se leyó la lista.
+        repliedAt: null,
+      },
+      data: { autoContactAttempts: MAX_AUTO_CONTACT_ATTEMPTS, autoContactError: AUTO_CONTACT_SENDING },
+    });
+    if (claimed.count === 0) continue;
+
     const result = await sendTemplate(sender.token, sender.phoneNumberId, phone, {
       ...step.template,
       bodyParams,
@@ -433,6 +467,8 @@ export async function runProspectingContact(
           data: {
             followUpCount: step.step,
             lastAutoContactAt: now,
+            // Se devuelven los intentos que la reclamación apartó.
+            autoContactAttempts: lead.autoContactAttempts,
             autoContactError: null,
             // Solo el primer toque mueve el estado y estampa contactedAt:
             // los siguientes son el mismo contacto, continuado.
@@ -460,7 +496,9 @@ export async function runProspectingContact(
       const attempts = lead.autoContactAttempts + 1;
       await prisma.lead.update({
         where: { id: lead.id },
-        data: { autoContactAttempts: attempts, autoContactError: result.error.slice(0, 500) },
+        data: result.maybeSent
+          ? { autoContactAttempts: MAX_AUTO_CONTACT_ATTEMPTS, autoContactError: AUTO_CONTACT_UNCERTAIN }
+          : { autoContactAttempts: attempts, autoContactError: result.error.slice(0, 500) },
       });
       logError('prospecting_contact.send_failed', new Error(result.error), { leadId: lead.id, campaignId: campaign.id }, 'warn');
       failed += 1;

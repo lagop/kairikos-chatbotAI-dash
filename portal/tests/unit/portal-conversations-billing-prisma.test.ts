@@ -12,7 +12,6 @@
 // portal-onboarding-prisma.test.ts).
 //
 // Mirrors that file's mocking conventions, plus a mock of
-// getBillingForClient() from stripe-billing.ts for the getBilling() cases.
 // =============================================================================
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -21,7 +20,6 @@ const conversationFindMany = vi.fn();
 const conversationFindFirst = vi.fn();
 const chatbotClientFindUnique = vi.fn();
 const resolveClientFromSession = vi.fn();
-const getBillingForClient = vi.fn();
 const fetchMock = vi.fn();
 
 vi.mock('@/lib/prisma', () => ({
@@ -41,10 +39,6 @@ vi.mock('@/lib/portal-session', () => ({
   resolveClientFromSession: (...args: unknown[]) => resolveClientFromSession(...args),
 }));
 
-vi.mock('@/lib/stripe-billing', () => ({
-  getBillingForClient: (...args: unknown[]) => getBillingForClient(...args),
-}));
-
 vi.mock('@/lib/supabase', () => ({
   isBackendConfigured: false,
   PORTAL_API_BASE_URL: '',
@@ -53,7 +47,7 @@ vi.mock('@/lib/supabase', () => ({
 
 vi.stubGlobal('fetch', fetchMock);
 
-import { getBilling, getConversation, listConversations, MOCK_BILLING_EXPORT, MOCK_CONVERSATIONS } from '@/lib/portal-data';
+import { getConversation, listConversations, MOCK_CONVERSATIONS } from '@/lib/portal-data';
 import { sealJson, UNREADABLE_TEXT } from '@/lib/personal-text-crypto';
 
 // Estos tests cifran: la configuración de vitest guarda en claro por defecto.
@@ -64,7 +58,6 @@ function resetAll() {
   conversationFindFirst.mockReset();
   chatbotClientFindUnique.mockReset();
   resolveClientFromSession.mockReset();
-  getBillingForClient.mockReset();
   fetchMock.mockReset();
 }
 
@@ -182,21 +175,10 @@ describe('listConversations (WP-25 follow-up, prisma read when DB configured + r
     expect(result).toBe(MOCK_CONVERSATIONS);
   });
 
-  it('falls back to legacy portalFetch/mock when Prisma throws', async () => {
+  it('si la base falla, sube el error: nunca enseña datos de muestra', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    resolveClientFromSession.mockResolvedValueOnce({
-      clientId: 'client-real-2',
-      email: 'owner2@realclient.example.com',
-      source: 'database',
-    });
-    conversationFindMany.mockRejectedValueOnce(new Error('connection terminated'));
-
-    const result = await listConversations('any-token');
-    expect(result).toBe(MOCK_CONVERSATIONS);
-    expect(errorSpy).toHaveBeenCalledWith(
-      expect.stringContaining('[listConversations]'),
-      expect.any(Error),
-    );
+    resolveClientFromSession.mockRejectedValueOnce(new Error('connection terminated'));
+    await expect(listConversations('any-token')).rejects.toThrow('connection terminated');
     errorSpy.mockRestore();
   });
 });
@@ -304,128 +286,11 @@ describe('getConversation (WP-25 follow-up, prisma read when DB configured + rea
     expect(result?.id).toBe(MOCK_CONVERSATIONS[0].id);
   });
 
-  it('falls back to legacy portalFetch/mock when Prisma throws', async () => {
+  it('si la base falla, sube el error: nunca enseña datos de muestra', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    resolveClientFromSession.mockResolvedValueOnce({
-      clientId: 'client-real-1',
-      email: 'owner@realclient.example.com',
-      source: 'database',
-    });
-    conversationFindFirst.mockRejectedValueOnce(new Error('connection terminated'));
-
-    const result = await getConversation('any-token', MOCK_CONVERSATIONS[0].id);
-    expect(result?.id).toBe(MOCK_CONVERSATIONS[0].id);
-    expect(errorSpy).toHaveBeenCalledWith(
-      expect.stringContaining('[getConversation]'),
-      expect.any(Error),
-    );
+    resolveClientFromSession.mockRejectedValueOnce(new Error('connection terminated'));
+    await expect(getConversation('any-token', 'cnv-1')).rejects.toThrow('connection terminated');
     errorSpy.mockRestore();
-  });
-});
-
-describe('getBilling (WP-25 follow-up, prisma read when DB configured + real session)', () => {
-  beforeEach(resetAll);
-  afterEach(resetAll);
-
-  it('projects ChatbotClient.tier + getBillingForClient() for the resolved database client, not the mock', async () => {
-    resolveClientFromSession.mockResolvedValueOnce({
-      clientId: 'client-real-1',
-      email: 'owner@realclient.example.com',
-      source: 'database',
-    });
-    chatbotClientFindUnique.mockResolvedValueOnce({ tier: 'premium' });
-    getBillingForClient.mockResolvedValueOnce({
-      tenantId: null,
-      customer: { stripeCustomerId: 'cus_real_1', portalUrl: 'https://billing.stripe.com/p/session/cus_real_1' },
-      subscriptions: [],
-      oneTimePurchases: [],
-      upcomingInvoice: { amountDueCents: 49900, currency: 'eur', dueAt: '2026-09-01T00:00:00.000Z' },
-      recentInvoices: [],
-    });
-
-    const result = await getBilling('any-token');
-
-    expect(getBillingForClient).toHaveBeenCalledWith('client-real-1');
-    expect(result).toEqual({
-      tier: 'premium',
-      tierLabel: expect.any(String),
-      monthlyFeeCents: expect.any(Number),
-      currency: 'EUR',
-      nextInvoiceDate: '2026-09-01T00:00:00.000Z',
-      nextInvoiceAmountCents: 49900,
-      stripeCustomerPortalUrl: 'https://billing.stripe.com/p/session/cus_real_1',
-      stripeCustomerId: 'cus_real_1',
-    });
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it('falls back to legacy portalFetch/mock when resolveClientFromSession returns null', async () => {
-    resolveClientFromSession.mockResolvedValueOnce(null);
-    const result = await getBilling('any-token');
-    expect(getBillingForClient).not.toHaveBeenCalled();
-    expect(result).toBe(MOCK_BILLING_EXPORT);
-  });
-
-  it('falls back to legacy portalFetch/mock when the resolved session is mock_dev', async () => {
-    resolveClientFromSession.mockResolvedValueOnce({
-      clientId: 'mock-client',
-      email: 'dev@example.com',
-      source: 'mock_dev',
-    });
-    const result = await getBilling('dev-mock');
-    expect(getBillingForClient).not.toHaveBeenCalled();
-    expect(result).toBe(MOCK_BILLING_EXPORT);
-  });
-
-  it('falls back to legacy portalFetch/mock when getBillingForClient returns null', async () => {
-    resolveClientFromSession.mockResolvedValueOnce({
-      clientId: 'client-real-1',
-      email: 'owner@realclient.example.com',
-      source: 'database',
-    });
-    chatbotClientFindUnique.mockResolvedValueOnce({ tier: 'pro' });
-    getBillingForClient.mockResolvedValueOnce(null);
-
-    const result = await getBilling('any-token');
-    expect(result).toBe(MOCK_BILLING_EXPORT);
-  });
-
-  it('falls back to legacy portalFetch/mock when Prisma throws', async () => {
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    resolveClientFromSession.mockResolvedValueOnce({
-      clientId: 'client-real-1',
-      email: 'owner@realclient.example.com',
-      source: 'database',
-    });
-    chatbotClientFindUnique.mockRejectedValueOnce(new Error('connection terminated'));
-
-    const result = await getBilling('any-token');
-    expect(result).toBe(MOCK_BILLING_EXPORT);
-    expect(errorSpy).toHaveBeenCalledWith(
-      expect.stringContaining('[getBilling]'),
-      expect.any(Error),
-    );
-    errorSpy.mockRestore();
-  });
-
-  it('falls back to starter tier when ChatbotClient.tier has an unrecognized value', async () => {
-    resolveClientFromSession.mockResolvedValueOnce({
-      clientId: 'client-real-1',
-      email: 'owner@realclient.example.com',
-      source: 'database',
-    });
-    chatbotClientFindUnique.mockResolvedValueOnce({ tier: 'legacy-unknown-tier' });
-    getBillingForClient.mockResolvedValueOnce({
-      tenantId: null,
-      customer: { stripeCustomerId: null, portalUrl: null },
-      subscriptions: [],
-      oneTimePurchases: [],
-      upcomingInvoice: null,
-      recentInvoices: [],
-    });
-
-    const result = await getBilling('any-token');
-    expect(result.tier).toBe('starter');
   });
 });
 

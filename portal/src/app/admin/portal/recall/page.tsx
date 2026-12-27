@@ -10,6 +10,7 @@ import { templateApprovalByConnection, type TemplateApprovalSummary } from '@/li
 import { listNumbersOfCancelledClients, type CancelledClientNumber } from '@/lib/recall-numbers';
 import { RecallReleaseNumberButton } from '@/components/admin/RecallReleaseNumberButton';
 import { RecallBuyNumberButton } from '@/components/admin/RecallBuyNumberButton';
+import { adminLoginPathFor } from '@/lib/login-return';
 
 const TEMPLATE_STATUS_LABEL: Record<string, string> = {
   REJECTED: 'rechazada',
@@ -251,7 +252,7 @@ function NumberPool({ rows }: { rows: PoolNumber[] }) {
 export default async function AdminRecallQueuePage() {
   const session = await getSession();
   if (!session.isOperator) {
-    redirect('/portal/login?next=/admin/portal/recall');
+    redirect(adminLoginPathFor('/admin/portal/recall'));
   }
 
   let rows: RecallQueueRow[] = [];

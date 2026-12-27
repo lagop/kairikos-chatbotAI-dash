@@ -13,8 +13,10 @@ import {
   type CalendarProviderKey,
 } from '@/components/portal/wizard-steps/CalendarBookingPanel';
 import type { PerfilPaso1 } from '@/lib/wizard-schemas';
-import { getProductCatalog } from '@/lib/catalogs';
+import { portalProductName } from '@/lib/product-home';
 import { withChatbot } from '@/lib/wizard-url';
+import { errorText, NETWORK_ERROR_TEXT } from '@/lib/error-text';
+import { createDebouncedSave } from '@/lib/debounced-save';
 
 type ToastKind = 'success' | 'error' | 'info';
 type AutosaveStatus = 'idle' | 'saving' | 'saved';
@@ -69,7 +71,6 @@ export function WizardStepShell(props: WizardStepShellProps) {
   const [isSaving, setIsSaving] = useState(false);
   const [autosaveStatus, setAutosaveStatus] = useState<AutosaveStatus>('idle');
   const [toast, setToast] = useState<{ kind: ToastKind; message: string } | null>(null);
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isMountedRef = useRef(true);
 
   const {
@@ -101,11 +102,15 @@ export function WizardStepShell(props: WizardStepShellProps) {
   const stepSaved = props.saved;
   const isSubmitted = stepSaved.status === 'submitted' || stepSaved.status === 'approved';
   const inheritedSourceLabels = Array.from(
-    new Set((props.inheritedFrom ?? []).map((f) => getProductCatalog(f.fromProductCode).label)),
+    new Set((props.inheritedFrom ?? []).map((f) => portalProductName(f.fromProductCode))),
   );
   const [latestPayload, setLatestPayload] = useState<Record<string, unknown> | null>(
     props.savedPayload ?? props.effectivePayload ?? null,
   );
+
+  // Lo último que el servidor ya tiene, para no mandar un borrador idéntico al
+  // salir: el formulario avisa de su valor inicial nada más montarse.
+  const lastSavedJsonRef = useRef(JSON.stringify(props.savedPayload ?? props.effectivePayload ?? null));
 
   const showToast = useCallback((kind: ToastKind, message: string) => {
     setToast({ kind, message });
@@ -125,12 +130,13 @@ export function WizardStepShell(props: WizardStepShellProps) {
         });
 
         if (!res.ok) {
-          const err = (await res.json().catch(() => ({}))) as { detail?: string };
-          showToast('error', `Error al guardar: ${err.detail ?? res.statusText}`);
+          const err = (await res.json().catch(() => ({}))) as { error?: string };
+          showToast('error', `No se ha podido guardar. ${errorText(err.error)}`);
           if (status === 'draft') setAutosaveStatus('idle');
           return;
         }
 
+        lastSavedJsonRef.current = JSON.stringify(payload);
         if (status === 'draft') {
           setAutosaveStatus('saved');
           setTimeout(() => {
@@ -139,15 +145,15 @@ export function WizardStepShell(props: WizardStepShellProps) {
         } else {
           showToast(
             'success',
-            'Paso enviado para revisión del operador. Recibirás notificación cuando esté aprobado.',
+            'Paso enviado. Lo revisamos y te avisamos cuando esté aprobado.',
           );
         }
 
         startTransition(() => {
           router.refresh();
         });
-      } catch (err) {
-        showToast('error', `Error de red: ${err instanceof Error ? err.message : 'desconocido'}`);
+      } catch {
+        showToast('error', NETWORK_ERROR_TEXT);
         if (status === 'draft') setAutosaveStatus('idle');
       } finally {
         setIsSaving(false);
@@ -156,16 +162,48 @@ export function WizardStepShell(props: WizardStepShellProps) {
     [productCode, clientProductId, stepKey, showToast, router],
   );
 
+  // Lo que se guarda al irse de la página: sin avisos ni estados (ya no hay
+  // pantalla donde pintarlos) y con `keepalive`, para que el navegador termine
+  // la petición aunque se cierre la pestaña. `keepalive` admite 64 KB; un paso
+  // más grande va sin él, que basta para cambiar de página dentro del portal.
+  const saveOnLeave = useCallback(
+    (payload: Record<string, unknown>) => {
+      if (JSON.stringify(payload) === lastSavedJsonRef.current) return;
+      const body = JSON.stringify({ data: payload, status: 'draft' });
+      void fetch(withChatbot(`/api/portal/wizard/${productCode}/${stepKey}`, clientProductId), {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+        keepalive: new TextEncoder().encode(body).length < 60_000,
+      })
+        .then((res) => {
+          if (res.ok) lastSavedJsonRef.current = JSON.stringify(payload);
+        })
+        .catch(() => {});
+    },
+    [productCode, clientProductId, stepKey],
+  );
+
+  // El temporizador vive lo que la página; las funciones de guardar cambian en
+  // cada render, y por eso se leen de una referencia.
+  const saversRef = useRef({ performSave, saveOnLeave });
+  useEffect(() => {
+    saversRef.current = { performSave, saveOnLeave };
+  }, [performSave, saveOnLeave]);
+  const [autosave] = useState(() =>
+    createDebouncedSave<Record<string, unknown>>((payload, reason) => {
+      if (reason === 'flush') saversRef.current.saveOnLeave(payload);
+      else void saversRef.current.performSave('draft', payload);
+    }, AUTOSAVE_DEBOUNCE_MS),
+  );
+
   const handleFormChange = useCallback(
     (payload: Record<string, unknown>) => {
       setLatestPayload(payload);
       if (!isDatabaseConfigured || isSubmitted) return;
-      if (debounceRef.current) clearTimeout(debounceRef.current);
-      debounceRef.current = setTimeout(() => {
-        performSave('draft', payload);
-      }, AUTOSAVE_DEBOUNCE_MS);
+      autosave.schedule(payload);
     },
-    [isDatabaseConfigured, isSubmitted, performSave],
+    [isDatabaseConfigured, isSubmitted, autosave],
   );
 
   useEffect(() => {
@@ -176,15 +214,23 @@ export function WizardStepShell(props: WizardStepShellProps) {
     // lifetime — every performSave() call after that silently no-ops on
     // its `if (!isMountedRef.current) return` guard, in every dev session.
     isMountedRef.current = true;
-    return () => { isMountedRef.current = false; };
-  }, []);
+    // `pagehide` cubre cerrar la pestaña o irse a otra web; el desmontaje,
+    // cambiar de paso con los enlaces del portal.
+    const onPageHide = () => autosave.flush();
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      isMountedRef.current = false;
+      window.removeEventListener('pagehide', onPageHide);
+      autosave.flush();
+    };
+  }, [autosave]);
 
   const handleSave = async (status: 'draft' | 'submitted') => {
     if (!isDatabaseConfigured) {
       showToast('info', 'El asistente está en modo de demostración. Los cambios no se guardan.');
       return;
     }
-    if (debounceRef.current) clearTimeout(debounceRef.current);
+    autosave.cancel();
     if (!latestPayload) {
       showToast('error', 'No hay datos para guardar todavía.');
       return;
@@ -311,7 +357,7 @@ export function WizardStepShell(props: WizardStepShellProps) {
             saved={props.saved}
             onChange={handleFormChange}
             onSubmit={async (status, payload) => {
-              if (debounceRef.current) clearTimeout(debounceRef.current);
+              autosave.cancel();
               await performSave(status, payload);
             }}
             isSubmitting={isSaving || isPending}

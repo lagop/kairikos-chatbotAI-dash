@@ -271,6 +271,28 @@ describe('GET /api/portal/google-business/oauth/callback', () => {
     expect(mockState.connectionUpsert).not.toHaveBeenCalled();
   });
 
+  // 26/12/2026 — desconectar y reconectar saltaba el tope de la tarifa.
+  it('a revoked location counts again when reconnected', async () => {
+    const rows = [
+      { locationId: 'accounts/1/locations/1', status: 'active' },
+      { locationId: 'accounts/1/locations/2', status: 'revoked' },
+    ];
+    mockState.connectionFindMany.mockImplementation(async ({ where }: { where: { status?: { not: string } } }) =>
+      rows.filter((r) => r.status !== where.status?.not),
+    );
+    mockState.clientProductFindFirst.mockResolvedValue({ product: { tier: 'basic' } });
+    mockState.connectionCount.mockResolvedValue(1);
+    mockState.exchangeCodeForTokens.mockResolvedValueOnce({ accessToken: 'at', refreshToken: 'rt', expiresIn: 3600, scope: 'business.manage' });
+    mockState.fetchAccessibleLocations.mockResolvedValueOnce([
+      { accountId: 'accounts/1', accountName: 'A', locationId: 'accounts/1/locations/1', locationName: 'Sede 1' },
+      { accountId: 'accounts/1', accountName: 'A', locationId: 'accounts/1/locations/2', locationName: 'Sede 2' },
+    ]);
+    const { GET } = await import('@/app/api/portal/google-business/oauth/callback/route');
+    const res = await GET(makeRequest({ code: 'code_1', state: 'state_a' }, 'state_a'));
+    expect(res.headers.get('location')).toContain('connect_error=location_limit');
+    expect(mockState.connectionUpsert).not.toHaveBeenCalled();
+  });
+
   it('reconnecting an already-known location does not consume tier headroom', async () => {
     // Tarifa basic con su única ficha ya conectada: volver a pasar por el
     // OAuth (por ejemplo, tras un needs_reconnect) tiene que refrescar el

@@ -4,13 +4,13 @@
 // «Regenerar» el borrador de web de un prospecto (29/10/2026), junto a «Ver
 // borrador de web» en LeadsSummaryPanel.
 //
-// Hasta hoy, regenerar era añadir ?regenerar=1 a mano a la dirección. Hace lo
-// mismo que la primera vez (texto nuevo con Sonnet y diseño elegido entre las
+// Es un formulario POST y no un enlace desde el 26/12/2026: gasta y pisa el
+// borrador, y un GET así se dispara con solo abrir la dirección. Hace lo mismo que la primera vez (texto nuevo con Sonnet y diseño elegido entre las
 // plantillas aprobadas de su sector, la menos usada: pickSiteTemplateForSector)
 // y por eso pide confirmación: reescribe el texto entero, retoques a mano
 // incluidos, y cuesta una generación. La ruta guarda la versión anterior en
-// el historial y, al terminar, redirige a la dirección sin el parámetro, para
-// que recargar la pestaña no vuelva a generar.
+// el historial y, al terminar, redirige a la misma dirección por GET, para que
+// recargar la pestaña no vuelva a generar.
 // =============================================================================
 
 const CONFIRM =
@@ -21,18 +21,23 @@ const CONFIRM =
 
 export function RegenerateWebDraftLink({ leadId }: { leadId: string }) {
   return (
-    <a
-      href={`/api/admin/portal/prospecting/web-draft/${leadId}?regenerar=1`}
+    <form
+      action={`/api/admin/portal/prospecting/web-draft/${leadId}`}
+      method="post"
       target="_blank"
-      rel="noreferrer"
-      className="ml-2 mt-2 inline-block text-sm btn-ghost"
-      title="Generarlo de nuevo, con texto nuevo y el diseño elegido otra vez (~2 céntimos)."
-      data-testid="leads-summary-web-draft-regenerate"
-      onClick={(e) => {
+      className="ml-2 mt-2 inline-block"
+      onSubmit={(e) => {
         if (!window.confirm(CONFIRM)) e.preventDefault();
       }}
     >
-      Regenerar
-    </a>
+      <button
+        type="submit"
+        className="text-sm btn-ghost"
+        title="Generarlo de nuevo, con texto nuevo y el diseño elegido otra vez (~2 céntimos)."
+        data-testid="leads-summary-web-draft-regenerate"
+      >
+        Regenerar
+      </button>
+    </form>
   );
 }

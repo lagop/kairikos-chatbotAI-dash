@@ -10,6 +10,7 @@ const m = vi.hoisted(() => ({
   authorized: vi.fn(),
   ensureBookingTemplatesSubmitted: vi.fn(),
   sendDueBookingReminders: vi.fn(),
+  dueEvery: vi.fn(),
 }));
 
 vi.mock('@/lib/prisma', () => ({ prisma: {}, isDatabaseConfigured: true }));
@@ -18,6 +19,7 @@ vi.mock('@/lib/chatbot-booking-notices', () => ({
   ensureBookingTemplatesSubmitted: (...a: unknown[]) => m.ensureBookingTemplatesSubmitted(...a),
   sendDueBookingReminders: (...a: unknown[]) => m.sendDueBookingReminders(...a),
 }));
+vi.mock('@/lib/tick-cadence', () => ({ dueEvery: () => m.dueEvery() }));
 vi.mock('@/lib/observability', () => ({ logError: vi.fn() }));
 
 import { GET } from '@/app/api/cron/chatbot-bookings-tick/route';
@@ -27,6 +29,7 @@ const req = () => new NextRequest('http://localhost/api/cron/chatbot-bookings-ti
 beforeEach(() => {
   for (const fn of Object.values(m)) fn.mockReset();
   m.authorized.mockReturnValue(true);
+  m.dueEvery.mockReturnValue(true);
   m.ensureBookingTemplatesSubmitted.mockResolvedValue({ connections: 0, submitted: 0, failed: 0 });
   m.sendDueBookingReminders.mockResolvedValue({ considered: 1, sent: 1, skipped: 0, failed: 0 });
 });
@@ -45,6 +48,13 @@ describe('GET /api/cron/chatbot-bookings-tick', () => {
       templates: { connections: 0, submitted: 0, failed: 0 },
       reminders: { considered: 1, sent: 1, skipped: 0, failed: 0 },
     });
+  });
+
+  it('entre medias solo van los recordatorios: a Meta no se le pregunta cada minuto', async () => {
+    m.dueEvery.mockReturnValue(false);
+    await GET(req());
+    expect(m.sendDueBookingReminders).toHaveBeenCalledTimes(1);
+    expect(m.ensureBookingTemplatesSubmitted).not.toHaveBeenCalled();
   });
 
   it('si las plantillas fallan, los recordatorios salen igual', async () => {

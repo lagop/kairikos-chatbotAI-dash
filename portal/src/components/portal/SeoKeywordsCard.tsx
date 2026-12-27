@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { KeywordTrend } from '@/lib/seo-keywords';
+import { NETWORK_ERROR_TEXT } from '@/lib/error-text';
 
 // =============================================================================
 // Fase 3.1 — las palabras por las que el cliente quiere posicionar, y cómo
@@ -97,8 +98,8 @@ export function SeoKeywordsCard({
       }
       setSaved(true);
       router.refresh();
-    } catch (err) {
-      setError(`Error de red: ${err instanceof Error ? err.message : 'desconocido'}`);
+    } catch {
+      setError(NETWORK_ERROR_TEXT);
     } finally {
       setSaving(false);
     }

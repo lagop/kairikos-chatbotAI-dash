@@ -178,7 +178,7 @@ describe('GET /api/cron/prospecting-tick', () => {
       const body = await res.json();
       expect(body.results.camp_a.ok).toBe(true);
       expect(body.enrichment).toEqual({ ok: false, error: 'sweep boom' });
-      expect(mockState.logError).toHaveBeenCalledWith('prospecting_tick.enrichment_failed', expect.anything(), {}, 'warn');
+      expect(mockState.logError).toHaveBeenCalledWith('cron.prospecting-tick.task_failed', expect.anything(), { task: 'enrichment' });
     });
   });
 
@@ -227,7 +227,7 @@ describe('GET /api/cron/prospecting-tick', () => {
       expect(res.status).toBe(200);
       expect(body.contact.camp_a).toEqual({ ok: false, error: 'contact boom' });
       expect(body.contact.camp_c).toEqual({ ok: true, sent: 1, failed: 0, capReached: false });
-      expect(mockState.logError).toHaveBeenCalledWith('prospecting_tick.contact_failed', expect.anything(), { campaignId: 'camp_a' }, 'warn');
+      expect(mockState.logError).toHaveBeenCalledWith('cron.prospecting-tick.task_failed', expect.anything(), { task: 'contact camp_a' });
     });
   });
 
@@ -247,7 +247,7 @@ describe('GET /api/cron/prospecting-tick', () => {
       const body = await res.json();
       expect(body.results.camp_a.ok).toBe(true);
       expect(body.templates).toEqual({ ok: false, error: 'templates boom' });
-      expect(mockState.logError).toHaveBeenCalledWith('prospecting_tick.templates_failed', expect.anything(), {}, 'warn');
+      expect(mockState.logError).toHaveBeenCalledWith('cron.prospecting-tick.task_failed', expect.anything(), { task: 'templates' });
     });
   });
 });

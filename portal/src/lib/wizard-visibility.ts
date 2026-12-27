@@ -62,6 +62,9 @@ export interface WizardStepListEntry {
    *  `saved.status`/`submittedAt` too — see `computeAutoApproveDeadline`
    *  in that same module, surfaced on the operator detail view. */
   autoApprovable: boolean;
+  /** Estado de la última versión guardada; undefined si no hay ninguna. Lo
+   *  usa la barra de progreso (lib/wizard-step-state.ts). */
+  status?: string;
 }
 
 export interface WizardSavedState {
@@ -169,6 +172,7 @@ export function listStepsForClient(
       // Auto-configured = hidden for the tier OR (visible AND no saved
       // data — the bot will run on the catalog default for now).
       autoConfigured: !visible || !(saved?.hasSavedVersion ?? false),
+      status: saved?.status,
       v11Deferred: def.v11Deferred,
       autoApprovable: def.autoApprovable,
     };
@@ -204,6 +208,7 @@ export function listStepsForOperator(
       //   false → cliente's tier shows the step AND the cliente has
       //           saved data
       autoConfigured: !visible || !(saved?.hasSavedVersion ?? false),
+      status: saved?.status,
       v11Deferred: def.v11Deferred,
       autoApprovable: def.autoApprovable,
     };

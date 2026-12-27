@@ -108,6 +108,14 @@ export async function handleStripeEvent(
     });
 
   if (!inserted && !(await claimForRetry(event.id))) {
+    // Auditoría del 26/12/2026 — si otra entrega lo está procesando AHORA, no se
+    // puede contestar 200: si ese proceso muere (un despliegue a mitad), Stripe
+    // ya no insistiría y el pago se perdería. Con un 409 vuelve a intentarlo, y
+    // para entonces estará procesado o se podrá recoger por abandonado.
+    const row = await prisma.stripeWebhookEvent.findUnique({ where: { eventId: event.id }, select: { status: true } });
+    if (row?.status === 'pending') {
+      return { statusCode: 409, body: { status: 'error', eventId: event.id, eventType: event.type, detail: 'in_progress' } };
+    }
     return { statusCode: 200, body: { status: 'duplicate', eventId: event.id, eventType: event.type } };
   }
 
@@ -148,7 +156,7 @@ export async function handleStripeEvent(
     // WP-19 — this used to report `status: 'ok'` on a 500, which is a
     // lie the moment anyone reads the response body without also
     // checking the HTTP status: the handler failed, nothing here is ok.
-    return { statusCode: 500, body: { status: 'error', eventId: event.id, eventType: event.type, detail: `handler_error:${message}` } };
+    return { statusCode: 500, body: { status: 'error', eventId: event.id, eventType: event.type, detail: 'handler_error' } };
   }
 }
 
@@ -245,6 +253,10 @@ async function dispatch(event: Stripe.Event): Promise<string> {
     // pre-creates a ClientProduct in 'pending_payment' state before
     // redirecting to Stripe's hosted Checkout page. These two events are
     // what confirm or abandon that flow.
+    //
+    // async_payment_succeeded: métodos que cobran días después (domiciliación).
+    // La página se completa sin cobrar, y activar es cosa de este evento.
+    case 'checkout.session.async_payment_succeeded':
     case 'checkout.session.completed': {
       const session = event.data.object as Stripe.Checkout.Session;
       await activateClientProductFromCheckout(session);
@@ -254,15 +266,40 @@ async function dispatch(event: Stripe.Event): Promise<string> {
       await creditUsagePackFromCheckout(session);
       return 'checkout_session';
     }
+    case 'checkout.session.async_payment_failed':
     case 'checkout.session.expired': {
       const session = event.data.object as Stripe.Checkout.Session;
       await expireClientProductFromCheckout(session);
       await expireUsagePackFromCheckout(session);
       return 'checkout_session';
     }
+    // El dinero ha vuelto (o puede volver) al cliente. Qué hacer con el producto
+    // lo decide una persona, pero tiene que enterarse.
+    case 'charge.refunded':
+    case 'charge.dispute.created': {
+      await notifyPaymentReversal(event);
+      return 'payment_reversal';
+    }
     default:
       return 'ignored';
   }
+}
+
+async function notifyPaymentReversal(event: Stripe.Event): Promise<void> {
+  const object = event.data.object as Stripe.Charge | Stripe.Dispute;
+  const isDispute = event.type === 'charge.dispute.created';
+  const cents = isDispute ? (object as Stripe.Dispute).amount : (object as Stripe.Charge).amount_refunded;
+  const customer = isDispute ? null : (object as Stripe.Charge).customer;
+  const customerId = typeof customer === 'string' ? customer : (customer?.id ?? null);
+  const client = customerId
+    ? await prisma.chatbotClient.findFirst({ where: { stripeCustomerId: customerId }, select: { id: true } })
+    : null;
+  await notifyOperatorOfExecutionFailure({
+    ...(client ? { clientId: client.id } : {}),
+    executionId: event.id,
+    workflowName: isDispute ? 'cobros:disputa' : 'cobros:reembolso',
+    error: `${isDispute ? 'Un cliente ha disputado un cobro' : 'Se ha devuelto un cobro'} de ${(cents / 100).toFixed(2)} ${object.currency.toUpperCase()} (${object.id}). El producto sigue activo: decide si hay que darlo de baja.`,
+  });
 }
 
 async function verifyAndParse(rawBody: string, signatureHeader: string, secret: string): Promise<Stripe.Event | null> {

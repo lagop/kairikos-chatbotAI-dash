@@ -1,10 +1,10 @@
 import 'server-only';
-import { createHash } from 'node:crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { generateWebDraftCopy } from './web-draft-ai';
 import { themeFor } from './web-draft-html';
 import { createShareToken } from './prospecting-share';
 import { designForDraft } from './web-draft-design';
+import { hashIp } from './ip-hash';
 import { logError } from './observability';
 
 // =============================================================================
@@ -35,17 +35,12 @@ import { logError } from './observability';
 // fricción real en la única pantalla donde la fricción cuesta clientes. Si
 // los cuatro frenos no bastasen, ese es el siguiente paso, no el primero.
 //
-// La IP se guarda HASHEADA con sal: sirve para contar y no para identificar
-// a nadie, que es justo lo que hace falta.
+// La IP se guarda HASHEADA con una clave (ip-hash.ts): sirve para contar y no
+// para identificar a nadie, que es justo lo que hace falta.
 // =============================================================================
 
 export const MAX_DRAFTS_PER_DAY_GLOBAL = 50;
 export const MAX_DRAFTS_PER_IP_PER_DAY = 3;
-
-export function hashIp(ip: string): string {
-  const salt = process.env.PUBLIC_DRAFT_IP_SALT ?? 'kairikos-public-draft';
-  return createHash('sha256').update(`${salt}:${ip}`).digest('hex');
-}
 
 export interface PublicDraftInput {
   businessName: string;

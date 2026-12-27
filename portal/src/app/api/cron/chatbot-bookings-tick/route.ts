@@ -1,8 +1,7 @@
-import { NextResponse, type NextRequest } from 'next/server';
-import { prisma, isDatabaseConfigured } from '@/lib/prisma';
-import { isAuthorizedCronRequest } from '@/lib/cron-auth';
+import { prisma } from '@/lib/prisma';
+import { cronRoute } from '@/lib/cron-route';
+import { dueEvery } from '@/lib/tick-cadence';
 import { ensureBookingTemplatesSubmitted, sendDueBookingReminders } from '@/lib/chatbot-booking-notices';
-import { logError } from '@/lib/observability';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -17,32 +16,27 @@ export const maxDuration = 60;
  *     chatbots con la agenda encendida (ensureBookingTemplatesSubmitted);
  *   - mandar los recordatorios que tocan (sendDueBookingReminders).
  *
- * Idempotente: el scheduler la llama cada 5 minutos y la lógica de «¿toca
+ * Idempotente: el scheduler la llama cada minuto y la lógica de «¿toca
  * ya?» es reminderDecision (chatbot-booking-notices.ts), no la cadencia.
  * Añadida a scripts/scheduler.sh en el mismo commit: sin eso no correría
  * nunca (trampa nº 1 de CLAUDE.md).
  */
-export async function GET(req: NextRequest) {
-  if (!isAuthorizedCronRequest(req)) {
-    return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
-  }
-  if (!isDatabaseConfigured) {
-    return NextResponse.json({ error: 'service_unavailable' }, { status: 503 });
-  }
-
+export const GET = cronRoute('chatbot-bookings-tick', async (cron) => {
   const now = new Date();
   const out: Record<string, unknown> = {};
+  // Los recordatorios, cada minuto; someter plantillas a Meta, cada cinco: hay
+  // un límite de creación y la que falla se reintentaría cinco veces más.
   try {
-    out.templates = await ensureBookingTemplatesSubmitted(prisma, { now });
+    if (dueEvery('booking-templates', 5)) out.templates = await ensureBookingTemplatesSubmitted(prisma, { now });
   } catch (err) {
-    logError('cron.chatbot_bookings_tick.templates_failed', err);
+    cron.fail('templates', err);
     out.templates = { error: 'failed' };
   }
   try {
     out.reminders = await sendDueBookingReminders(prisma, { now });
   } catch (err) {
-    logError('cron.chatbot_bookings_tick.reminders_failed', err);
+    cron.fail('reminders', err);
     out.reminders = { error: 'failed' };
   }
-  return NextResponse.json(out);
-}
+  return out;
+});

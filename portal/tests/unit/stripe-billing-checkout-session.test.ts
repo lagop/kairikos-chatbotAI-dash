@@ -18,12 +18,15 @@ const mockState = vi.hoisted(() => ({
   findUniqueProduct: vi.fn(),
   findUniqueClient: vi.fn(),
   findFirstClientProduct: vi.fn(),
-  findUniqueTenant: vi.fn(),
   clientProductCreate: vi.fn(),
   clientProductUpdate: vi.fn(),
   clientProductAuditCreate: vi.fn(),
   isStripeConfigured: vi.fn(),
   checkoutSessionsCreate: vi.fn(),
+  checkoutSessionsRetrieve: vi.fn(),
+  checkoutSessionsExpire: vi.fn(),
+  clientProductUpdateMany: vi.fn(),
+  clientProductFindUnique: vi.fn(),
 }));
 
 const mockTx = {
@@ -50,15 +53,18 @@ vi.mock('@/lib/prisma', () => ({
     $transaction: (fn: (tx: typeof mockTx) => unknown) => fn(mockTx),
     product: { findUnique: (...args: unknown[]) => mockState.findUniqueProduct(...args) },
     chatbotClient: { findUnique: (...args: unknown[]) => mockState.findUniqueClient(...args) },
-    clientProduct: { findFirst: (...args: unknown[]) => mockState.findFirstClientProduct(...args) },
-    // ensureCustomerForTenant vive en el MISMO módulo que la función
+    clientProduct: {
+      findFirst: (...args: unknown[]) => mockState.findFirstClientProduct(...args),
+      findUnique: (...args: unknown[]) => mockState.clientProductFindUnique(...args),
+      updateMany: (...args: unknown[]) => mockState.clientProductUpdateMany(...args),
+    },
+    // ensureCustomerForClient vive en el MISMO módulo que la función
     // bajo prueba y createProductCheckoutSession la llama como
     // referencia local, no a través del objeto de exportaciones — un
     // vi.mock('@/lib/stripe-billing', ...) parcial nunca interceptaría
     // esa llamada interna. Se deja correr de verdad y se le da un
-    // tenant con stripeCustomerId ya puesto para que tome su propio
-    // atajo (`if (tenant.stripeCustomerId) return ...`) sin tocar Stripe.
-    tenant: { findUnique: (...args: unknown[]) => mockState.findUniqueTenant(...args) },
+    // cliente con stripeCustomerId propio ya puesto para que tome su
+    // atajo sin tocar Stripe.
   },
   isDatabaseConfigured: true,
 }));
@@ -66,7 +72,13 @@ vi.mock('@/lib/prisma', () => ({
 vi.mock('@/lib/stripe', () => ({
   isStripeConfigured: () => mockState.isStripeConfigured(),
   getStripe: () => ({
-    checkout: { sessions: { create: (...args: unknown[]) => mockState.checkoutSessionsCreate(...args) } },
+    checkout: {
+      sessions: {
+        create: (...args: unknown[]) => mockState.checkoutSessionsCreate(...args),
+        retrieve: (...args: unknown[]) => mockState.checkoutSessionsRetrieve(...args),
+        expire: (...args: unknown[]) => mockState.checkoutSessionsExpire(...args),
+      },
+    },
   }),
   StripeUnavailableError: class StripeUnavailableError extends Error {},
 }));
@@ -99,14 +111,17 @@ const ACTOR_ID = 'client:client_1';
 beforeEach(() => {
   mockState.isProductContracted.mockReset().mockResolvedValue(false);
   mockState.findUniqueProduct.mockReset().mockResolvedValue(RECURRING_PRODUCT);
-  mockState.findUniqueClient.mockReset().mockResolvedValue({ id: 'client_1', tenantId: 'tenant_1' });
+  mockState.findUniqueClient.mockReset().mockResolvedValue({ id: 'client_1', tenantId: 'tenant_1', stripeCustomerId: 'cus_123', tenant: { stripeCustomerId: 'cus_compartido' } });
   mockState.findFirstClientProduct.mockReset().mockResolvedValue(null);
-  mockState.findUniqueTenant.mockReset().mockResolvedValue({ id: 'tenant_1', stripeCustomerId: 'cus_123', name: 'Test', slug: 'test' });
   mockState.clientProductCreate.mockReset().mockResolvedValue({ id: 'cp_1' });
   mockState.clientProductUpdate.mockReset().mockResolvedValue({ id: 'cp_1', status: 'cancelled' });
   mockState.clientProductAuditCreate.mockReset();
   mockState.isStripeConfigured.mockReset().mockReturnValue(true);
-  mockState.checkoutSessionsCreate.mockReset().mockResolvedValue({ url: 'https://checkout.stripe.com/pay/cs_test_1' });
+  mockState.checkoutSessionsCreate.mockReset().mockResolvedValue({ id: 'cs_test_1', url: 'https://checkout.stripe.com/pay/cs_test_1' });
+  mockState.checkoutSessionsRetrieve.mockReset();
+  mockState.checkoutSessionsExpire.mockReset().mockResolvedValue({});
+  mockState.clientProductUpdateMany.mockReset().mockResolvedValue({ count: 1 });
+  mockState.clientProductFindUnique.mockReset();
 });
 
 describe('createProductCheckoutSession — guards', () => {
@@ -458,5 +473,54 @@ describe('createProductCheckoutSession — which ClientProduct row is reused', (
     await createProductCheckoutSession({ clientId: 'client_1', productId: RECURRING_PRODUCT.id, actorId: ACTOR_ID });
     expect(mockState.clientProductCreate).toHaveBeenCalledTimes(1);
     expect(mockState.clientProductUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe('createProductCheckoutSession — una sola página de pago viva', () => {
+  const PENDING = { id: 'cp_1', status: 'pending_payment', cancelledAt: null, checkoutSessionId: 'cs_old' };
+  const start = async () => {
+    mockState.findUniqueProduct.mockResolvedValue({ ...RECURRING_PRODUCT, code: 'reviews' });
+    mockState.findFirstClientProduct.mockResolvedValue(PENDING);
+    mockState.clientProductUpdate.mockResolvedValue({ id: 'cp_1' });
+    const { createProductCheckoutSession } = await import('@/lib/stripe-billing');
+    return createProductCheckoutSession({ clientId: 'client_1', productId: RECURRING_PRODUCT.id, actorId: ACTOR_ID });
+  };
+
+  it('cierra la anterior antes de abrir otra', async () => {
+    mockState.checkoutSessionsRetrieve.mockResolvedValue({ status: 'open' });
+    expect(await start()).toMatchObject({ ok: true });
+    expect(mockState.checkoutSessionsExpire).toHaveBeenCalledWith('cs_old');
+  });
+
+  it('si la anterior ya se pagó, no abre otra', async () => {
+    mockState.checkoutSessionsRetrieve.mockResolvedValue({ status: 'complete' });
+    expect(await start()).toEqual({ ok: false, error: 'already_contracted' });
+    expect(mockState.checkoutSessionsCreate).not.toHaveBeenCalled();
+  });
+
+  it('si Stripe no contesta por la anterior, no se arriesga a cobrar dos veces', async () => {
+    mockState.checkoutSessionsRetrieve.mockRejectedValue(new Error('timeout'));
+    expect(await start()).toEqual({ ok: false, error: 'stripe_error' });
+    expect(mockState.checkoutSessionsCreate).not.toHaveBeenCalled();
+  });
+
+  it('doble clic: gana la primera página y la otra se cierra', async () => {
+    mockState.checkoutSessionsRetrieve
+      .mockResolvedValueOnce({ status: 'expired' })
+      .mockResolvedValueOnce({ status: 'open' })
+      .mockResolvedValueOnce({ status: 'open', url: 'https://checkout.stripe.com/pay/ganadora' });
+    mockState.clientProductUpdateMany.mockResolvedValue({ count: 0 });
+    mockState.clientProductFindUnique.mockResolvedValue({ checkoutSessionId: 'cs_ganadora' });
+    expect(await start()).toMatchObject({ ok: true, url: 'https://checkout.stripe.com/pay/ganadora' });
+    expect(mockState.checkoutSessionsExpire).toHaveBeenCalledWith('cs_test_1');
+  });
+});
+
+describe('ensureCustomerForClient', () => {
+  it('nunca devuelve el cliente de Stripe compartido por todos', async () => {
+    mockState.findUniqueClient.mockResolvedValue({ stripeCustomerId: 'cus_compartido', tenant: { stripeCustomerId: 'cus_compartido' }, id: 'client_1', name: 'N', email: 'a@b.example', companyName: null, tenantId: 't' });
+    const { ensureCustomerForClient } = await import('@/lib/stripe-billing');
+    // Este getStripe no tiene customers.create: intentar crear uno nuevo es la prueba.
+    await expect(ensureCustomerForClient('client_1')).rejects.toThrow();
   });
 });

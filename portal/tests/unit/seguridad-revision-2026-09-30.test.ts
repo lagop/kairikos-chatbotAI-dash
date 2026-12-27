@@ -32,7 +32,7 @@ vi.mock('@/lib/prisma', () => {
     prisma: {
       ...tx,
       $transaction: (fn: (t: typeof tx) => unknown) => fn(tx),
-      subscription: { update: (...a: unknown[]) => mockState.subUpdate(...a) },
+      subscription: { update: (...a: unknown[]) => mockState.subUpdate(...a), findUnique: async () => null },
     },
   };
 });

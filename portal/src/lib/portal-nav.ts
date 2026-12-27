@@ -10,6 +10,11 @@
 // today only PortalSidebar renders them. PortalSidebar keeps its own
 // href-keyed icon map.
 
+/** Las secciones del menú que dependen de lo contratado. No son códigos de
+ *  producto: Captación y Prospección comparten bandeja, y la ficha de Google
+ *  gestionada entra por Reseñas. */
+export type PortalNavProduct = 'chatbot' | 'web' | 'recall' | 'leads' | 'seo' | 'reviews';
+
 export interface PortalNavItem {
   readonly href: string;
   readonly label: string;
@@ -25,6 +30,12 @@ export interface PortalNavItem {
    * flat pill row doesn't have room for a nested tree).
    */
   readonly parentHref?: string;
+  /**
+   * Producto al que pertenece la entrada. Con él, solo sale a quien lo tiene
+   * contratado (portalNavFor); sin él, sale siempre. Las que cuelgan de otra
+   * (`parentHref`) siguen a la suya.
+   */
+  readonly product?: PortalNavProduct;
 }
 
 export const PORTAL_NAV: readonly PortalNavItem[] = [
@@ -33,8 +44,8 @@ export const PORTAL_NAV: readonly PortalNavItem[] = [
   // contesta sobre los datos de CUALQUIER producto, así que colgarlo de
   // uno de ellos daría a entender que solo sabe de ese.
   { href: '/portal/asistente', label: 'Asistente' },
-  { href: '/portal/status', label: 'Chatbot' },
-  { href: '/portal/onboarding', label: 'Onboarding', parentHref: '/portal/status' },
+  { href: '/portal/status', label: 'Chatbot', product: 'chatbot' },
+  { href: '/portal/onboarding', label: 'Puesta en marcha', parentHref: '/portal/status' },
   { href: '/portal/conversations', label: 'Conversaciones', parentHref: '/portal/status' },
   // Fase 3 — la base de conocimiento es del chatbot y de nadie más, así que
   // cuelga de su sección igual que Onboarding y Canales.
@@ -43,16 +54,20 @@ export const PORTAL_NAV: readonly PortalNavItem[] = [
   // peor que la corta entera.
   { href: '/portal/conocimiento', label: 'Conocimiento', parentHref: '/portal/status' },
   { href: '/portal/canales', label: 'Canales', parentHref: '/portal/status' },
-  { href: '/portal/web', label: 'Web' },
+  { href: '/portal/web', label: 'Web', product: 'web' },
   // WP-XX — 'recall' is run entirely from WhatsApp and never requires a
   // login; this entry is here so an owner who WANTS to check the numbers
   // has somewhere to go, and so the portal home has a reason to show him
   // the rest of the catalogue while he is there. The page is read-only:
   // which calls became a job is decided by replying to the 19:00 digest.
-  { href: '/portal/llamadas', label: 'Llamadas perdidas' },
-  { href: '/portal/leads', label: 'Captación con IA' },
-  { href: '/portal/seo', label: 'SEO con IA' },
-  { href: '/portal/resenas', label: 'Reseñas' },
+  { href: '/portal/llamadas', label: 'Llamadas perdidas', product: 'recall' },
+  { href: '/portal/leads', label: 'Captación con IA', product: 'leads' },
+  { href: '/portal/seo', label: 'SEO con IA', product: 'seo' },
+  { href: '/portal/resenas', label: 'Reseñas', product: 'reviews' },
+  // Desde el 26/12/2026 el menú solo enseña lo contratado; todo lo demás se
+  // alcanza desde aquí. Antes cada cliente veía los seis productos, y cinco de
+  // ellos llevaban a «No está activo en tu cuenta».
+  { href: '/portal/productos', label: 'Añadir producto' },
   { href: '/portal/billing', label: 'Facturación' },
   { href: '/portal/support', label: 'Soporte' },
 ] as const;
@@ -74,11 +89,39 @@ export const PORTAL_VILLAS_ITEM: PortalNavItem = { href: '/portal/villas', label
 // cliente tuviera los dos, primero villas y después la cartera.
 export const PORTAL_CARTERA_ITEM: PortalNavItem = { href: '/portal/cartera', label: 'Cartera' };
 
+// Citas (26/12/2026) — mismo caso que villas: nació sin entrada para no
+// enseñarla a quien no tiene agenda. Es de primer nivel, aunque sea del chatbot,
+// porque el grupo de Chatbot sale plegado y una solicitud pendiente es una
+// persona esperando respuesta.
+export const PORTAL_CITAS_ITEM: PortalNavItem = { href: '/portal/citas', label: 'Citas' };
+
+/** Pantallas del portal sin sesión (o sin cuenta de cliente): se pintan sin
+ *  menú. */
+const PAGES_WITHOUT_NAV: readonly string[] = [
+  '/portal/login',
+  '/portal/forgot-password',
+  '/portal/reset-password',
+  '/portal/setup-password',
+  '/portal/verify-email',
+  '/portal/confirmar-email',
+  '/portal/sin-acceso',
+];
+
+export function isPortalPageWithoutNav(pathname: string): boolean {
+  return PAGES_WITHOUT_NAV.some((page) => pathname === page || pathname.startsWith(`${page}/`));
+}
+
 export interface PortalNavOptions {
   /** El cliente tiene la reserva de villas (activa, pausada o en el plazo de baja). */
   readonly villas?: boolean;
   /** El cliente tiene la cartera (activa, pausada o en el plazo de baja). */
   readonly cartera?: boolean;
+  /** Su chatbot tiene la agenda encendida, o ya ha apuntado alguna cita. */
+  readonly citas?: boolean;
+  /** Las secciones contratadas. Sin este dato (modo demo, o si la consulta ha
+   *  fallado) salen todas: esconder un producto pagado es peor que enseñar uno
+   *  de más. */
+  readonly products?: readonly PortalNavProduct[] | null;
 }
 
 /**
@@ -91,10 +134,25 @@ export function portalNavFor(options: PortalNavOptions = {}): readonly PortalNav
   const extra: PortalNavItem[] = [];
   if (options.villas) extra.push(PORTAL_VILLAS_ITEM);
   if (options.cartera) extra.push(PORTAL_CARTERA_ITEM);
-  if (extra.length === 0) return PORTAL_NAV;
-  const afterWeb = PORTAL_NAV.findIndex((item) => item.href === '/portal/web') + 1;
-  // Si algún día «Web» sale de la lista, findIndex da -1 y la entrada va al
-  // final; mejor ahí que encima de «Resumen».
-  const at = afterWeb > 0 ? afterWeb : PORTAL_NAV.length;
-  return [...PORTAL_NAV.slice(0, at), ...extra, ...PORTAL_NAV.slice(at)];
+  const products = options.products ?? null;
+  if (extra.length === 0 && !options.citas && !products) return PORTAL_NAV;
+
+  const productByHref = new Map(PORTAL_NAV.map((item) => [item.href, item.product]));
+  const isShown = (item: PortalNavItem) => {
+    const product = item.product ?? (item.parentHref ? productByHref.get(item.parentHref) : undefined);
+    return !products || !product || products.includes(product);
+  };
+
+  // Las condicionales se colocan sobre la lista completa y se filtra después:
+  // quien tiene villas pero no la web las ve en su sitio igualmente.
+  return PORTAL_NAV.flatMap((item, index) => {
+    const row: PortalNavItem[] = isShown(item) ? [item] : [];
+    // Detrás de Chatbot y de todo lo que cuelga de él.
+    const isChatbotEnd =
+      (item.href === '/portal/status' || item.parentHref === '/portal/status') &&
+      PORTAL_NAV[index + 1]?.parentHref !== '/portal/status';
+    if (options.citas && isChatbotEnd) row.push(PORTAL_CITAS_ITEM);
+    if (item.href === '/portal/web') row.push(...extra);
+    return row;
+  });
 }

@@ -6,6 +6,7 @@ import { getSession } from '@/lib/session';
 import { PageHeading } from '@/components/portal/PageHeading';
 import { SiteContentEditor } from '@/components/portal/SiteContentEditor';
 import { loadSiteEditorData } from '@/lib/site-editor-data';
+import { adminLoginPathFor } from '@/lib/login-return';
 
 export const dynamic = 'force-dynamic';
 
@@ -32,7 +33,7 @@ export default async function AdminWebsiteEditorPage(props: { params: Promise<{ 
   const params = await props.params;
   const session = await getSession();
   if (!session.isOperator) {
-    redirect(`/portal/login?next=/admin/portal/${encodeURIComponent(params.clientId)}/web/${encodeURIComponent(params.websiteId)}`);
+    redirect(adminLoginPathFor(`/admin/portal/${encodeURIComponent(params.clientId)}/web/${encodeURIComponent(params.websiteId)}`));
   }
   if (!isDatabaseConfigured) notFound();
 

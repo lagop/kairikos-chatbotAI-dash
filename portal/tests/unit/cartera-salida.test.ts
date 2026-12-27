@@ -37,6 +37,10 @@ vi.mock('@/lib/portal-session', () => ({ resolveClientFromSession: async () => (
 vi.mock('@/lib/operator-session', () => ({
   authenticateAdminRequest: async () => (state.admin ? { ok: true, sessionId: 's-1', operatorId: 'op-1' } : { ok: false }),
 }));
+// El segundo factor de estas rutas se prueba en admin-step-up-routes.test.ts.
+vi.mock('@/lib/operator-totp-stepup', () => ({
+  requireTotpStepUp: async () => ({ ok: true, operatorId: 'op_1', sessionId: 's_1' }),
+}));
 vi.mock('@/lib/observability', () => ({ logError: vi.fn() }));
 vi.mock('@/lib/leads', () => ({ hasLeadsInboxAccess: async () => false }));
 vi.mock('resend', () => ({

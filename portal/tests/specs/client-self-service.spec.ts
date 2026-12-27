@@ -7,10 +7,10 @@ import { test, expect, type Page } from '@playwright/test';
 // the deploy gate. They exercise the four buttons the client can use
 // without operator intervention:
 //
-//   * "He subido mis assets"          → POST /api/portal/track
+//   * "Ya he enviado mi material"          → POST /api/portal/track
 //   * "Necesito ayuda"                → POST /api/portal/operator
 //   * "Aplazar … un día"              → POST /api/portal/onboarding/snooze
-//   * "Estoy listo para go-live"      → POST /api/portal/onboarding/go-live-ready
+//   * "Quiero ponerlo en marcha"      → POST /api/portal/onboarding/go-live-ready
 //
 // Dev-mock mode (the default in `npm run dev` with no Supabase env) is
 // what the test runner uses locally — every endpoint returns 200 and
@@ -57,7 +57,7 @@ test.describe('Client self-service UI (KAIA-1062)', () => {
   // on the component but has no live caller left; this test's premise
   // — a page rendering the 'dashboard' variant — no longer applies.
 
-  test('@smoke clicking "He subido mis assets" surfaces a confirmation toast', async ({ page }) => {
+  test('@smoke clicking "Ya he enviado mi material" surfaces a confirmation toast', async ({ page }) => {
     await openOnboardingPage(page);
     const button = page.getByTestId('self-service-assets-uploaded');
     const isDisabled = await button.isDisabled();
@@ -80,7 +80,7 @@ test.describe('Client self-service UI (KAIA-1062)', () => {
     await page.getByTestId('help-submit').click();
     const toast = page.getByTestId('self-service-toast');
     await expect(toast).toBeVisible({ timeout: 5000 });
-    await expect(toast).toContainText(/ayuda|operador/i);
+    await expect(toast).toContainText(/ayuda|mensaje/i);
   });
 
   test('@smoke help-request rejects empty fields with an error toast', async ({ page }) => {
@@ -117,7 +117,7 @@ test.describe('Client self-service UI (KAIA-1062)', () => {
     await expect(toast).toHaveAttribute('data-toast-kind', /info|success/);
   });
 
-  test('@smoke "Estoy listo para go-live" button calls go-live-ready endpoint', async ({ page }) => {
+  test('@smoke "Quiero ponerlo en marcha" button calls go-live-ready endpoint', async ({ page }) => {
     await openOnboardingPage(page);
     const button = page.getByTestId('self-service-go-live-ready');
     const isDisabled = await button.isDisabled();

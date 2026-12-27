@@ -3,6 +3,7 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from './prisma';
 import { logError } from './observability';
 import { openJson, sealJson } from './personal-text-crypto';
+import { fetchApi } from './outbound-fetch';
 
 // =============================================================================
 // WP: conexión de canales — the push bridge toward n8n. Portal → n8n
@@ -79,7 +80,7 @@ async function attemptDelivery(payload: Record<string, unknown>): Promise<{ ok: 
     return { ok: false, error: 'not_configured: N8N_CHANNEL_WEBHOOK_URL/N8N_CHANNEL_WEBHOOK_SECRET unset' };
   }
   try {
-    const res = await fetch(url, {
+    const res = await fetchApi(url, {
       method: 'POST',
       headers: { 'content-type': 'application/json', [HEADER_KEY]: secret },
       body: JSON.stringify(payload),

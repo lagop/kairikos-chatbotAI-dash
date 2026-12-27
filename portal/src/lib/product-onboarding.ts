@@ -1,6 +1,7 @@
 import 'server-only';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { TIER_LEAD_CAP } from './prospecting';
+import { resolveClientTimezone } from './client-timezone';
 
 // =============================================================================
 // Fase 6 — el hueco "Un hook de aprovisionamiento al activar" de "Cadena
@@ -233,7 +234,7 @@ export async function ensureLeadQualificationProfile(
  *
  * Es el único ensure* de este archivo que nace activo, y es a propósito.
  * Los demás crean una fila vacía que el cliente rellena; aquí la fila ya
- * tiene una cadencia útil (9/13/18h, hora de España) y encenderla es el
+ * tiene una cadencia útil (9/13/18h, en la hora del negocio) y encenderla es el
  * valor entero: hasta el 22/09/2026 `enabled` nacía en false y había que
  * descubrir la pantalla y activarlo a mano, así que en producción NINGÚN
  * cliente tenía resumen y el correo que cuenta las conversaciones
@@ -259,6 +260,8 @@ export async function ensureConversationDigestSchedule(
   });
   if (existing) return { created: false, id: existing.id };
 
+  const timezone = await resolveClientTimezone(prisma, params);
+
   try {
     const row = await prisma.conversationDigestSchedule.create({
       data: {
@@ -267,6 +270,7 @@ export async function ensureConversationDigestSchedule(
         tenantId: params.tenantId,
         enabled: true,
         preset: 'morning_noon_evening',
+        timezone,
       },
     });
     return { created: true, id: row.id };

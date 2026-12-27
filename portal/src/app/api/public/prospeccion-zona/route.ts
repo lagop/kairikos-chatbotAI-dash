@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { isGooglePlacesConfigured } from '@/lib/google-places';
-import { hashIp } from '@/lib/public-draft-request';
+import { hashIp } from '@/lib/ip-hash';
 import { fotoDeZona, PROVINCIAS } from '@/lib/prospeccion-zona';
 import { PUBLIC_SECTORS } from '@/lib/public-draft-request';
 import { logError } from '@/lib/observability';

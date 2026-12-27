@@ -11,6 +11,9 @@ import { resolveClientFromSession } from '@/lib/portal-session';
 import { MOCK_CLIENT, DEV_MOCK_CLIENT_BY_EMAIL } from '@/lib/portal-data';
 import { findRentalForOwner } from '@/lib/villas/rental';
 import { findSiteForOwner } from '@/lib/cartera/site';
+import { SkipLink } from '@/components/portal/SkipLink';
+import { hasBookingsSection, loadPortalNavProducts } from '@/lib/portal-nav-access';
+import type { PortalNavOptions, PortalNavProduct } from '@/lib/portal-nav';
 
 export const dynamic = 'force-dynamic';
 
@@ -43,10 +46,13 @@ export default async function PortalLayout({ children }: { children: ReactNode }
   // La entrada «Reservas de villas» del menú solo sale a quien tiene la
   // contratación (ver portal-nav.ts). Se decide aquí porque el layout es el
   // único sitio que pinta los tres menús.
-  let villasClientId: string | null = null;
+  let navClientId: string | null = null;
   let showVillas = false;
   // «Cartera», con la misma regla: la entrada sigue en el plazo de baja.
   let showCartera = false;
+  let showCitas = false;
+  // null = no se sabe, y entonces el menú sale entero (ver portal-nav.ts).
+  let navProducts: PortalNavProduct[] | null = null;
 
   try {
     const session = await getSession();
@@ -68,7 +74,7 @@ export default async function PortalLayout({ children }: { children: ReactNode }
             select: { companyName: true },
           });
           businessName = client?.companyName ?? undefined;
-          villasClientId = resolved.clientId;
+          navClientId = resolved.clientId;
         } else {
           const mock = DEV_MOCK_CLIENT_BY_EMAIL.get(resolved.email.toLowerCase()) ?? MOCK_CLIENT;
           businessName = mock.companyName ?? undefined;
@@ -79,30 +85,43 @@ export default async function PortalLayout({ children }: { children: ReactNode }
     console.error('[portal] layout session lookup crashed:', err);
   }
 
-  // En su propio try: si esta lectura falla, el menú sale sin la entrada y el
+  // Aparte de lo de arriba: si una lectura falla, el menú sale sin esa entrada y el
   // resto de la cabecera (correo, nombre del negocio) no se pierde con ella.
   // La regla es la misma del panel —findRentalForOwner—, así que la entrada
   // sigue durante el plazo de gracia de una baja, que es cuando el dueño
   // tiene que poder entrar a descargar sus datos, y desaparece al cerrarse.
-  if (villasClientId) {
-    try {
-      showVillas = (await findRentalForOwner(prisma, villasClientId)) !== null;
-    } catch (err) {
-      console.error('[portal] layout villas lookup crashed:', err);
+  if (navClientId) {
+    const clientId = navClientId;
+    // A la vez y cada una por su cuenta: esto corre en todas las páginas, y que
+    // falle una no puede llevarse las demás.
+    const [villas, cartera, citas, products] = await Promise.allSettled([
+      findRentalForOwner(prisma, clientId),
+      findSiteForOwner(prisma, clientId),
+      hasBookingsSection(prisma, clientId),
+      loadPortalNavProducts(prisma, clientId),
+    ]);
+    for (const [name, result] of Object.entries({ villas, cartera, citas, products })) {
+      if (result.status === 'rejected') console.error(`[portal] layout ${name} lookup crashed:`, result.reason);
     }
-    try {
-      showCartera = (await findSiteForOwner(prisma, villasClientId)) !== null;
-    } catch (err) {
-      console.error('[portal] layout cartera lookup crashed:', err);
-    }
+    showVillas = villas.status === 'fulfilled' && villas.value !== null;
+    showCartera = cartera.status === 'fulfilled' && cartera.value !== null;
+    navProducts = products.status === 'fulfilled' ? products.value : null;
+    // La pantalla de citas pide el chatbot contratado; sin él, la entrada
+    // llevaría a un aviso.
+    showCitas = citas.status === 'fulfilled' && citas.value && (navProducts?.includes('chatbot') ?? true);
   }
+
+  const nav: PortalNavOptions = { villas: showVillas, cartera: showCartera, citas: showCitas, products: navProducts };
 
   return (
     <div className="flex min-h-screen flex-col">
-      <PortalHeader email={email} businessName={businessName} showVillas={showVillas} showCartera={showCartera} />
+      <SkipLink />
+      <PortalHeader email={email} businessName={businessName} nav={nav} />
       <div className="mx-auto flex w-full max-w-page flex-1">
-        <PortalSidebarMount showVillas={showVillas} showCartera={showCartera} />
-        <main id="contenido" className="w-full flex-1 px-4 py-6 sm:px-6 sm:py-8">
+        <PortalSidebarMount nav={nav} />
+        {/* min-w-0: un hijo flex no baja de lo que mide su contenido, y una línea
+            larga (el código del chat, en Canales) ensanchaba la página entera. */}
+        <main id="contenido" tabIndex={-1} className="w-full min-w-0 focus:outline-none flex-1 px-4 py-6 sm:px-6 sm:py-8">
           {children}
         </main>
       </div>

@@ -8,6 +8,7 @@ import {
 } from './operator-notify';
 import { getOperatorAlertRecipients } from './operator-alert-settings';
 import { logError } from './observability';
+import { portalBaseUrl } from './portal-base-url';
 
 // =============================================================================
 // WP-XX — tell an operator when an alta has stalled.
@@ -77,7 +78,7 @@ export async function notifyStuckOnboardings(
         // long it is allowed to sit there before anyone calls it late.
         milestone: `${row.status} (umbral ${stuckThresholdDays(row.status) ?? '—'}d)`,
         hoursSince,
-        portalUrl: `${opts.portalBaseUrl ?? process.env.NEXT_PUBLIC_PORTAL_URL ?? ''}/admin/portal/recall`,
+        portalUrl: `${opts.portalBaseUrl ?? portalBaseUrl()}/admin/portal/recall`,
       });
 
       const sent = await sendOperatorNotification({

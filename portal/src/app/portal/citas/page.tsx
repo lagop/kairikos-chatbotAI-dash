@@ -22,11 +22,10 @@ export const metadata: Metadata = {
 // De TODOS los chatbots del cliente: una solicitud pendiente es una persona
 // esperando, y repartirlas por chatbot escondería las del otro negocio.
 //
-// A propósito NO está en el menú (portal-nav.ts): la entrada saldría a todos
-// los clientes de chatbot, también a los que no tienen agenda (y a la cuenta
-// que usa el revisor de Meta). Se llega desde el correo de cada solicitud y
-// desde el paso 12. Una entrada condicional, como la de villas, es un paso
-// siguiente.
+// En el menú solo sale a quien tiene la agenda encendida o alguna cita apuntada
+// (26/12/2026, hasBookingsSection): los demás clientes de chatbot, y la cuenta
+// que usa el revisor de Meta, no la ven. También se llega desde el correo de
+// cada solicitud y desde el paso 12.
 // =============================================================================
 
 const HEADING = {

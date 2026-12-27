@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { NETWORK_ERROR_TEXT } from '@/lib/error-text';
 
 // =============================================================================
 // "Sistema IA de captación" — the client's own qualification profile: what
@@ -76,8 +77,8 @@ export function LeadsQualificationCard({
       }
       setSaved(true);
       router.refresh();
-    } catch (err) {
-      setError(`Error de red: ${err instanceof Error ? err.message : 'desconocido'}`);
+    } catch {
+      setError(NETWORK_ERROR_TEXT);
     } finally {
       setSaving(false);
     }

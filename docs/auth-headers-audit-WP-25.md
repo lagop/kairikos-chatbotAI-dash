@@ -67,7 +67,7 @@ read any client-controlled header for the trust decision itself.
 | `n8n-execution/route.ts` | `PORTAL_API_KEY` | Write `N8nExecution` rows — the flow-health dashboard's data source. |
 | `notify-operator/route.ts` | `PORTAL_API_KEY` | Trigger an operator notification email for any client. |
 | `review-overdue/fire/route.ts`, `review-overdue/scan/route.ts` | `PORTAL_API_KEY` | Fire/scan the reviews-overdue automation. |
-| `rotate-secret/route.ts` | `PORTAL_API_KEY` | **Highest-value target of the twelve** — rotates a secret. Same key as everything else in this list, so a `PORTAL_API_KEY` leak already implies this regardless. |
+| ~~`rotate-secret/route.ts`~~ | — | Deleted on 2026-12-26: nothing called it, and it recorded a rotation without rotating anything. |
 | `wizard-abandoned/fire/route.ts`, `wizard-abandoned/scan/route.ts` | `PORTAL_API_KEY` | Fire/scan the wizard-abandoned automation. |
 
 Twelve of thirteen routes share one secret (`PORTAL_API_KEY`). That's a

@@ -6,6 +6,7 @@ import { PageHeading } from '@/components/portal/PageHeading';
 import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { getSession } from '@/lib/session';
 import type { QuoterEstimate } from '@/lib/premium-quoter-engine';
+import { adminLoginPathFor } from '@/lib/login-return';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,7 +30,7 @@ const EUROS = new Intl.NumberFormat('es-ES', { maximumFractionDigits: 0, useGrou
 export default async function AdminPremiumQuotesPage() {
   const session = await getSession();
   if (!session.isOperator) {
-    redirect('/portal/login?next=/admin/portal/presupuestos-premium');
+    redirect(adminLoginPathFor('/admin/portal/presupuestos-premium'));
   }
 
   const rows = isDatabaseConfigured

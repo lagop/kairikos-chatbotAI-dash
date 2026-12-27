@@ -4,6 +4,7 @@ import { redirect } from 'next/navigation';
 import { PageHeading } from '@/components/portal/PageHeading';
 import { RecoveryImportCard } from '@/components/admin/RecoveryImportCard';
 import { getSession } from '@/lib/session';
+import { adminLoginPathFor } from '@/lib/login-return';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -26,7 +27,7 @@ export const metadata: Metadata = {
 
 export default async function RecallDiagnosticPage() {
   const session = await getSession();
-  if (!session.isOperator) redirect('/portal/login?next=/admin/portal/recall/diagnostico');
+  if (!session.isOperator) redirect(adminLoginPathFor('/admin/portal/recall/diagnostico'));
 
   return (
     <div className="space-y-6">

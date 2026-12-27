@@ -15,12 +15,14 @@ import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { authenticateAdminRequest } from '@/lib/operator-session';
 import { sendSetupPassword } from '@/lib/auth-email';
 import { mintSetupPasswordToken } from '@/lib/admin-client-onboarding';
+import { portalBaseUrl } from '@/lib/portal-base-url';
+import { clientAccessAuditData } from '@/lib/client-access-audit';
 
 const SendSetupEmailSchema = z.object({
   email: z.string().email(),
 });
 
-const PORTAL_BASE_URL = process.env.NEXT_PUBLIC_PORTAL_URL ?? 'http://localhost:3001';
+const PORTAL_BASE_URL = portalBaseUrl('http://localhost:3001');
 
 export async function POST(req: NextRequest, props: { params: Promise<{ id: string }> }) {
   const params = await props.params;
@@ -70,6 +72,9 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
     return NextResponse.json({ error: 'password_already_set' }, { status: 409 });
   }
 
+  await prisma.operatorAction.create({
+    data: clientAccessAuditData({ clientId, operatorId: auth.operatorId, action: 'setup_email', loginEmail: normalizedEmail }),
+  });
   const token = await mintSetupPasswordToken(prisma, normalizedEmail);
   const setupUrl = `${PORTAL_BASE_URL}/portal/setup-password?email=${encodeURIComponent(normalizedEmail)}&token=${encodeURIComponent(token)}`;
 

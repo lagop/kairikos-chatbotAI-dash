@@ -1,7 +1,6 @@
-import { NextResponse, type NextRequest } from 'next/server';
-import { prisma, isDatabaseConfigured } from '@/lib/prisma';
+import { prisma } from '@/lib/prisma';
 import { purgeExpiredPlacesContent } from '@/lib/places-retention';
-import { isAuthorizedCronRequest } from '@/lib/cron-auth';
+import { cronRoute } from '@/lib/cron-route';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -16,13 +15,7 @@ export const maxDuration = 60;
  * llama cada 5 minutos; lo ya purgado no vuelve a entrar, así que llamarla
  * de más no hace nada. Añadida a scripts/scheduler.sh en el mismo commit.
  */
-export async function GET(req: NextRequest) {
-  if (!isAuthorizedCronRequest(req)) {
-    return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
-  }
-  if (!isDatabaseConfigured) {
-    return NextResponse.json({ error: 'service_unavailable' }, { status: 503 });
-  }
+export const GET = cronRoute('places-retention', async () => {
   const result = await purgeExpiredPlacesContent(prisma);
-  return NextResponse.json(result);
-}
+  return result;
+});

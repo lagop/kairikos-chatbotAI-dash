@@ -1,5 +1,6 @@
 import 'server-only';
 import { notifyFromAddress } from './email-sender';
+import { portalBaseUrl } from './portal-base-url';
 
 // =============================================================================
 // Leads Fase 6 — email notification to the client when a NEW lead is
@@ -17,7 +18,7 @@ import { notifyFromAddress } from './email-sender';
 // =============================================================================
 
 const FROM_ADDRESS = notifyFromAddress();
-const PORTAL_BASE_URL = process.env.NEXT_PUBLIC_PORTAL_URL ?? 'https://portal.kairikos.com';
+const PORTAL_BASE_URL = portalBaseUrl();
 const PORTAL_LEADS_URL = `${PORTAL_BASE_URL}/portal/leads`;
 
 const PRIVACY_NOTE = 'Por privacidad, este correo no incluye datos de la persona ni lo que ha escrito.';

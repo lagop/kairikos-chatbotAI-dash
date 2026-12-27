@@ -1,11 +1,15 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
-import type { Prisma } from '@prisma/client';
 import { isDatabaseConfigured, prisma } from '@/lib/prisma';
 import { authenticateAdminRequest } from '@/lib/operator-session';
+import { requireTotpStepUp } from '@/lib/operator-totp-stepup';
 import { getStripe, isStripeConfigured } from '@/lib/stripe';
-import { ensureCustomerForTenant, createOneTimeInvoice, syncInvoiceFromStripe, toDate } from '@/lib/stripe-billing';
-import { annualPriceCents } from '@/lib/annual-billing';
+import {
+  ensureCustomerForClient,
+  createOneTimeInvoice,
+  syncInvoiceFromStripe,
+  syncSubscriptionFromStripe,
+} from '@/lib/stripe-billing';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -60,12 +64,17 @@ const BodySchema = z.object({
  *     (one-time-purchase product)
  *   400 { error: 'invalid_body', details }
  *   401 { error: 'unauthorized' }
+ *   403 { error: 'totp_step_up_required' }
  *   404 { error: 'client_product_not_found' | 'product_price_id_missing' | 'product_setup_price_id_missing' }
  *   503 { error: 'service_unavailable' }
  */
 export async function POST(req: NextRequest) {
   const auth = await authenticateAdminRequest(req);
   if (!auth.ok) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  // Crea un cobro a un cliente: segundo factor reciente, como el resto de
+  // rutas que mueven dinero.
+  const stepUp = await requireTotpStepUp(req);
+  if (!stepUp.ok) return NextResponse.json({ error: stepUp.error }, { status: stepUp.status });
   if (!isDatabaseConfigured) {
     return NextResponse.json({ error: 'service_unavailable', detail: 'database_not_configured' }, { status: 503 });
   }
@@ -111,7 +120,25 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'client_product_not_found', detail: 'client_has_no_tenant' }, { status: 404 });
   }
 
-  const customerId = await ensureCustomerForTenant(cp.client.tenantId);
+  // Auditoría del 26/12/2026 — sin esto, dos clics creaban dos suscripciones (o
+  // dos facturas) y al cliente se le cobraba dos veces.
+  const [liveSubscription, liveInvoice] = await Promise.all([
+    prisma.subscription.findUnique({ where: { clientProductId: cp.id }, select: { stripeId: true, status: true } }),
+    isOneTimeOnly
+      ? prisma.invoice.findFirst({
+          where: { clientProductId: cp.id, status: { in: ['draft', 'open', 'paid'] } },
+          select: { id: true },
+        })
+      : null,
+  ]);
+  if (liveSubscription && !['canceled', 'incomplete_expired'].includes(liveSubscription.status)) {
+    return NextResponse.json({ error: 'already_billed', detail: 'subscription_exists' }, { status: 409 });
+  }
+  if (liveInvoice) {
+    return NextResponse.json({ error: 'already_billed', detail: 'invoice_exists' }, { status: 409 });
+  }
+
+  const customerId = await ensureCustomerForClient(cp.client.id);
   if (!customerId) {
     return NextResponse.json({ error: 'service_unavailable', detail: 'stripe_customer_create_failed' }, { status: 503 });
   }
@@ -131,6 +158,7 @@ export async function POST(req: NextRequest) {
       stripeCustomerId: customerId,
       stripeSetupPriceId: cp.product.stripeSetupPriceId!,
       metadata,
+      idempotencyKey: `kairikos_operator_invoice:${cp.id}`,
     });
     // Persist synchronously so the operator UI gets an immediate id,
     // same reasoning as the subscription path below — syncInvoiceFromStripe
@@ -174,36 +202,22 @@ export async function POST(req: NextRequest) {
     payment_settings: { save_default_payment_method: 'on_subscription' },
     expand: ['latest_invoice.payment_intent'],
     metadata,
+  }, {
+    // Los dos clics simultáneos pasan la comprobación de arriba; con la misma
+    // clave Stripe devuelve la misma suscripción.
+    idempotencyKey: `kairikos_operator_subscription:${cp.id}:${annual ? 'year' : 'month'}:${liveSubscription?.stripeId ?? 'first'}`,
   });
 
   // Write the Subscription row synchronously so the operator UI gets
   // an immediate id. The webhook will upsert the same row when the
   // subscription state changes; the UNIQUE stripe_id constraint
   // guarantees the webhook is a no-op on this row's existence.
-  const created = await prisma.subscription.upsert({
+  // Por el mismo camino que el webhook: así una contratación recontratada
+  // reutiliza su fila en vez de chocar con el índice único.
+  await syncSubscriptionFromStripe(subscription);
+  const created = await prisma.subscription.findUniqueOrThrow({
     where: { stripeId: subscription.id },
-    create: {
-      tenantId: cp.client.tenantId,
-      clientId: cp.client.id,
-      clientProductId: cp.id,
-      stripeId: subscription.id,
-      stripeCustomerId: customerId,
-      stripePriceId: priceId,
-      status: subscription.status,
-      // WP-19 — a fresh 'incomplete' subscription hasn't billed a
-      // period yet, so Stripe leaves current_period_start/end
-      // unpopulated. `?? 0` used to turn that into `new Date(0)`
-      // (1970-01-01) written as a real billing date; toDate() (already
-      // used everywhere else in stripe-billing.ts) returns null instead.
-      currentPeriodStart: toDate((subscription as unknown as { current_period_start?: number }).current_period_start),
-      currentPeriodEnd: toDate((subscription as unknown as { current_period_end?: number }).current_period_end),
-      cancelAtPeriodEnd: Boolean(subscription.cancel_at_period_end),
-      amountCents: annual ? annualPriceCents(cp.product.priceCents) : cp.product.priceCents,
-      billingInterval: annual ? 'year' : 'month',
-      currency: cp.product.currency,
-      metadata: subscription.metadata as Prisma.InputJsonValue,
-    },
-    update: {},
+    select: { id: true, status: true },
   });
 
   return NextResponse.json(

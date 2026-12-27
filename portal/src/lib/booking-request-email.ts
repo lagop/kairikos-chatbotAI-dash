@@ -1,5 +1,6 @@
 import 'server-only';
 import { notifyFromAddress } from './email-sender';
+import { portalBaseUrl } from './portal-base-url';
 
 // =============================================================================
 // Citas, fase A (04/12/2026) — aviso al negocio de que el chatbot ha apuntado
@@ -34,7 +35,7 @@ import { notifyFromAddress } from './email-sender';
 // =============================================================================
 
 const FROM_ADDRESS = notifyFromAddress();
-const PORTAL_BASE_URL = (process.env.NEXT_PUBLIC_PORTAL_URL || 'https://portal.kairikos.cloud').replace(/\/$/, '');
+const PORTAL_BASE_URL = portalBaseUrl();
 
 const CHANNEL_LABEL: Record<string, string> = {
   web: 'el chat de tu web',

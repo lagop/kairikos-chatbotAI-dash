@@ -6,6 +6,7 @@ import { requireTotpStepUp } from '@/lib/operator-totp-stepup';
 import { getMetaCredentialStatus, saveMetaCredential } from '@/lib/meta-credentials';
 import { graphUrl } from '@/lib/meta-business';
 import { logError } from '@/lib/observability';
+import { fetchApi } from '@/lib/outbound-fetch';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -52,7 +53,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const params = new URLSearchParams({ client_id: appId, client_secret: appSecret, grant_type: 'client_credentials' });
-    const res = await fetch(`${graphUrl('/oauth/access_token')}?${params.toString()}`);
+    const res = await fetchApi(`${graphUrl('/oauth/access_token')}?${params.toString()}`);
     if (!res.ok) return NextResponse.json({ error: 'invalid_meta_credentials' }, { status: 400 });
   } catch {
     return NextResponse.json({ error: 'invalid_meta_credentials' }, { status: 400 });

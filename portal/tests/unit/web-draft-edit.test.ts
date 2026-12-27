@@ -105,9 +105,9 @@ describe('regenerar desde el portal', () => {
   });
 
   const call = async () => {
-    const { GET } = await import('@/app/api/admin/portal/prospecting/web-draft/[leadId]/route');
-    const req = new Request(`http://x/api/admin/portal/prospecting/web-draft/${LEAD}?regenerar=1`) as never;
-    return GET(req, { params: Promise.resolve({ leadId: LEAD }) });
+    const { POST } = await import('@/app/api/admin/portal/prospecting/web-draft/[leadId]/route');
+    const req = new Request(`http://x/api/admin/portal/prospecting/web-draft/${LEAD}`, { method: 'POST' }) as never;
+    return POST(req, { params: Promise.resolve({ leadId: LEAD }) });
   };
   const baseLead = { id: LEAD, clientId: 'c', tenantId: null, contactName: 'Peluquería', contactPhone: null, summary: null, primaryType: 'hair_salon', searchCategory: null, searchLocation: null, externalPlaceId: null, competitorSnapshot: null };
 
@@ -117,6 +117,16 @@ describe('regenerar desde el portal', () => {
     expect(mockState.transaction).toHaveBeenCalledOnce();
     const data = mockState.versionCreate.mock.calls[0][0].data;
     expect(data).toMatchObject({ draftId: 'd-1', accion: 'regenerado', actorId: 'op-1', copy: { headline: 'Retocado' }, themeKey: 'beauty-3' });
+  });
+
+  // 26/12/2026 — un enlace en un correo o una pestaña restaurada gastaban y pisaban.
+  it('abrir la dirección antigua con ?regenerar=1 ya no regenera nada', async () => {
+    mockState.lead = { ...baseLead, webDraft: { id: 'd-1', copy: COPY, content: null, templateId: null, themeKey: 'beauty-3', shareToken: 'tok', generatedAt: new Date() } };
+    const { GET } = await import('@/app/api/admin/portal/prospecting/web-draft/[leadId]/route');
+    const res = await GET(new Request(`http://x/api/admin/portal/prospecting/web-draft/${LEAD}?regenerar=1`) as never, { params: Promise.resolve({ leadId: LEAD }) });
+    expect(res.status).toBe(200);
+    expect(mockState.upsert).not.toHaveBeenCalled();
+    expect(mockState.versionCreate).not.toHaveBeenCalled();
   });
 
   it('la primera vez no hay nada que guardar', async () => {
@@ -135,28 +145,28 @@ describe('regenerar como la primera vez (29/10/2026)', () => {
   });
   const lead = { id: LEAD, clientId: 'c', tenantId: null, contactName: 'Fontanería', contactPhone: null, summary: null, primaryType: 'plumber', searchCategory: null, searchLocation: 'Telde', externalPlaceId: null, competitorSnapshot: null };
 
-  it('al terminar, a la dirección sin ?regenerar=1 (relativa): recargar no vuelve a generar', async () => {
+  it('al terminar, a la misma dirección por GET (relativa): recargar no vuelve a generar', async () => {
     mockState.lead = { ...lead, webDraft: null };
-    const { GET } = await import('@/app/api/admin/portal/prospecting/web-draft/[leadId]/route');
-    const res = await GET(new Request(`http://0.0.0.0:3000/api/admin/portal/prospecting/web-draft/${LEAD}?regenerar=1&x=1`) as never, { params: Promise.resolve({ leadId: LEAD }) });
+    const { POST } = await import('@/app/api/admin/portal/prospecting/web-draft/[leadId]/route');
+    const res = await POST(new Request(`http://0.0.0.0:3000/api/admin/portal/prospecting/web-draft/${LEAD}`, { method: 'POST' }) as never, { params: Promise.resolve({ leadId: LEAD }) });
     expect(res.status).toBe(303);
-    expect(res.headers.get('location')).toBe(`/api/admin/portal/prospecting/web-draft/${LEAD}?x=1`);
+    expect(res.headers.get('location')).toBe(`/api/admin/portal/prospecting/web-draft/${LEAD}`);
   });
 
   it('el diseño se elige sin contar el borrador que se sustituye', async () => {
     mockState.lead = { ...lead, webDraft: null };
     const { designForDraft } = await import('@/lib/web-draft-design');
     vi.mocked(designForDraft).mockClear();
-    const { GET } = await import('@/app/api/admin/portal/prospecting/web-draft/[leadId]/route');
-    await GET(new Request(`http://x/api/admin/portal/prospecting/web-draft/${LEAD}?regenerar=1`) as never, { params: Promise.resolve({ leadId: LEAD }) });
+    const { POST } = await import('@/app/api/admin/portal/prospecting/web-draft/[leadId]/route');
+    await POST(new Request(`http://x/api/admin/portal/prospecting/web-draft/${LEAD}`, { method: 'POST' }) as never, { params: Promise.resolve({ leadId: LEAD }) });
     expect(vi.mocked(designForDraft).mock.calls[0][1]).toMatchObject({ leadId: LEAD });
   });
 
   it('si no se pudo guardar, enseña el que acaba de generar en vez de redirigir (y generar otro)', async () => {
     mockState.lead = { ...lead, webDraft: null };
     mockState.upsert.mockRejectedValue(new Error('db'));
-    const { GET } = await import('@/app/api/admin/portal/prospecting/web-draft/[leadId]/route');
-    const res = await GET(new Request(`http://x/api/admin/portal/prospecting/web-draft/${LEAD}?regenerar=1`) as never, { params: Promise.resolve({ leadId: LEAD }) });
+    const { POST } = await import('@/app/api/admin/portal/prospecting/web-draft/[leadId]/route');
+    const res = await POST(new Request(`http://x/api/admin/portal/prospecting/web-draft/${LEAD}`, { method: 'POST' }) as never, { params: Promise.resolve({ leadId: LEAD }) });
     expect(res.status).toBe(200);
   });
 });

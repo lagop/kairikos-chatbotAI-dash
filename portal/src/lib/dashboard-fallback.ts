@@ -51,6 +51,7 @@
 import 'server-only';
 import type { ClientProfile } from '@/types/portal';
 import { logError } from './observability';
+import { fetchApi } from './outbound-fetch';
 
 function hostOf(url: string): string {
   try {
@@ -115,7 +116,7 @@ export async function loadClientProfileViaPortalApi(): Promise<ClientProfile | n
     cookieHeader = '';
   }
   try {
-    const res = await fetch(`${apiOriginFrom(base)}/api/portal/me`, {
+    const res = await fetchApi(`${apiOriginFrom(base)}/api/portal/me`, {
       headers: cookieHeader ? { cookie: cookieHeader } : undefined,
       cache: 'no-store',
     });

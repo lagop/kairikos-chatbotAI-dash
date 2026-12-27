@@ -100,7 +100,7 @@ describe('/admin/portal/settings/billing — the catalogue query', () => {
   it('still refuses a non-operator, before reading anything', async () => {
     mockState.getSession.mockResolvedValue({ isOperator: false });
     await expect(render()).rejects.toThrow('NEXT_REDIRECT');
-    expect(mockState.redirect).toHaveBeenCalledWith('/portal/login?next=/admin/portal/settings/billing');
+    expect(mockState.redirect).toHaveBeenCalledWith('/admin/login?next=%2Fadmin%2Fportal%2Fsettings%2Fbilling');
     expect(mockState.productFindMany).not.toHaveBeenCalled();
   });
 });

@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { errorText, NETWORK_ERROR_TEXT } from '@/lib/error-text';
 
 // =============================================================================
 // WP-22c — per-review "generar borrador con IA → editar → aprobar y
@@ -29,12 +30,12 @@ export function ReviewReplyControls({ reviewId, initialDraft }: ReviewReplyContr
       const res = await fetch(`/api/portal/google-business/reviews/${reviewId}/draft`, { method: 'POST' });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        setMessage({ kind: 'error', text: `No se pudo generar el borrador. ${data?.detail ?? data?.error ?? res.statusText}` });
+        setMessage({ kind: 'error', text: `No se pudo generar el borrador. ${errorText(data?.error)}` });
         return;
       }
       setText(data.draft as string);
-    } catch (err) {
-      setMessage({ kind: 'error', text: `Error de red: ${err instanceof Error ? err.message : 'desconocido'}` });
+    } catch {
+      setMessage({ kind: 'error', text: NETWORK_ERROR_TEXT });
     } finally {
       setBusy(null);
     }
@@ -55,14 +56,14 @@ export function ReviewReplyControls({ reviewId, initialDraft }: ReviewReplyContr
         if (data?.error === 'needs_reconnect') {
           setMessage({ kind: 'error', text: 'Tu conexión con Google necesita reconectarse antes de poder publicar. Ve arriba y pulsa "Reconectar con Google".' });
         } else {
-          setMessage({ kind: 'error', text: `No se pudo publicar la respuesta. ${data?.detail ?? data?.error ?? res.statusText}` });
+          setMessage({ kind: 'error', text: `No se pudo publicar la respuesta. ${errorText(data?.error)}` });
         }
         return;
       }
       setMessage({ kind: 'success', text: 'Respuesta publicada en Google.' });
       router.refresh();
-    } catch (err) {
-      setMessage({ kind: 'error', text: `Error de red: ${err instanceof Error ? err.message : 'desconocido'}` });
+    } catch {
+      setMessage({ kind: 'error', text: NETWORK_ERROR_TEXT });
     } finally {
       setBusy(null);
     }
@@ -95,7 +96,8 @@ export function ReviewReplyControls({ reviewId, initialDraft }: ReviewReplyContr
             className="input min-h-[90px] w-full"
             value={text}
             onChange={(e) => setText(e.target.value)}
-            data-testid="review-reply-draft-text"
+            aria-label="Tu respuesta a la reseña"
+                data-testid="review-reply-draft-text"
           />
           <div className="flex flex-wrap gap-2">
             <button

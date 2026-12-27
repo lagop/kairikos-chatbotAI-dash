@@ -5,6 +5,7 @@ import { getValidAccessToken } from './google-business';
 import { autoReplyToUnansweredReviews } from './review-reply';
 import { logError } from './observability';
 import { sweepNegativeReviewAlerts } from './review-alerts';
+import { fetchApi } from './outbound-fetch';
 
 // =============================================================================
 // WP-22a — pulls reviews for a connected Google Business Profile location
@@ -104,7 +105,7 @@ export async function syncReviewsForConnection(
     do {
       const url = new URL(reviewsUrl(parent));
       if (pageToken) url.searchParams.set('pageToken', pageToken);
-      const res = await fetch(url.toString(), { headers: { authorization: `Bearer ${accessToken}` } });
+      const res = await fetchApi(url.toString(), { headers: { authorization: `Bearer ${accessToken}` } });
       if (!res.ok) {
         throw new Error(`reviews.list failed with HTTP ${res.status}`);
       }

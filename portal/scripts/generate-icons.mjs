@@ -129,3 +129,25 @@ for (const [size, name] of [[512, 'icon-512.png'], [192, 'icon-192.png'], [180, 
   writeFileSync(new URL(`../public/icons/${name}`, import.meta.url), drawIcon(size));
   console.log(`public/icons/${name}  ${size}x${size}`);
 }
+
+// 26/12/2026 — /favicon.ico. Los navegadores y los buscadores lo piden sin mirar
+// el HTML, y daba 404. Un ICO es una cabecera, un índice y los PNG detrás: lo
+// admiten todos los navegadores desde Windows Vista.
+const faviconSizes = [16, 32, 48];
+const images = faviconSizes.map(drawIcon);
+const header = Buffer.alloc(6 + 16 * images.length);
+header.writeUInt16LE(1, 2); // tipo: icono
+header.writeUInt16LE(images.length, 4);
+let offset = header.length;
+images.forEach((png, i) => {
+  const at = 6 + 16 * i;
+  header[at] = faviconSizes[i];
+  header[at + 1] = faviconSizes[i];
+  header.writeUInt16LE(1, at + 4); // planos
+  header.writeUInt16LE(32, at + 6); // bits por píxel
+  header.writeUInt32LE(png.length, at + 8);
+  header.writeUInt32LE(offset, at + 12);
+  offset += png.length;
+});
+writeFileSync(new URL('../public/favicon.ico', import.meta.url), Buffer.concat([header, ...images]));
+console.log(`public/favicon.ico  ${faviconSizes.join(', ')}`);

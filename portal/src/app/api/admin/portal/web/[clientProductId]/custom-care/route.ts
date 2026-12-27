@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { authenticateAdminRequest } from '@/lib/operator-session';
+import { requireTotpStepUp } from '@/lib/operator-totp-stepup';
 import { assignSiteToNewContract } from '@/lib/client-site';
 import { createCustomCareOffer, findCustomCareOffer, withdrawCustomCareOffer } from '@/lib/custom-care';
 import { sendCustomCareOfferEmail } from '@/lib/web-quote-email';
@@ -20,9 +21,9 @@ export const runtime = 'nodejs';
  * 11/11/2026 — el mantenimiento a medida de una web que ya existe («solo
  * mantenimiento»; ver lib/custom-care.ts). Ofrecer no cobra ni activa nada:
  * la oferta aparece en la página de la web del cliente y es él quien la
- * activa guardando su tarjeta. Por eso no pide TOTP, igual que guardar un
- * presupuesto: el paso que compromete lo da el cliente, con el precio a la
- * vista. Una oferta nueva sustituye a la pendiente de esa web.
+ * activa guardando su tarjeta. Pide TOTP desde el 26/12/2026 (auditoría
+ * previa al lanzamiento): fija un precio y manda un correo con él a un
+ * cliente. Una oferta nueva sustituye a la pendiente de esa web.
  *
  * 10/11/2026 — al crearla se avisa al cliente por correo, con el enlace a la
  * página de su web. Best-effort: si el correo no sale, la oferta queda igual
@@ -57,6 +58,8 @@ export async function POST(req: NextRequest, props: { params: Promise<{ clientPr
   const params = await props.params;
   const auth = await authenticateAdminRequest(req);
   if (!auth.ok) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  const stepUp = await requireTotpStepUp(req);
+  if (!stepUp.ok) return NextResponse.json({ error: stepUp.error }, { status: stepUp.status });
   if (!isDatabaseConfigured) return NextResponse.json({ error: 'service_unavailable' }, { status: 503 });
 
   const body = OfferSchema.safeParse(await req.json().catch(() => null));
@@ -122,6 +125,8 @@ export async function DELETE(req: NextRequest, props: { params: Promise<{ client
   const params = await props.params;
   const auth = await authenticateAdminRequest(req);
   if (!auth.ok) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  const stepUp = await requireTotpStepUp(req);
+  if (!stepUp.ok) return NextResponse.json({ error: stepUp.error }, { status: stepUp.status });
   if (!isDatabaseConfigured) return NextResponse.json({ error: 'service_unavailable' }, { status: 503 });
 
   const body = WithdrawSchema.safeParse(await req.json().catch(() => null));

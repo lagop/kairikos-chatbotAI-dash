@@ -2,6 +2,7 @@ import 'server-only';
 import { logError } from './observability';
 import { resolveActiveAnthropicCredentials } from './anthropic-credentials';
 import { findReplyRisk } from './review-reply-ai';
+import { fetchAi } from './outbound-fetch';
 
 // =============================================================================
 // Plan de precios del 01/10/2026 — la publicación semanal de la Ficha de
@@ -86,7 +87,7 @@ export async function generateGbpPost(input: GbpPostInput): Promise<GbpPostResul
     .join('\n\n');
 
   try {
-    const res = await fetch(`${baseUrl}/v1/messages`, {
+    const res = await fetchAi(`${baseUrl}/v1/messages`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': ANTHROPIC_VERSION },
       body: JSON.stringify({ model, max_tokens: 500, system, messages: [{ role: 'user', content: user }] }),

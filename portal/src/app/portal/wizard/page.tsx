@@ -8,6 +8,7 @@ import { getProductCatalog } from '@/lib/catalogs';
 import { listContractedInstances } from '@/lib/client-product-access';
 import { withChatbot } from '@/lib/wizard-url';
 import { PageHeading } from '@/components/portal/PageHeading';
+import { portalProductName, productHomeHref } from '@/lib/product-home';
 
 // =============================================================================
 // WP-16 — /portal/wizard is now the product selector: it lists every
@@ -87,7 +88,7 @@ export default async function WizardIndexPage(
   const siteName = new Map(sites.map((site) => [site.id, site.name]));
 
   // Los productos sin asistente todavía siguen saliendo una vez por código:
-  // no hay nada que elegir dentro de "Próximamente".
+  // se configuran en su propia pantalla, y ahí lleva la tarjeta.
   const seenWithoutWizard = new Set<string>();
   const instances = contracted.filter((c) => {
     if (getProductCatalog(c.code).stepKeys.length > 0) return true;
@@ -101,12 +102,12 @@ export default async function WizardIndexPage(
       const catalog = getProductCatalog(product.code);
       const key = product.clientProductId;
       if (catalog.stepKeys.length === 0) {
-        return { key, code: product.code, label: catalog.label, available: false as const };
+        return { key, code: product.code, label: portalProductName(product.code), href: productHomeHref(product.code), available: false as const };
       }
       const isRepeated = repeated.has(product.code);
       const label = isRepeated
-        ? `${catalog.label} — ${(product.clientSiteId && siteName.get(product.clientSiteId)) || 'sin nombre de negocio'}`
-        : catalog.label;
+        ? `${portalProductName(product.code)} — ${(product.clientSiteId && siteName.get(product.clientSiteId)) || 'sin nombre de negocio'}`
+        : portalProductName(product.code);
       const href = withChatbot(`/portal/wizard/${product.code}`, isRepeated ? product.clientProductId : null);
       const savedRows = await readLatestStepsForClient(
         prisma,
@@ -150,10 +151,10 @@ export default async function WizardIndexPage(
               <p className="text-sm text-kairikos-muted">{card.percent}% configurado</p>
             </Link>
           ) : (
-            <div key={card.key} className="card space-y-2 opacity-60">
+            <Link key={card.key} href={card.href} className="card block space-y-2 transition hover:border-kairikos-accent/40">
               <p className="text-lg font-semibold">{card.label}</p>
-              <p className="text-sm text-kairikos-muted">Próximamente</p>
-            </div>
+              <p className="text-sm text-kairikos-muted">Se configura en su propia página</p>
+            </Link>
           ),
         )}
       </div>

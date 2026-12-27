@@ -45,7 +45,7 @@ describe('ensureRecallSubscription', () => {
 
     expect(result).toEqual({ created: true, subscriptionId: 'sub_new' });
     expect(tx.recallSubscription.create).toHaveBeenCalledWith({
-      data: { clientId: 'client_1', clientProductId: 'cp_1', tenantId: 'tenant_1' },
+      data: { clientId: 'client_1', clientProductId: 'cp_1', tenantId: 'tenant_1', timezone: 'Europe/Madrid' },
     });
     expect(tx.recallSubscriptionAudit.create).toHaveBeenCalledWith({
       data: expect.objectContaining({

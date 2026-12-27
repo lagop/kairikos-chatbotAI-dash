@@ -147,10 +147,11 @@ function DraftImageEditor({ draft, clientId }: { draft: SeoContentDraftData; cli
       ) : null}
 
       {editable ? (
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <input
             className="input flex-1 text-sm"
-            placeholder="Buscar otra foto (mejor en inglés: «plumber repair kitchen»)"
+            aria-label="Buscar otra foto"
+                placeholder="Buscar otra foto (mejor en inglés: «plumber repair kitchen»)"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             data-testid="seo-content-draft-image-query"
@@ -242,7 +243,7 @@ function DraftCard({ draft, clientId }: { draft: SeoContentDraftData; clientId: 
   return (
     <li className="rounded-xl border border-kairikos-border p-4" data-testid="seo-content-draft" data-draft-id={draft.id}>
       <div className="mb-2 flex items-start justify-between gap-3">
-        <div>
+        <div className="min-w-0 break-words">
           <p className="text-sm font-semibold">{draft.title ?? 'Sin título todavía'}</p>
           {draft.targetKeyword ? <p className="text-xs text-kairikos-muted">Palabra clave: {draft.targetKeyword}</p> : null}
         </div>
@@ -354,7 +355,7 @@ function DraftCard({ draft, clientId }: { draft: SeoContentDraftData; clientId: 
 
       {draft.status === 'drafted' ? (
         <div className="space-y-2">
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <button
               type="button"
               className="btn-primary"
@@ -378,6 +379,7 @@ function DraftCard({ draft, clientId }: { draft: SeoContentDraftData; clientId: 
             <div className="space-y-2">
               <textarea
                 className="input"
+                aria-label="Por qué se rechaza este borrador"
                 placeholder="¿Por qué se rechaza este borrador?"
                 value={rejectionReason}
                 onChange={(e) => setRejectionReason(e.target.value)}

@@ -6,15 +6,18 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { authenticateAdminRequest } from '@/lib/operator-session';
+import { requireTotpStepUp } from '@/lib/operator-totp-stepup';
 import { sendEmail, buildResetAdminEmailHtml } from '@/lib/auth-email';
+import { clientAccessAuditData } from '@/lib/client-access-audit';
 import * as crypto from 'node:crypto';
+import { portalBaseUrl } from '@/lib/portal-base-url';
 
 const TriggerResetSchema = z.object({
   email: z.string().email(),
 });
 
 const TOKEN_EXPIRY_HOURS = 2;
-const PORTAL_BASE_URL = process.env.NEXT_PUBLIC_PORTAL_URL ?? 'http://localhost:3001';
+const PORTAL_BASE_URL = portalBaseUrl('http://localhost:3001');
 
 function generateToken(): { raw: string; hash: string } {
   const raw = crypto.randomBytes(32).toString('hex');
@@ -57,6 +60,8 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   if (!auth.ok) {
     return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   }
+  const stepUp = await requireTotpStepUp(req);
+  if (!stepUp.ok) return NextResponse.json({ error: stepUp.error }, { status: stepUp.status });
 
   const clientId = params.id;
 
@@ -104,9 +109,16 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   const { raw, hash } = generateToken();
   const expiresAt = new Date(Date.now() + TOKEN_EXPIRY_HOURS * 60 * 60 * 1000);
 
-  await prisma.passwordResetToken.create({
-    data: { email: normalizedEmail, tokenHash: hash, expiresAt },
-  });
+  // Antes del envío: si el correo sale y la auditoría falla después, no quedaría
+  // rastro justo de lo que importa.
+  await prisma.$transaction([
+    prisma.passwordResetToken.create({
+      data: { email: normalizedEmail, tokenHash: hash, expiresAt },
+    }),
+    prisma.operatorAction.create({
+      data: clientAccessAuditData({ clientId, operatorId: auth.operatorId, action: 'password_reset_email', loginEmail: normalizedEmail }),
+    }),
+  ]);
 
   const resetUrl = `${PORTAL_BASE_URL}/portal/reset-password?token=${raw}&email=${encodeURIComponent(normalizedEmail)}`;
 

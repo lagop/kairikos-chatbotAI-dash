@@ -22,7 +22,7 @@ export const dynamic = 'force-dynamic';
 // =============================================================================
 
 export const metadata: Metadata = {
-  title: 'Presupuestador · Kairikos Web Premium',
+  title: { absolute: 'Presupuestador · Kairikos Web Premium' },
   description: 'Elige tu sector, responde unas preguntas y ve tu presupuesto en tiempo real, con el desglose de cada pieza.',
   alternates: { canonical: 'https://kairikos.com/web-premium/' },
   robots: { index: false, follow: false },

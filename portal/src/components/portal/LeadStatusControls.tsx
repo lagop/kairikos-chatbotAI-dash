@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { errorText, NETWORK_ERROR_TEXT } from '@/lib/error-text';
 
 // =============================================================================
 // Leads Fase 4 — per-lead status transition buttons (nuevo -> contactado
@@ -49,12 +50,12 @@ export function LeadStatusControls({ leadId, status, source, optedOut }: LeadSta
       });
       if (!res.ok) {
         const data = await res.json().catch(() => null);
-        setError(`No se pudo actualizar el lead. ${data?.detail ?? data?.error ?? res.statusText}`);
+        setError(`No se pudo actualizar el lead. ${errorText(data?.error)}`);
         return;
       }
       router.refresh();
-    } catch (err) {
-      setError(`Error de red: ${err instanceof Error ? err.message : 'desconocido'}`);
+    } catch {
+      setError(NETWORK_ERROR_TEXT);
     } finally {
       setBusy(null);
     }
@@ -68,12 +69,12 @@ export function LeadStatusControls({ leadId, status, source, optedOut }: LeadSta
       const res = await fetch(`/api/portal/leads/${leadId}/opt-out`, { method: 'POST' });
       if (!res.ok) {
         const data = await res.json().catch(() => null);
-        setError(`No se pudo registrar. ${data?.detail ?? data?.error ?? res.statusText}`);
+        setError(`No se pudo registrar. ${errorText(data?.error)}`);
         return;
       }
       router.refresh();
-    } catch (err) {
-      setError(`Error de red: ${err instanceof Error ? err.message : 'desconocido'}`);
+    } catch {
+      setError(NETWORK_ERROR_TEXT);
     } finally {
       setBusy(null);
     }

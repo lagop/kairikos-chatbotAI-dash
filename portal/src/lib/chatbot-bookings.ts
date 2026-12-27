@@ -10,6 +10,7 @@ import { omitPersonalDataInEmails } from './health-privacy';
 import { localParts, formatBookingSlotLabel } from './booking-labels';
 import { notifyBookingCustomer, type NoticeOutcome } from './chatbot-booking-notices';
 import { openText, readText, sealText } from './personal-text-crypto';
+import { portalBaseUrl } from './portal-base-url';
 
 // =============================================================================
 // Citas, fase A (04/12/2026) — huecos libres y solicitudes de cita desde el
@@ -642,7 +643,7 @@ const CHANNEL_NAMES: Record<string, string> = {
 };
 
 function eventDescription(channel: string, bookingId: string, direct: boolean): string {
-  const base = (process.env.NEXT_PUBLIC_PORTAL_URL || 'https://portal.kairikos.cloud').replace(/\/$/, '');
+  const base = portalBaseUrl();
   const via = CHANNEL_NAMES[channel] ?? channel;
   return direct
     ? [`Reservada por el chatbot desde ${via}. Confirmada.`, `Para cancelarla, en el portal: ${base}/portal/citas#${bookingId}`].join('\n')

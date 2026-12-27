@@ -206,6 +206,8 @@ model ChatbotClient {
   isDemo                      Boolean                         @default(false) @map("is_demo")
 
   emailDeliveryProblems          EmailDeliveryProblem[]
+  emailChanges                   ClientEmailChange[]
+  reviewRequestOptOuts           ReviewRequestOptOut[]
   referralCodes                  ReferralCode[]                  @relation("ReferralCodeOwner")
   referredBy                     ReferralAttribution?            @relation("ReferredClient")
   prospectingWebDrafts           ProspectingWebDraft[]
@@ -903,6 +905,10 @@ model ClientProduct {
   // Meses que no se cobran desde que el cliente la activa (el periodo de
   // prueba de la suscripción en Stripe). Solo tiene sentido con customPriceCents.
   customTrialMonths  Int?      @map("custom_trial_months")
+  // 26/12/2026 — la página de pago de Stripe que activará esta contratación.
+  // Con ella se cierra la anterior al abrir otra, y se distingue el reintento
+  // del mismo pago de un segundo pago. NULL: de antes, o sin pago en línea.
+  checkoutSessionId  String?   @map("checkout_session_id")
   subscribedAt       DateTime  @default(now()) @map("subscribed_at")
   cancelledAt        DateTime? @map("cancelled_at")
   createdBy          String?   @map("created_by")
@@ -1281,6 +1287,31 @@ model EmailVerificationToken {
   @@index([tokenHash])
 }
 
+// 26/12/2026 — cambio del email de contacto pedido por el cliente desde «Mi
+// perfil», pendiente de confirmar desde el buzón nuevo. Tabla propia y no
+// EmailVerificationToken, por lo mismo que aquella no comparte tabla con
+// PasswordResetToken: cada token autoriza UNA cosa. Ver
+// lib/client-email-change.ts.
+//
+// `previousEmail` es el que tenía la ficha al pedirlo: si soporte lo cambia
+// entretanto, la petición deja de valer.
+model ClientEmailChange {
+  id            String    @id @default(uuid()) @db.Uuid
+  clientId      String    @map("client_id")
+  previousEmail String    @map("previous_email")
+  newEmail      String    @map("new_email")
+  /// SHA-256 del token; en claro solo viaja en el correo.
+  tokenHash     String    @unique @map("token_hash")
+  expiresAt     DateTime  @map("expires_at")
+  usedAt        DateTime? @map("used_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  client ChatbotClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([clientId, createdAt])
+  @@map("client_email_changes")
+}
+
 // One row per T+N event the n8n flow emits (T+0, T+3, T+7, T+14, …).
 // Drives the portal onboarding timeline.
 //
@@ -1436,6 +1467,9 @@ model ChatbotConversation {
   // Fase 3 — la consulta de la bandeja: las que esperan a alguien, primero
   // las que llevan más tiempo esperando.
   @@index([clientId, handoffRequestedAt])
+  // Existe en Postgres desde 20260927090200 (ChatbotConversation_client_product_id_idx);
+  // faltaba declararlo aquí. No lleva migración.
+  @@index([clientProductId])
   @@index([tenantId])
 }
 
@@ -2479,32 +2513,37 @@ model ReviewRequestCampaign {
 // 'sms' implementation needs no schema change — WP-22b only implements
 // 'email' (this codebase has no SMS provider integrated anywhere yet).
 model ReviewRequest {
-  id              String    @id @default(uuid()) @db.Uuid
-  campaignId      String    @map("campaign_id") @db.Uuid
-  channel         String    @default("email")
-  recipient       String
-  recipientName   String?   @map("recipient_name")
+  id               String    @id @default(uuid()) @db.Uuid
+  campaignId       String    @map("campaign_id") @db.Uuid
+  channel          String    @default("email")
+  recipient        String
+  recipientName    String?   @map("recipient_name")
   // Legal basis for contacting this recipient — set once per campaign,
   // applied uniformly to every request in it (same "no per-recipient
   // discrimination" principle as the review-gating constraint above).
-  consentBasis    String    @map("consent_basis")
+  consentBasis     String    @map("consent_basis")
   // 'pending' | 'sent' | 'failed'. A retry (see
   // review-request-campaign.ts's retryFailedRequests) only ever touches
   // 'failed' rows — an already-'sent' request is never re-sent.
-  status          String    @default("pending")
-  resendMessageId String?   @map("resend_message_id")
-  sendError       String?   @map("send_error")
-  sentAt          DateTime? @map("sent_at")
+  status           String    @default("pending")
+  resendMessageId  String?   @map("resend_message_id")
+  sendError        String?   @map("send_error")
+  sentAt           DateTime? @map("sent_at")
   // Set the first time GET /r/[requestId] is visited — the AC's
   // "conversion rate" measure. Never records anything about the review
   // itself, only that the link was opened.
-  clickedAt       DateTime? @map("clicked_at")
+  clickedAt        DateTime? @map("clicked_at")
   // WP-XX (Fase 10) — the ONE follow-up a recipient ever gets, four days
   // later, and only if they never opened the link. Its presence is what
   // makes a second reminder impossible to send: there is nowhere to
   // record one, so no code path can invent it.
-  remindedAt      DateTime? @map("reminded_at")
-  createdAt       DateTime  @default(now()) @map("created_at")
+  remindedAt       DateTime? @map("reminded_at")
+  // 26/12/2026 — el testigo del enlace «no quiero más correos de este
+  // negocio» del pie. Aparte de `id`, que ya viaja en el enlace /r/{id}: quien
+  // reenvíe la invitación no regala a otro la baja. NULL en las filas
+  // anteriores y en las de WhatsApp (su plantilla no lleva enlace de baja).
+  unsubscribeToken String?   @unique @map("unsubscribe_token")
+  createdAt        DateTime  @default(now()) @map("created_at")
 
   campaign ReviewRequestCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
 
@@ -2517,6 +2556,22 @@ model ReviewRequest {
   // distintas; con la fuente automática eso pasaría de "el cliente se
   // equivocó pegando la lista" a ocurrir solo, todos los meses.
   @@index([recipient])
+}
+
+// 26/12/2026 — quien ha pedido no recibir más peticiones de reseña de UN
+// negocio. Por cliente y no global: la persona se da de baja de ese negocio, no
+// de todos los que usan Kairikos. Se guarda la dirección porque sin ella no hay
+// forma de respetar la baja la próxima vez que el cliente pegue su lista.
+model ReviewRequestOptOut {
+  id        String   @id @default(uuid()) @db.Uuid
+  clientId  String   @map("client_id")
+  recipient String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  client ChatbotClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@unique([clientId, recipient])
+  @@map("review_request_opt_outs")
 }
 
 // =============================================================================
@@ -6410,7 +6465,8 @@ model RecoveryCampaignMember {
   /// que el contacto se borre por retención.
   e164 String
 
-  /// 'pending' | 'sent' | 'failed' | 'excluded'.
+  /// 'pending' | 'sending' | 'sent' | 'failed' | 'excluded'. 'sending' es el
+  /// envío en curso (recovery-campaigns.ts): se reclama antes de mandar.
   ///
   /// La máquina del documento es más larga (delivered → read → replied →
   /// clasificación). Aquí se para en 'sent' a propósito: los acuses de
@@ -6995,6 +7051,10 @@ model VillaBookingRequest {
   paidAt                DateTime? @map("paid_at")
   // De dónde vino (?origen= de la web: 'google', 'chat'…). Solo para medir.
   source                String?
+  // Desde qué línea se envió, con clave (lib/ip-hash.ts). Solo en las villas con
+  // reserva inmediata: para que una sola persona no bloquee el calendario con
+  // reservas que no va a pagar. Ver tooManyUnpaidHolds en lib/villas/requests.ts.
+  guestIpHash           String?   @map("guest_ip_hash")
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")

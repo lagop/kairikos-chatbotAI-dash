@@ -1,6 +1,7 @@
 import 'server-only';
 import { graphUrl } from './meta-business';
 import { logError } from './observability';
+import { fetchApi } from './outbound-fetch';
 
 // =============================================================================
 // Canales — activación real de Instagram Messaging. No tiene su propio
@@ -23,7 +24,7 @@ export async function sendMessage(
   try {
     const url = new URL(graphUrl(`/${igUserId}/messages`));
     url.searchParams.set('access_token', accessToken);
-    const res = await fetch(url.toString(), {
+    const res = await fetchApi(url.toString(), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ recipient: { id: recipientId }, message: { text } }),

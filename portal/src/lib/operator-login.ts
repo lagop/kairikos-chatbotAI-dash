@@ -116,6 +116,12 @@ export function takeSecondFactorAttempt(operatorId: string): boolean {
   return attemptLimiter.check(`op:${operatorId}`, SECOND_FACTOR_ATTEMPTS_PER_WINDOW);
 }
 
+/** Un código bueno no gasta: con varias acciones sensibles seguidas, el propio
+ *  operador llegaba al tope sin haberse equivocado nunca. */
+function refundSecondFactorAttempt(operatorId: string): void {
+  attemptLimiter.refund(`op:${operatorId}`);
+}
+
 /** El intervalo de 30 s al que corresponde el código, o null si no vale. */
 export function matchTotpStep(code: string, secret: string, now = Date.now()): number | null {
   const checker = authenticator.clone({ window: [1, 1], epoch: now });
@@ -174,7 +180,9 @@ export async function verifySecondFactor(
       where: { id: operator.id, OR: [{ lastTotpAt: null }, { lastTotpAt: { lt: stepStart } }] },
       data: { lastTotpAt: stepStart },
     });
-    return claimed.count === 1 ? { ok: true, method: 'totp' } : { ok: false, error: 'invalid_code' };
+    if (claimed.count !== 1) return { ok: false, error: 'invalid_code' };
+    refundSecondFactorAttempt(operator.id);
+    return { ok: true, method: 'totp' };
   }
 
   if (options.allowRecoveryCode) {
@@ -185,7 +193,10 @@ export async function verifySecondFactor(
         where: { id: rc.id, consumedAt: null },
         data: { consumedAt: new Date(now) },
       });
-      if (consumed.count === 1) return { ok: true, method: 'recovery_code' };
+      if (consumed.count === 1) {
+        refundSecondFactorAttempt(operator.id);
+        return { ok: true, method: 'recovery_code' };
+      }
     }
   }
   return { ok: false, error: 'invalid_code' };

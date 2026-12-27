@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { NETWORK_ERROR_TEXT } from '@/lib/error-text';
 
 // =============================================================================
 // SEO con IA, Fase A — the client's own half of SeoProfile's onboarding:
@@ -136,8 +137,8 @@ export function SeoProfileCard({
       setSaved(true);
       setSavedValues({ businessDescription, targetAudience, toneOfVoice, siteUrl: finalSiteUrl, cmsType, websiteId });
       router.refresh();
-    } catch (err) {
-      setError(`Error de red: ${err instanceof Error ? err.message : 'desconocido'}`);
+    } catch {
+      setError(NETWORK_ERROR_TEXT);
     } finally {
       setSaving(false);
     }

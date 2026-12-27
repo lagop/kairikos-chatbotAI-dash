@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { themeFromAttribute, type Theme } from '@/lib/theme';
 
 const STORAGE_KEY = 'kairikos-theme';
 // PortalHeader and PortalSidebar each mount their own <ThemeToggle>. A
@@ -10,15 +11,8 @@ const STORAGE_KEY = 'kairikos-theme';
 // trees) cover that — so every instance broadcasts this event and every
 // instance listens for it.
 const THEME_CHANGE_EVENT = 'kairikos-theme-change';
-type Theme = 'light' | 'dark';
-
-// Mirrors the fallback order the blocking script in layout.tsx and the
-// @media query in globals.css already apply: an explicit data-theme
-// attribute wins, otherwise fall back to the OS preference.
 function getEffectiveTheme(): Theme {
-  const attr = document.documentElement.dataset.theme;
-  if (attr === 'light' || attr === 'dark') return attr;
-  return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  return themeFromAttribute(document.documentElement.dataset.theme);
 }
 
 export function ThemeToggle({ className }: { className?: string }) {

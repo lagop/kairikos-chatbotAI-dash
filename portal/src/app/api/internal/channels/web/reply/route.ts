@@ -5,6 +5,8 @@ import { resolveChatbotForChannel } from '@/lib/client-product-access';
 import { authenticateInternalRequest, internalAuthFailureResponse } from '@/lib/internal-auth';
 import { replyToIncomingMessage } from '@/lib/chatbot-conversation';
 import { isReservedSessionId } from '@/lib/conversation-session-id';
+import { isWidgetOriginAllowed } from '@/lib/web-widget-origin';
+import { takeWebChatVisitor, takeWebChatWidget } from '@/lib/web-chat-limits';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -17,6 +19,15 @@ export const runtime = 'nodejs';
 // ruta y lib/chatbot-conversation.ts para el diseño completo.
 //
 // El widget genera su propio sessionId por pageview, así que la conversación se identifica por él y no por inactividad.
+//
+// 26/12/2026 — auditoría previa al lanzamiento. Quien llama de verdad es el
+// flujo antiguo webchat-multi-tenant, cuyo webhook es público: con el token de
+// un widget (que está en el HTML de la web) se saltaba la lista de webs
+// permitidas y los límites de /api/public/channels/web/message, y gastaba el
+// cupo del cliente. Ahora pasa por lo mismo. El flujo desplegado no manda
+// `origin`, así que un widget con lista de webs deja de contestar por aquí: es
+// lo que se quiere (el widget real no pasa por n8n desde la fase 2b). Si alguna
+// vez se vuelve a usar, el flujo tiene que reenviar `origin` y `clientIp`.
 // =============================================================================
 
 const BodySchema = z.object({
@@ -24,6 +35,9 @@ const BodySchema = z.object({
   // Llega desde el navegador vía n8n: ver conversation-session-id.ts.
   sessionId: z.string().trim().min(1).max(200).refine((id) => !isReservedSessionId(id)),
   text: z.string().trim().min(1).max(4000),
+  // La web y la IP del visitante, que n8n ve y el portal aquí no.
+  origin: z.string().trim().max(300).optional(),
+  clientIp: z.string().trim().max(64).optional(),
 });
 
 export async function POST(req: NextRequest) {
@@ -40,12 +54,30 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'bad_request', details: body.error.flatten() }, { status: 400 });
   }
 
+  // Sin IP, todos los que lleguen sin ella comparten el cupo de un visitante.
+  if (!takeWebChatVisitor(body.data.publicToken, body.data.clientIp || 'unknown')) {
+    return NextResponse.json({ error: 'too_many_requests' }, { status: 429 });
+  }
+
   const embed = await prisma.chatWebEmbed.findUnique({ where: { publicToken: body.data.publicToken } });
   if (!embed) {
     return NextResponse.json({ error: 'not_found' }, { status: 404 });
   }
   if (embed.status !== 'active') {
     return NextResponse.json({ error: 'disabled' }, { status: 403 });
+  }
+  const visitorHeaders = new Headers();
+  // Con caracteres raros Headers lanza; eso es «sin origen», no un 500.
+  try {
+    if (body.data.origin) visitorHeaders.set('origin', body.data.origin);
+  } catch {
+    // Sigue sin origen: con lista de webs, no pasa.
+  }
+  if (!isWidgetOriginAllowed(embed.allowedOrigins, visitorHeaders)) {
+    return NextResponse.json({ error: 'origin_not_allowed' }, { status: 403 });
+  }
+  if (!takeWebChatWidget(body.data.publicToken)) {
+    return NextResponse.json({ error: 'too_many_requests' }, { status: 429 });
   }
 
   // Fase 4 multi-instancia — contesta el chatbot al que sirve ESTE canal (el

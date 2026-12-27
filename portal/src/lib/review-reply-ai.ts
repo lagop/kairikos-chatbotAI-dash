@@ -1,6 +1,7 @@
 import 'server-only';
 import { logError } from './observability';
 import { resolveActiveAnthropicCredentials } from './anthropic-credentials';
+import { fetchAi } from './outbound-fetch';
 
 // =============================================================================
 // WP-22c — AI-drafted replies to Google reviews. First AI-provider
@@ -76,7 +77,7 @@ export async function generateReviewReplyDraft(input: GenerateReplyDraftInput): 
   ].join('\n');
 
   try {
-    const res = await fetch(`${baseUrl}/v1/messages`, {
+    const res = await fetchAi(`${baseUrl}/v1/messages`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',

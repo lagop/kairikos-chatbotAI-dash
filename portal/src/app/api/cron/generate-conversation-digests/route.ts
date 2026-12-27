@@ -1,7 +1,5 @@
-import { NextResponse, type NextRequest } from 'next/server';
-import { isDatabaseConfigured } from '@/lib/prisma';
 import { generateDueDigests } from '@/lib/conversation-digest';
-import { isAuthorizedCronRequest } from '@/lib/cron-auth';
+import { cronRoute } from '@/lib/cron-route';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -21,13 +19,7 @@ export const maxDuration = 60;
  * lands later than its configured slot.
  */
 
-export async function GET(req: NextRequest) {
-  if (!isAuthorizedCronRequest(req)) {
-    return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
-  }
-  if (!isDatabaseConfigured) {
-    return NextResponse.json({ error: 'service_unavailable' }, { status: 503 });
-  }
+export const GET = cronRoute('generate-conversation-digests', async () => {
   const result = await generateDueDigests();
-  return NextResponse.json(result);
-}
+  return result;
+});

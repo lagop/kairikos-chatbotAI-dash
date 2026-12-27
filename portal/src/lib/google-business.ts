@@ -3,6 +3,8 @@ import { prisma } from './prisma';
 import { encryptBuffer, decryptBuffer, parseHexKey, type EncryptedBuffer } from './operator-crypto';
 import { logError } from './observability';
 import { resolveIntegrationClientId, resolveIntegrationSecret } from './integration-credentials';
+import { fetchApi } from './outbound-fetch';
+import { portalBaseUrl } from './portal-base-url';
 
 // DB-first, env-fallback for the OAuth client pair — same posture as
 // resolveActiveTwilioCredentials(): an operator can paste these at
@@ -100,7 +102,7 @@ function getTokenEncryptionKey(): Buffer {
 function getRedirectUri(): string {
   const explicit = process.env.GOOGLE_BUSINESS_OAUTH_REDIRECT_URI;
   if (explicit) return explicit;
-  const base = process.env.NEXT_PUBLIC_PORTAL_URL ?? 'http://localhost:3000';
+  const base = portalBaseUrl('http://localhost:3000');
   return `${base.replace(/\/$/, '')}/api/portal/google-business/oauth/callback`;
 }
 
@@ -142,7 +144,7 @@ export async function exchangeCodeForTokens(code: string): Promise<ExchangedToke
     grant_type: 'authorization_code',
   });
   try {
-    const res = await fetch(TOKEN_URL, {
+    const res = await fetchApi(TOKEN_URL, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body,
@@ -182,7 +184,7 @@ export interface GoogleLocationCandidate {
  *  location-only) policy. */
 export async function fetchAccessibleLocations(accessToken: string): Promise<GoogleLocationCandidate[]> {
   const headers = { authorization: `Bearer ${accessToken}` };
-  const accountsRes = await fetch(ACCOUNTS_URL, { headers });
+  const accountsRes = await fetchApi(ACCOUNTS_URL, { headers });
   if (!accountsRes.ok) return [];
   const accountsJson = (await accountsRes.json()) as {
     accounts?: Array<{ name?: string; accountName?: string }>;
@@ -192,7 +194,7 @@ export async function fetchAccessibleLocations(accessToken: string): Promise<Goo
   const results: GoogleLocationCandidate[] = [];
   for (const account of accounts) {
     if (!account.name) continue;
-    const locRes = await fetch(locationsUrl(account.name), { headers });
+    const locRes = await fetchApi(locationsUrl(account.name), { headers });
     if (!locRes.ok) continue;
     const locJson = (await locRes.json()) as { locations?: Array<{ name?: string; title?: string }> };
     for (const loc of locJson.locations ?? []) {
@@ -217,7 +219,7 @@ export async function fetchAccessibleLocations(accessToken: string): Promise<Goo
  */
 export async function fetchLocationReviewUrl(accessToken: string, locationId: string): Promise<string | null> {
   try {
-    const res = await fetch(locationMetadataUrl(locationId), {
+    const res = await fetchApi(locationMetadataUrl(locationId), {
       headers: { authorization: `Bearer ${accessToken}` },
     });
     if (!res.ok) return null;
@@ -243,7 +245,7 @@ export type PublishReplyResult =
  */
 export async function publishReviewReply(accessToken: string, reviewResourceName: string, comment: string): Promise<PublishReplyResult> {
   try {
-    const res = await fetch(`https://mybusiness.googleapis.com/v4/${reviewResourceName}/reply`, {
+    const res = await fetchApi(`https://mybusiness.googleapis.com/v4/${reviewResourceName}/reply`, {
       method: 'PUT',
       headers: {
         authorization: `Bearer ${accessToken}`,
@@ -268,7 +270,7 @@ export async function publishReviewReply(accessToken: string, reviewResourceName
  *  not just the local row. */
 export async function revokeGoogleToken(token: string): Promise<boolean> {
   try {
-    const res = await fetch(REVOKE_URL, {
+    const res = await fetchApi(REVOKE_URL, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ token }),
@@ -335,7 +337,7 @@ export async function getValidAccessToken(connection: StoredConnection): Promise
       grant_type: 'refresh_token',
     });
 
-    const res = await fetch(TOKEN_URL, {
+    const res = await fetchApi(TOKEN_URL, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body,

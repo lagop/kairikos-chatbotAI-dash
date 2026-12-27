@@ -88,6 +88,12 @@ const CLIENT_SCOPED_BY_NATURE = new Set([
   // ficha concreta por su id, no sobre "la contratación". Recall, que sí es
   // multi-instancia, se ata a su ficha desde su propia ruta (review-location).
   'google-business/campaigns/route.ts',
+  // 26/12/2026 — estas dos ganaron la comprobación de producto; actúan sobre
+  // una campaña por su id, comprobando que es de este cliente.
+  'google-business/campaigns/[id]/route.ts',
+  'google-business/campaigns/[id]/retry-failed/route.ts',
+  'google-business/campaigns/[id]/route.ts',
+  'google-business/campaigns/[id]/retry-failed/route.ts',
   'google-business/reviews/[reviewId]/draft/route.ts',
   'google-business/reviews/[reviewId]/publish/route.ts',
   'google-business/sync/route.ts',

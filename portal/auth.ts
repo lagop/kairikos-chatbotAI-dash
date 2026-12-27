@@ -18,7 +18,8 @@
 import NextAuth, { type NextAuthConfig } from 'next-auth';
 import Credentials from 'next-auth/providers/credentials';
 import { prisma } from '@/lib/prisma';
-import { verifyPassword, passwordFingerprint, InMemoryRateLimiter } from '@/lib/operator-crypto';
+import { verifyPassword, verifyAgainstDummy, passwordFingerprint } from '@/lib/operator-crypto';
+import { LoginAttemptGuard } from '@/lib/login-attempts';
 import { clientIpFromHeaders } from '@/lib/client-ip';
 import { isPendingSignupHash } from '@/lib/pending-signup';
 
@@ -26,11 +27,10 @@ const SUPPORT_EMAIL = process.env.AUTH_SUPPORT_EMAIL ?? 'hola@kairikos.com';
 
 // Hasta el 22/09/2026 este endpoint no limitaba intentos. En memoria: por
 // proceso, y hay uno solo; un reinicio los pone a cero, que es aceptable
-// para frenar la fuerza bruta, no para contabilidad.
-const emailAttempts = new InMemoryRateLimiter(15 * 60_000);
-const ipAttempts = new InMemoryRateLimiter(15 * 60_000);
-const MAX_ATTEMPTS_PER_EMAIL = 10;
-const MAX_ATTEMPTS_PER_IP = 30;
+// para frenar la fuerza bruta, no para contabilidad. Desde el 26/12/2026 el tope
+// bajo va por email + IP y no por email: así nadie deja fuera a otro (ver
+// login-attempts.ts).
+const attempts = new LoginAttemptGuard({ perIp: 30, perEmailAndIp: 10, perEmailHourly: 50 });
 
 /**
  * Cuánto vive una sesión de cliente sin volver a entrar (30/09/2026). Era el
@@ -64,8 +64,7 @@ function buildAuthConfig(): NextAuthConfig {
           if (!email || !password) return null;
 
           const ip = request?.headers ? clientIpFromHeaders(request.headers) : 'unknown';
-          if (!ipAttempts.check(`ip:${ip}`, MAX_ATTEMPTS_PER_IP)) return null;
-          if (!emailAttempts.check(`email:${email}`, MAX_ATTEMPTS_PER_EMAIL)) return null;
+          if (!attempts.take(email, ip)) return null;
 
           // Look up the User row for this client user
           const user = await prisma.user.findUnique({
@@ -73,21 +72,24 @@ function buildAuthConfig(): NextAuthConfig {
             select: { id: true, role: true, passwordHash: true, sessionVersion: true },
           });
 
-          if (!user || user.role !== 'client' || !user.passwordHash) {
-            return null;
-          }
-
-          if (user.passwordHash === '__must_reset__') {
-            return null;
-          }
-          // Alta de autoservicio cuyo email aún no se ha confirmado: no entra
-          // hasta pulsar el enlace del correo. Ver lib/pending-signup.ts.
-          if (isPendingSignupHash(user.passwordHash)) {
+          // isPendingSignupHash: alta de autoservicio cuyo email aún no se ha
+          // confirmado; no entra hasta pulsar el enlace del correo. Ver
+          // lib/pending-signup.ts.
+          if (
+            !user ||
+            user.role !== 'client' ||
+            !user.passwordHash ||
+            user.passwordHash === '__must_reset__' ||
+            isPendingSignupHash(user.passwordHash)
+          ) {
+            // Lo mismo que tardaría una cuenta real: ver verifyAgainstDummy.
+            await verifyAgainstDummy(password);
             return null;
           }
 
           const valid = await verifyPassword(user.passwordHash, password);
           if (!valid) return null;
+          attempts.succeed(email, ip);
 
           // Resolve clientId from the linked ChatbotClientUser
           const clientUser = await prisma.chatbotClientUser.findUnique({

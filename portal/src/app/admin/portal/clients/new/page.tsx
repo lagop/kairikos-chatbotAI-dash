@@ -7,6 +7,7 @@ import { EmptyState } from '@/components/portal/EmptyState';
 import { NewClientForm, type CreatableProduct } from '@/components/admin/NewClientForm';
 import { PRODUCT_CATALOGS } from '@/lib/catalogs';
 import type { ProductCode } from '@/lib/catalogs';
+import { adminLoginPathFor } from '@/lib/login-return';
 
 export const dynamic = 'force-dynamic';
 
@@ -23,7 +24,7 @@ function isProductCode(value: string): value is ProductCode {
 export default async function NewClientPage() {
   const session = await getSession();
   if (!session.isOperator) {
-    redirect('/portal/login?next=/admin/portal/clients/new');
+    redirect(adminLoginPathFor('/admin/portal/clients/new'));
   }
 
   if (!isDatabaseConfigured) {

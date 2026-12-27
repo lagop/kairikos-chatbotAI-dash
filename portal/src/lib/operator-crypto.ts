@@ -103,6 +103,19 @@ export async function verifyPassword(hash: string, password: string): Promise<bo
   }
 }
 
+// 26/12/2026 — para las entradas en las que no hay contraseña que comprobar (la
+// cuenta no existe, está desactivada o pendiente). Devolver el error sin más
+// tardaba 1 ms y con una cuenta real unos 50: medir la respuesta bastaba para
+// saber quién tiene cuenta. Se calcula contra un hash de verdad con los mismos
+// parámetros, y nunca da por bueno nada.
+let dummyHash: Promise<string> | null = null;
+
+export async function verifyAgainstDummy(password: string): Promise<false> {
+  dummyHash ??= hashPassword(crypto.randomBytes(32).toString('hex'));
+  await verifyPassword(await dummyHash, password);
+  return false;
+}
+
 export function generateTotpSecret(): string {
   return authenticator.generateSecret();
 }
@@ -173,6 +186,17 @@ export class InMemoryRateLimiter {
     if (bucket.tokens.length >= limit) return false;
     bucket.tokens.push(now);
     return true;
+  }
+
+  /** Cuánto lleva gastado, sin gastar. */
+  used(key: string): number {
+    const now = Date.now();
+    return this.store.get(key)?.tokens.filter((t) => now - t < this.windowMs).length ?? 0;
+  }
+
+  /** Devuelve lo último gastado: para lo que al final no debía contar. */
+  refund(key: string): void {
+    this.store.get(key)?.tokens.pop();
   }
 }
 

@@ -488,6 +488,14 @@ export async function changeChatbotTierForOperator(
       },
     });
 
+    // Auditoría del 26/12/2026 — la suscripción de Stripe acompaña al cliente.
+    // Se quedaba en la contratación cancelada, y un impago no cortaba nunca la
+    // nueva. El PRECIO no cambia solo: eso sigue siendo del operador, en Stripe.
+    await tx.subscription.updateMany({
+      where: { clientProductId: current.id },
+      data: { clientProductId: created.id },
+    });
+
     const counts = await transferChatbotConfig(tx, {
       fromClientProductId: current.id,
       toClientProductId: created.id,

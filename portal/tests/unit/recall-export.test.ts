@@ -45,6 +45,10 @@ vi.mock('@/lib/portal-session', () => ({
 vi.mock('@/lib/operator-session', () => ({
   authenticateAdminRequest: (...a: unknown[]) => state.authenticateAdminRequest(...a),
 }));
+// El segundo factor de estas rutas se prueba en admin-step-up-routes.test.ts.
+vi.mock('@/lib/operator-totp-stepup', () => ({
+  requireTotpStepUp: async () => ({ ok: true, operatorId: 'op_1', sessionId: 's_1' }),
+}));
 vi.mock('@/lib/observability', () => ({ logError: (...a: unknown[]) => state.logError(...a) }));
 
 import { recallExportChunks, recordingState, type RecallExportCall } from '@/lib/recall-export';

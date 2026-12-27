@@ -217,7 +217,8 @@ describe('POST /api/public/channels/web/message', () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.data.mode).toBe('fallback');
-    expect(body.data.error).toBe('anthropic_api_error:529');
+    // Un código estable: lo que diga el proveedor se queda en el log.
+    expect(body.data.error).toBe('reply_failed');
   });
 
   it('503 cuando no hay base de datos', async () => {

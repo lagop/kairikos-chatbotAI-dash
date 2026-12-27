@@ -24,11 +24,16 @@ const TITLE = '¿Cuánto te cuestan las llamadas que no contestas?';
 const DESCRIPTION =
   'Calcula en diez segundos lo que se te va al año por las llamadas que entran mientras trabajas.';
 
+// La tarjeta que se ve al mandarla por WhatsApp, que es como se reparte. Sale de
+// scripts/generate-share-image.mjs: si cambia el título, hay que regenerarla.
+const SHARE_IMAGE = { url: '/icons/compartir-calculadora.png', width: 1200, height: 630, alt: TITLE };
+
 export const metadata: Metadata = {
-  title: `${TITLE} — Kairikos`,
+  // Absoluto: la plantilla del layout raíz le añadiría « · Portal Kairikos».
+  title: { absolute: `${TITLE} — Kairikos` },
   description: DESCRIPTION,
-  openGraph: { title: TITLE, description: DESCRIPTION, type: 'website', locale: 'es_ES', siteName: 'Kairikos' },
-  twitter: { card: 'summary_large_image', title: TITLE, description: DESCRIPTION },
+  openGraph: { title: TITLE, description: DESCRIPTION, type: 'website', locale: 'es_ES', siteName: 'Kairikos', url: '/calculadora', images: [SHARE_IMAGE] },
+  twitter: { card: 'summary_large_image', title: TITLE, description: DESCRIPTION, images: [SHARE_IMAGE] },
   alternates: { canonical: '/calculadora' },
   // El layout raíz pone noindex en todo el portal. La calculadora es la
   // excepción: es un gancho enlazado desde kairikos.com y tiene que poder

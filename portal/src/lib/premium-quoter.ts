@@ -13,7 +13,7 @@ import {
 } from './premium-quoter-engine';
 import { validateQuoterData } from './premium-quoter-schema';
 import { loadPublicCatalog } from './public-catalog';
-import { hashIp } from './public-draft-request';
+import { hashIp } from './ip-hash';
 import { getOperatorAlertRecipients } from './operator-alert-settings';
 import { sendOperatorNotification } from './operator-notify';
 import { logError } from './observability';

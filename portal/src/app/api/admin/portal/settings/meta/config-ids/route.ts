@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { authenticateAdminRequest } from '@/lib/operator-session';
+import { requireTotpStepUp } from '@/lib/operator-totp-stepup';
 import { saveMetaConfigIds } from '@/lib/meta-credentials';
 import { logError } from '@/lib/observability';
 
@@ -29,14 +30,16 @@ const BodySchema = z.object({
  *
  * Saves the two Embedded Signup Configuration ids (standard chatbot
  * channels + recall's Coexistence). Deliberately lighter than the app
- * credential route: neither value is secret, so no TOTP step-up and no
- * verify-against-Meta round trip — see saveMetaConfigIds's header for
- * the full reasoning. Still requires a real admin session; this is a
- * settings mutation, just not one of the two gated behind step-up.
+ * credential route: neither value is secret, so no verify-against-Meta
+ * round trip — see saveMetaConfigIds's header for the full reasoning.
+ * TOTP since 2026-12-26 (pre-launch audit): not secret, but changing them
+ * breaks every new client's WhatsApp/Messenger connection.
  */
 export async function POST(req: NextRequest) {
   const auth = await authenticateAdminRequest(req);
   if (!auth.ok) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  const stepUp = await requireTotpStepUp(req);
+  if (!stepUp.ok) return NextResponse.json({ error: stepUp.error }, { status: stepUp.status });
   if (!isDatabaseConfigured) return NextResponse.json({ error: 'service_unavailable' }, { status: 503 });
 
   const body = BodySchema.safeParse(await req.json().catch(() => null));

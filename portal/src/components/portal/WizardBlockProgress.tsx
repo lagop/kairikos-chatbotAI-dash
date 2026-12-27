@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { isWizardStepDone, WIZARD_STEP_STATE_LABEL, wizardStepState, type WizardStepState } from '@/lib/wizard-step-state';
 
 export type WizardBlock = 'identidad' | 'comportamiento' | 'activacion';
 
@@ -8,6 +9,8 @@ export interface WizardBlockProgressStep {
   label: string;
   visible: boolean;
   autoConfigured: boolean;
+  /** Estado de la última versión guardada (ChatbotConfigStep.status). */
+  status?: string | null;
   v11Deferred: boolean;
 }
 
@@ -35,6 +38,21 @@ const BLOCK_STEPS: Record<WizardBlock, Set<number>> = {
   activacion: new Set([10, 11]),
 };
 
+// 28 px y no 20: son enlaces, y por debajo de 24 cuesta acertar con el dedo.
+// Un borrador lleva su número, no una marca, para que no parezca terminado.
+const STATE_CLASS: Partial<Record<WizardStepState, string>> = {
+  approved: 'bg-kairikos-success/20 text-kairikos-success',
+  submitted: 'bg-kairikos-accent2/15 text-kairikos-accent2',
+  changes_requested: 'bg-kairikos-danger/10 text-kairikos-danger ring-1 ring-kairikos-danger',
+  draft: 'bg-kairikos-warning/10 text-kairikos-warning',
+};
+
+const STATE_MARK: Partial<Record<WizardStepState, string>> = {
+  approved: '✓',
+  submitted: '✓',
+  changes_requested: '!',
+};
+
 function getBlockForStep(stepNumber: number): WizardBlock | null {
   for (const [block, steps] of Object.entries(BLOCK_STEPS)) {
     if (steps.has(stepNumber)) return block as WizardBlock;
@@ -59,7 +77,7 @@ export function WizardBlockProgress({
   const blocks = (Object.keys(BLOCK_META) as WizardBlock[]).map((block) => {
     const blockSteps = steps.filter((s) => BLOCK_STEPS[block].has(s.number) && !s.v11Deferred);
     const completedCount = blockSteps.filter(
-      (s) => !s.autoConfigured && s.visible,
+      (s) => isWizardStepDone(wizardStepState(s)),
     ).length;
     const visibleCount = blockSteps.filter((s) => s.visible).length;
     const isCurrent = currentBlock === block;
@@ -102,22 +120,19 @@ export function WizardBlockProgress({
                 >
                   {b.meta.label}
                 </p>
-                <p className="text-xs text-kairikos-muted/70">{b.meta.description}</p>
+                <p className="text-xs text-kairikos-muted">{b.meta.description}</p>
                 <div className="mt-1.5 flex flex-wrap gap-1.5">
                   {b.steps.map((s) => {
                     const isStepCurrent = s.number === currentStepNumber;
-                    const isStepDone = !s.autoConfigured && s.visible;
-                    const label = `Paso ${s.number}: ${s.label}${isStepDone ? ' (completado)' : ''}`;
-                    const className = `inline-flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold ${
+                    const state = wizardStepState(s);
+                    const label = `Paso ${s.number}: ${s.label}${s.visible ? ` (${WIZARD_STEP_STATE_LABEL[state]})` : ''}`;
+                    const className = `inline-flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold ${
                       isStepCurrent
-                        ? 'bg-kairikos-accent text-white ring-2 ring-kairikos-accent/50'
-                        : isStepDone
-                          ? 'bg-kairikos-success/20 text-kairikos-success'
-                          : s.visible
-                            ? 'bg-kairikos-surface2 text-kairikos-muted'
-                            : 'bg-kairikos-border/20 text-kairikos-muted/40'
+                        ? 'bg-kairikos-accent-solid text-white ring-2 ring-kairikos-accent/50'
+                        : STATE_CLASS[state] ??
+                          (s.visible ? 'bg-kairikos-surface2 text-kairikos-muted' : 'bg-kairikos-border/20 text-kairikos-muted/40')
                     }`;
-                    const content = isStepDone ? '✓' : s.number;
+                    const content = STATE_MARK[state] ?? s.number;
                     // Los pasos ocultos para el plan no llevan enlace: su
                     // página solo dice «se configura automáticamente».
                     const href = hrefForStep && s.visible && !isStepCurrent ? hrefForStep(s) : null;
@@ -126,7 +141,7 @@ export function WizardBlockProgress({
                         key={s.key}
                         href={href}
                         aria-label={label}
-                        title={s.label}
+                        title={label}
                         className={`${className} transition hover:ring-2 hover:ring-kairikos-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kairikos-accent`}
                       >
                         {content}
@@ -136,7 +151,7 @@ export function WizardBlockProgress({
                         key={s.key}
                         aria-label={label}
                         aria-current={isStepCurrent ? 'step' : undefined}
-                        title={s.label}
+                        title={label}
                         className={className}
                       >
                         {content}

@@ -1,9 +1,7 @@
-import { NextResponse, type NextRequest } from 'next/server';
-import { prisma, isDatabaseConfigured } from '@/lib/prisma';
+import { prisma } from '@/lib/prisma';
 import { syncAllDueConnections } from '@/lib/google-review-sync';
 import { sweepReviewRequestsFromLeads } from '@/lib/review-requests-from-leads';
-import { logError } from '@/lib/observability';
-import { isAuthorizedCronRequest } from '@/lib/cron-auth';
+import { cronRoute } from '@/lib/cron-route';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -30,22 +28,16 @@ export const maxDuration = 60;
  * fallo invitando no puede dejar sin sincronizar las reseñas de todos.
  */
 
-export async function GET(req: NextRequest) {
-  if (!isAuthorizedCronRequest(req)) {
-    return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
-  }
-  if (!isDatabaseConfigured) {
-    return NextResponse.json({ error: 'service_unavailable' }, { status: 503 });
-  }
+export const GET = cronRoute('sync-google-reviews', async (cron) => {
   const result = await syncAllDueConnections();
 
   let reviewRequests: Awaited<ReturnType<typeof sweepReviewRequestsFromLeads>> | { error: string };
   try {
     reviewRequests = await sweepReviewRequestsFromLeads(prisma);
   } catch (err) {
-    logError('sync_google_reviews_cron.lead_requests_failed', err, {}, 'warn');
+    cron.fail('reviewRequests', err);
     reviewRequests = { error: err instanceof Error ? err.message : 'unknown error' };
   }
 
-  return NextResponse.json({ ...result, reviewRequests });
-}
+  return { ...result, reviewRequests };
+});

@@ -13,7 +13,7 @@ const mockState = vi.hoisted(() => ({
   findUniqueClientProduct: vi.fn(),
   findUniqueInvoice: vi.fn(),
   findUniqueChatbotClient: vi.fn(),
-  ensureCustomerForTenant: vi.fn(),
+  ensureCustomerForClient: vi.fn(),
   createWebQuoteInvoice: vi.fn(),
   syncInvoiceFromStripe: vi.fn(),
   webQuoteUpdate: vi.fn(),
@@ -40,7 +40,7 @@ vi.mock('@/lib/stripe', () => ({
 }));
 
 vi.mock('@/lib/stripe-billing', () => ({
-  ensureCustomerForTenant: (...args: unknown[]) => mockState.ensureCustomerForTenant(...args),
+  ensureCustomerForClient: (...args: unknown[]) => mockState.ensureCustomerForClient(...args),
   createWebQuoteInvoice: (...args: unknown[]) => mockState.createWebQuoteInvoice(...args),
   syncInvoiceFromStripe: (...args: unknown[]) => mockState.syncInvoiceFromStripe(...args),
 }));
@@ -83,7 +83,7 @@ beforeEach(() => {
   mockState.findUniqueWebQuote.mockReset().mockResolvedValue(ACCEPTED_QUOTE);
   mockState.findUniqueClientProduct.mockReset().mockResolvedValue({ id: 'cp_1', tenantId: 'tenant_1' });
   mockState.findUniqueInvoice.mockReset().mockResolvedValue({ id: 'inv_1', stripeId: 'in_1' });
-  mockState.ensureCustomerForTenant.mockReset().mockResolvedValue('cus_1');
+  mockState.ensureCustomerForClient.mockReset().mockResolvedValue('cus_1');
   mockState.createWebQuoteInvoice.mockReset().mockResolvedValue({ id: 'in_1', status: 'open' });
   mockState.syncInvoiceFromStripe.mockReset().mockResolvedValue(undefined);
   mockState.webQuoteUpdate.mockReset().mockResolvedValue({ ...ACCEPTED_QUOTE, status: 'invoiced' });
@@ -150,11 +150,11 @@ describe('POST /api/admin/portal/web-quotes/[id]/generate-invoice', () => {
     const res = await callRoute();
     expect(res.status).toBe(503);
     expect((await res.clone().json()).error).toBe('no_tenant');
-    expect(mockState.ensureCustomerForTenant).not.toHaveBeenCalled();
+    expect(mockState.ensureCustomerForClient).not.toHaveBeenCalled();
   });
 
   it('503s stripe_customer_create_failed when no Stripe customer can be resolved', async () => {
-    mockState.ensureCustomerForTenant.mockResolvedValueOnce(null);
+    mockState.ensureCustomerForClient.mockResolvedValueOnce(null);
     const res = await callRoute();
     expect(res.status).toBe(503);
     expect((await res.clone().json()).error).toBe('stripe_customer_create_failed');
@@ -199,7 +199,7 @@ describe('POST /api/admin/portal/web-quotes/[id]/generate-invoice', () => {
     const res = await callRoute();
     expect(res.status).toBe(409);
     expect((await res.clone().json()).error).toBe('transfer_details_missing');
-    expect(mockState.ensureCustomerForTenant).not.toHaveBeenCalled();
+    expect(mockState.ensureCustomerForClient).not.toHaveBeenCalled();
     expect(mockState.createWebQuoteInvoice).not.toHaveBeenCalled();
     expect(mockState.webQuoteUpdate).not.toHaveBeenCalled();
   });

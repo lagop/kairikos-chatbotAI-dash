@@ -3,6 +3,8 @@ import { prisma } from './prisma';
 import { encryptBuffer, decryptBuffer, parseHexKey, type EncryptedBuffer } from './operator-crypto';
 import { logError } from './observability';
 import { resolveIntegrationClientId, resolveIntegrationSecret } from './integration-credentials';
+import { fetchApi } from './outbound-fetch';
+import { portalBaseUrl } from './portal-base-url';
 
 // DB-first, env-fallback for the OAuth client pair — see google-business.ts's
 // identical resolveClientCredentials() for the reasoning.
@@ -69,7 +71,7 @@ function getTokenEncryptionKey(): Buffer {
 function getRedirectUri(): string {
   const explicit = process.env.GOOGLE_GA4_OAUTH_REDIRECT_URI;
   if (explicit) return explicit;
-  const base = process.env.NEXT_PUBLIC_PORTAL_URL ?? 'http://localhost:3000';
+  const base = portalBaseUrl('http://localhost:3000');
   return `${base.replace(/\/$/, '')}/api/portal/seo/analytics/oauth/callback`;
 }
 
@@ -105,7 +107,7 @@ export async function exchangeCodeForTokens(code: string): Promise<ExchangedToke
     grant_type: 'authorization_code',
   });
   try {
-    const res = await fetch(TOKEN_URL, {
+    const res = await fetchApi(TOKEN_URL, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body,
@@ -156,7 +158,7 @@ interface RawAccountSummary {
  */
 export async function fetchAccessibleProperties(accessToken: string): Promise<AnalyticsProperty[]> {
   try {
-    const res = await fetch(ACCOUNT_SUMMARIES_URL, { headers: { authorization: `Bearer ${accessToken}` } });
+    const res = await fetchApi(ACCOUNT_SUMMARIES_URL, { headers: { authorization: `Bearer ${accessToken}` } });
     if (!res.ok) return [];
     const json = (await res.json()) as { accountSummaries?: RawAccountSummary[] };
     const properties: AnalyticsProperty[] = [];
@@ -179,7 +181,7 @@ export async function fetchAccessibleProperties(accessToken: string): Promise<An
 
 export async function revokeGoogleToken(token: string): Promise<boolean> {
   try {
-    const res = await fetch(REVOKE_URL, {
+    const res = await fetchApi(REVOKE_URL, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ token }),
@@ -243,7 +245,7 @@ export async function getValidAccessToken(connection: StoredConnection): Promise
       grant_type: 'refresh_token',
     });
 
-    const res = await fetch(TOKEN_URL, {
+    const res = await fetchApi(TOKEN_URL, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body,

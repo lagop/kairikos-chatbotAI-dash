@@ -76,6 +76,8 @@ const prisma = {
   recoveryCampaignMember: {
     findMany: (...a: unknown[]) => state.memberFindMany(...a),
     update: (...a: unknown[]) => state.memberUpdate(...a),
+    // 26/12/2026 — la reclamación antes de enviar; send-claims.test.ts la prueba con estado.
+    updateMany: async () => ({ count: 1 }),
     count: (...a: unknown[]) => state.memberCount(...a),
   },
   metaChannelConnection: { findFirst: (...a: unknown[]) => state.connectionFindFirst(...a) },
@@ -274,13 +276,17 @@ describe('sendApprovedCampaign — el envío', () => {
   it('cierra la campaña cuando no queda nadie pendiente', async () => {
     state.memberCount.mockResolvedValue(0);
     await sendApprovedCampaign(prisma, 'camp_1', { now: NOW });
-    expect(state.campaignUpdate.mock.calls[0][0].data).toMatchObject({ status: 'completed' });
+    // Solo desde 'approved': una cancelada a mitad del envío sigue cancelada.
+    expect(state.campaignUpdateMany.mock.calls[0][0]).toMatchObject({
+      where: { id: 'camp_1', status: 'approved' },
+      data: { status: 'completed' },
+    });
   });
 
   it('NO la cierra si quedan miembros para la siguiente tanda', async () => {
     state.memberCount.mockResolvedValue(50);
     await sendApprovedCampaign(prisma, 'camp_1', { now: NOW });
-    expect(state.campaignUpdate).not.toHaveBeenCalled();
+    expect(state.campaignUpdateMany).not.toHaveBeenCalled();
   });
 });
 

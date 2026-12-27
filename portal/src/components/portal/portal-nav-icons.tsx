@@ -27,6 +27,29 @@ export const ICON_BY_HREF: Record<string, ReactNode> = {
       <path d="M5 10.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1v-9.5" />
     </svg>
   ),
+  // Un bocadillo con un destello: se le pregunta y contesta. Distinto del de
+  // «Conversaciones», que son las de los clientes con el chatbot.
+  '/portal/asistente': (
+    <svg {...ICON_PROPS}>
+      <path d="M12 4H6.5A2.5 2.5 0 0 0 4 6.5v7A2.5 2.5 0 0 0 6.5 16H7v4l4.5-4h6a2.5 2.5 0 0 0 2.5-2.5V12" />
+      <path d="M18 2.5l1.1 2.9L22 6.5l-2.9 1.1L18 10.5l-1.1-2.9L14 6.5l2.9-1.1L18 2.5z" />
+    </svg>
+  ),
+  // Citas — hoja de calendario con una marca de confirmada.
+  '/portal/citas': (
+    <svg {...ICON_PROPS}>
+      <rect x="4" y="6" width="16" height="14" rx="2" />
+      <path d="M4 10.5h16" />
+      <path d="M8.5 4v4M15.5 4v4" />
+      <path d="M9.5 15l1.8 1.8 3.2-3.3" />
+    </svg>
+  ),
+  '/portal/productos': (
+    <svg {...ICON_PROPS}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 8v8M8 12h8" />
+    </svg>
+  ),
   '/portal/onboarding': (
     <svg {...ICON_PROPS}>
       <rect x="6" y="4" width="12" height="17" rx="2" />

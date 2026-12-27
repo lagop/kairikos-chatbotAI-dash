@@ -51,7 +51,7 @@ vi.mock('@/lib/operator-totp-stepup', () => ({
 }));
 vi.mock('@/lib/stripe-billing', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/stripe-billing')>();
-  return { ...actual, ensureCustomerForTenant: async () => 'cus_1' };
+  return { ...actual, ensureCustomerForClient: async () => 'cus_1' };
 });
 
 vi.mock('@/lib/stripe', () => {

@@ -29,6 +29,7 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 import { CHATBOT_PRODUCT_CODE } from './wizard-catalog';
 import { getProductCatalog } from './catalogs';
 import { syncSiteFromWizardIdentity } from './client-site';
+import { portalBaseUrl } from './portal-base-url';
 
 export type WizardReviewAction = 'approve' | 'request_revision';
 
@@ -436,7 +437,7 @@ async function fireConfigCompleteNotification(
   }
 
   const clientDisplayName = client.companyName ?? client.name;
-  const portalUrl = process.env.NEXT_PUBLIC_PORTAL_URL ?? 'https://portal.kairikos.com';
+  const portalUrl = portalBaseUrl();
   const subjectByKind = {
     [CONFIG_COMPLETE_KIND]: `[Kairikos] Wizard listo: ${clientDisplayName}`,
     [CONFIG_UPDATING_KIND]: `[Kairikos] Wizard en actualización: ${clientDisplayName}`,

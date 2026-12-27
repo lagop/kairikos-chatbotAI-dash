@@ -61,6 +61,8 @@ const state = {
   callFindFirst: vi.fn(),
   callFindMany: vi.fn(),
   callUpdate: vi.fn(),
+  // 26/12/2026 — la reclamación antes de enviar.
+  callUpdateMany: vi.fn(),
   // Fase 0 — el libro mayor. Tiene que estar mockeado de verdad: recordSend
   // se traga sus propios errores a propósito (ver message-ledger.ts), así
   // que si este doble faltara, los tests seguirían verdes mientras la
@@ -81,6 +83,7 @@ const prisma = {
     findFirst: (...a: unknown[]) => state.callFindFirst(...a),
     findMany: (...a: unknown[]) => state.callFindMany(...a),
     update: (...a: unknown[]) => state.callUpdate(...a),
+    updateMany: (...a: unknown[]) => state.callUpdateMany(...a),
   },
   outboundMessage: {
     create: (...a: unknown[]) => state.outboundMessageCreate(...a),
@@ -159,6 +162,7 @@ beforeEach(() => {
   mockState.isNumberBlocked.mockReset().mockResolvedValue(false);
   mockState.sendPushToClient.mockReset().mockResolvedValue({ sent: 0, failed: 0, pruned: 0 });
   state.callUpdate.mockResolvedValue({});
+  state.callUpdateMany.mockResolvedValue({ count: 1 });
   state.callFindFirst.mockResolvedValue(null);
   state.callFindMany.mockResolvedValue([]);
   state.whatsappTemplateFindMany.mockResolvedValue(APPROVED_WITH_NOTICE);
@@ -590,9 +594,10 @@ describe('notifyOwner', () => {
     mockState.sendTemplate.mockResolvedValue({ ok: false, error: 'boom', status: 500 });
     const result = await runOwner();
     expect(result).toMatchObject({ status: 'failed', giveUp: false });
-    // Stamping first would make one transient failure lose the message
-    // permanently, because the sweep filters on notifiedOwnerAt.
-    expect(state.callUpdate.mock.calls[0][0].data.notifiedOwnerAt).toBeUndefined();
+    // La reclamación pone notifiedOwnerAt antes de enviar; si no se soltara,
+    // un fallo pasajero perdería el aviso para siempre, porque el barrido
+    // filtra por ese campo.
+    expect(state.callUpdate.mock.calls[0][0].data.notifiedOwnerAt).toBeNull();
     expect(state.callUpdate.mock.calls[0][0].data.ownerNotifyAttempts).toBe(1);
   });
 
@@ -721,8 +726,8 @@ describe('sweepDueCallbackReminders', () => {
     expect(template.bodyParams[0]).toBe('+34651234567');
     // La hora va en la zona del negocio, no en la del servidor.
     expect(template.bodyParams[1]).toMatch(/^a las \d{2}:\d{2}$/);
-    expect(state.callUpdate).toHaveBeenCalledWith({
-      where: { id: 'call_cb' },
+    expect(state.callUpdateMany).toHaveBeenCalledWith({
+      where: { id: 'call_cb', callbackRemindedAt: null },
       data: { callbackRemindedAt: now },
     });
   });
@@ -787,9 +792,13 @@ describe('sweepDueCallbackReminders', () => {
     const result = await sweepDueCallbackReminders(prisma, { now });
 
     expect(result).toMatchObject({ failed: 1, sent: 0 });
-    // Sin estampar, así que el tick siguiente lo vuelve a intentar; lo que
-    // acota los reintentos es la ventana de gracia, no un contador.
-    expect(state.callUpdate).not.toHaveBeenCalled();
+    // Se suelta la reclamación, así que el tick siguiente lo vuelve a
+    // intentar; lo que acota los reintentos es la ventana de gracia, no un
+    // contador.
+    expect(state.callUpdate).toHaveBeenLastCalledWith({
+      where: { id: 'call_cb' },
+      data: { callbackRemindedAt: null },
+    });
   });
 });
 

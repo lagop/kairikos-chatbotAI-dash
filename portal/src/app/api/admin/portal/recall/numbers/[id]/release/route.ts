@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { authenticateAdminRequest } from '@/lib/operator-session';
+import { requireTotpStepUp } from '@/lib/operator-totp-stepup';
 import { getTelephonyProvider, isTelephonyConfigured } from '@/lib/telephony';
 import { releaseNumber } from '@/lib/recall-numbers';
 
@@ -18,11 +19,10 @@ const ERROR_STATUS: Record<string, number> = {
  *
  * Hand a number back to the provider and stop paying for it.
  *
- * Not TOTP-gated: this is destructive but recoverable and not
- * money-moving in the way the WebQuote send/invoice actions are — the
- * worst case is buying a replacement. It IS audited, because releasing
- * the number of a live client silently breaks their service and someone
- * will need to know who did it.
+ * TOTP-gated since 2026-12-26 (pre-launch audit): a released number goes
+ * back to the provider's pool and may not be recoverable, and releasing
+ * the number of a live client silently breaks their service. Audited for
+ * the same reason: someone will need to know who did it.
  *
  * On provider failure the row keeps its status and records lastError
  * rather than being marked released — see recall-numbers.ts's header on
@@ -32,6 +32,8 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   const params = await props.params;
   const auth = await authenticateAdminRequest(req);
   if (!auth.ok) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  const stepUp = await requireTotpStepUp(req);
+  if (!stepUp.ok) return NextResponse.json({ error: stepUp.error }, { status: stepUp.status });
   if (!isDatabaseConfigured) return NextResponse.json({ error: 'service_unavailable' }, { status: 503 });
   if (!(await isTelephonyConfigured())) {
     return NextResponse.json({ error: 'service_unavailable', detail: 'telephony_not_configured' }, { status: 503 });

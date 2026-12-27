@@ -4,8 +4,9 @@ import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { isWidgetOriginAllowed } from '@/lib/web-widget-origin';
 import { resolveChatbotForChannel } from '@/lib/client-product-access';
 import { replyToIncomingMessage } from '@/lib/chatbot-conversation';
-import { InMemoryRateLimiter } from '@/lib/operator-crypto';
+import { takeWebChatVisitor, takeWebChatWidget } from '@/lib/web-chat-limits';
 import { clientIpFromHeaders } from '@/lib/client-ip';
+import { logError } from '@/lib/observability';
 import { isReservedSessionId } from '@/lib/conversation-session-id';
 import { buildVisitorContextLine, parseVisitorContext } from '@/lib/web-widget-context';
 
@@ -57,22 +58,7 @@ const BodySchema = z.object({
   context: z.unknown().optional(),
 });
 
-// Este endpoint SÍ gasta — cada llamada válida golpea el motor de IA. El
-// de .../web/config es de solo lectura y aguanta 120/min; este necesita
-// un freno más estricto, contado por publicToken igual que aquel (una
-// oficina entera puede compartir IP).
-const chatRateLimiter = new InMemoryRateLimiter(60 * 1000);
-const CHAT_MAX_POR_MINUTO = 20;
-
-// Y por visitante (revisión de seguridad del 30/09/2026). El de arriba cuenta
-// por widget: acota lo que gastamos, pero un solo script a 20/min puede
-// agotar el cupo MENSUAL de mensajes del cliente en un día y dejarle el bot
-// callado el resto del mes (chatbot-usage.ts). Por IP y widget, con holgura
-// para una oficina que comparte IP: 10 por minuto y 60 por hora.
-const ipMinuteLimiter = new InMemoryRateLimiter(60 * 1000);
-const ipHourLimiter = new InMemoryRateLimiter(60 * 60 * 1000);
-const IP_MAX_POR_MINUTO = 10;
-const IP_MAX_POR_HORA = 60;
+// Este endpoint SÍ gasta: sus límites están en lib/web-chat-limits.ts.
 
 const CONTACT_INTENT_RE =
   /(cita|presupuesto|contacto|llamar|llamame|reuni[oó]n|hablar|contratar|me interesa|quiero|necesito|reservar|agendar|disponibilidad|horario|email|correo|tel[eé]fono|whatsapp)/i;
@@ -149,8 +135,7 @@ export async function POST(req: NextRequest) {
   // Los de IP van delante de la base de datos: su clave es token+IP, así que
   // una web ajena solo gasta el cupo de sus propios visitantes. El del widget
   // va detrás de la comprobación de la web, más abajo.
-  const ipKey = `${publicToken}:${clientIpFromHeaders(req.headers)}`;
-  if (!ipMinuteLimiter.check(ipKey, IP_MAX_POR_MINUTO) || !ipHourLimiter.check(ipKey, IP_MAX_POR_HORA)) {
+  if (!takeWebChatVisitor(publicToken, clientIpFromHeaders(req.headers))) {
     return tooManyRequests();
   }
 
@@ -191,7 +176,7 @@ export async function POST(req: NextRequest) {
   // comprobar la web (21/11/2026). Delante, una web fuera de la lista (el
   // snippet copiado en otra parte) lo agotaba igualmente y dejaba sin chat a
   // las webs buenas hasta el minuto siguiente. Ver .../web/config.
-  if (!chatRateLimiter.check(`widget-chat:${publicToken}`, CHAT_MAX_POR_MINUTO)) {
+  if (!takeWebChatWidget(publicToken)) {
     return tooManyRequests();
   }
 
@@ -250,6 +235,7 @@ export async function POST(req: NextRequest) {
   }
 
   if (!result.ok) {
+    logError('web_widget.reply_failed', new Error(result.error), { clientId: embed.clientId }, 'warn');
     return NextResponse.json(
       widgetPayload({
         sessionId,
@@ -259,7 +245,9 @@ export async function POST(req: NextRequest) {
         mode: 'fallback',
         contactIntent,
         askContact: true,
-        error: result.error,
+        // Un código fijo: el texto de la API de IA salía aquí, en la web del
+        // cliente y para cualquier visitante (26/12/2026).
+        error: 'reply_failed',
       }),
       { headers: CORS_HEADERS },
     );

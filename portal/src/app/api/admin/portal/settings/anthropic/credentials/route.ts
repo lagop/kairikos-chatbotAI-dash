@@ -5,6 +5,7 @@ import { authenticateAdminRequest } from '@/lib/operator-session';
 import { requireTotpStepUp } from '@/lib/operator-totp-stepup';
 import { getAnthropicCredentialStatus, saveAnthropicCredential, DEFAULT_BASE_URL, DEFAULT_MODEL } from '@/lib/anthropic-credentials';
 import { logError } from '@/lib/observability';
+import { fetchApi } from '@/lib/outbound-fetch';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -65,7 +66,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const res = await fetch(`${baseUrl ?? DEFAULT_BASE_URL}/v1/messages`, {
+    const res = await fetchApi(`${baseUrl ?? DEFAULT_BASE_URL}/v1/messages`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',

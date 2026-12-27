@@ -110,14 +110,12 @@ export async function saveTwilioCredential(
 /**
  * Saves the Spanish numbering regulatory bundle/address SIDs — a
  * separate action from saveTwilioCredential on purpose: neither value is
- * secret, so this skips both the TOTP step-up gate and the verify-
- * against-Twilio call that guard the account credential pair (there is
+ * secret, so this skips the verify-
+ * against-Twilio call that guards the account credential pair (there is
  * no cheap way to validate a bundle/address SID in isolation short of
  * attempting a real number purchase, and a wrong one just fails cleanly
  * — and visibly — the next time someone provisions a number, not
- * silently or expensively). Same posture as the Google Places
- * integration-credential route, which also skips step-up for a
- * non-secret, low-blast-radius value.
+ * silently or expensively). The route does ask for TOTP since 2026-12-26.
  */
 export async function saveTwilioRegulatoryIds(
   bundleSid: string,

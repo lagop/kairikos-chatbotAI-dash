@@ -9,6 +9,7 @@ import { encryptChannelCredential } from '@/lib/channel-crypto';
 import { deliverChannelEvent } from '@/lib/channel-webhook';
 import { setWebhook } from '@/lib/telegram-api';
 import { logError } from '@/lib/observability';
+import { fetchApi } from '@/lib/outbound-fetch';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -91,7 +92,7 @@ export async function POST(req: NextRequest) {
   const botToken = body.data.botToken;
   let botUsername: string;
   try {
-    const res = await fetch(`https://api.telegram.org/bot${botToken}/getMe`);
+    const res = await fetchApi(`https://api.telegram.org/bot${botToken}/getMe`);
     const data = (await res.json().catch(() => null)) as { ok?: boolean; result?: { username?: string } } | null;
     if (!res.ok || !data?.ok || !data.result?.username) {
       return NextResponse.json({ error: 'invalid_token' }, { status: 400 });

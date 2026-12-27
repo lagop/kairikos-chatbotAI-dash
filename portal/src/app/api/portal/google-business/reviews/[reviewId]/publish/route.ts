@@ -4,6 +4,7 @@ import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { resolveClientFromSession } from '@/lib/portal-session';
 import { getSession } from '@/lib/session';
 import { hasGoogleBusinessConnectAccess } from '@/lib/google-business';
+import { logError } from '@/lib/observability';
 import { publishReplyToReview } from '@/lib/review-reply';
 
 export const dynamic = 'force-dynamic';
@@ -54,7 +55,9 @@ export async function POST(req: NextRequest, props: { params: Promise<{ reviewId
     // AC: needs_reconnect gets its own clear status/message, not a
     // generic failure.
     const status = result.error === 'needs_reconnect' ? 409 : result.error === 'not_active' ? 409 : 502;
-    return NextResponse.json({ error: result.error, detail: result.detail }, { status });
+    // Lo que contesta Google se registra, no se le enseña al cliente (26/12/2026).
+    logError('review_reply.publish_failed', new Error(result.detail ?? result.error), { reviewId: review.id, code: result.error }, 'warn');
+    return NextResponse.json({ error: result.error }, { status });
   }
 
   return NextResponse.json({ published: true });

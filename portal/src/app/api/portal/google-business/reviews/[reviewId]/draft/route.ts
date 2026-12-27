@@ -4,6 +4,7 @@ import { resolveClientFromSession } from '@/lib/portal-session';
 import { getSession } from '@/lib/session';
 import { hasGoogleBusinessConnectAccess } from '@/lib/google-business';
 import { generateReviewReplyDraft } from '@/lib/review-reply-ai';
+import { logError } from '@/lib/observability';
 import { takeAiRequest, AI_RATE_LIMITED_RESPONSE } from '@/lib/ai-route-limits';
 
 export const dynamic = 'force-dynamic';
@@ -53,10 +54,13 @@ export async function POST(_req: NextRequest, props: { params: Promise<{ reviewI
   });
 
   if ('skipped' in result) {
-    return NextResponse.json({ error: 'service_unavailable', detail: result.reason }, { status: 503 });
+    return NextResponse.json({ error: 'service_unavailable' }, { status: 503 });
   }
   if (!result.ok) {
-    return NextResponse.json({ error: 'draft_generation_failed', detail: result.error }, { status: 502 });
+    // El texto de la API de IA (hasta 300 caracteres suyos) iba tal cual al
+    // navegador del cliente. Se registra; a él, un código fijo (26/12/2026).
+    logError('review_reply.draft_failed', new Error(result.error), { reviewId: review.id }, 'warn');
+    return NextResponse.json({ error: 'draft_generation_failed' }, { status: 502 });
   }
 
   await prisma.googleReview.update({

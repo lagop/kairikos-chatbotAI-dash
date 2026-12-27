@@ -5,6 +5,7 @@ import { getSession } from '@/lib/session';
 import { resolveClientFromSession } from '@/lib/portal-session';
 import { logError } from '@/lib/observability';
 import { resolveSeoWebsite } from '@/lib/website-seo-publish';
+import { takeAiRequest, AI_RATE_LIMITED_RESPONSE } from '@/lib/ai-route-limits';
 import { pageSummaries } from '@/lib/website-meta';
 import { proposeWebsiteMeta } from '@/lib/website-meta-ai';
 
@@ -34,6 +35,9 @@ export async function POST(req: NextRequest) {
   try {
     const ctx = await resolveSeoWebsite(prisma, resolved.clientId, body.data.clientProductId ?? null);
     if (!ctx.ok) return NextResponse.json({ error: ctx.error }, { status: ctx.status });
+    if (!takeAiRequest('seo_website_meta', resolved.clientId)) {
+      return NextResponse.json(AI_RATE_LIMITED_RESPONSE, { status: 429 });
+    }
     const keywords = await prisma.seoTargetKeyword.findMany({
       where: { profileId: ctx.profileId },
       select: { keyword: true },

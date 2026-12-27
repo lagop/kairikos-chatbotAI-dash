@@ -14,6 +14,7 @@ import {
   type FlowHealthRow,
   type N8nExecutionSummary,
 } from '@/lib/flow-health';
+import { adminLoginPathFor } from '@/lib/login-return';
 
 export const dynamic = 'force-dynamic';
 
@@ -57,7 +58,7 @@ export default async function AdminFlowsPage(props: PageProps) {
   const searchParams = await props.searchParams;
   const session = await getSession();
   if (!session.isOperator) {
-    redirect('/portal/login?next=/admin/portal/flows');
+    redirect(adminLoginPathFor('/admin/portal/flows'));
   }
 
   const filter = (searchParams.filter ?? 'all').toLowerCase();

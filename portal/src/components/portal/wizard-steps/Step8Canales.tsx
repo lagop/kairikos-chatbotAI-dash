@@ -52,7 +52,7 @@ export function Step8Canales({ value, onChange }: Props) {
     <div className="space-y-4">
       <p className="text-sm text-kairikos-muted">
         La conexión de canales ahora se gestiona desde su propia sección del portal — ahí puedes conectar Telegram,
-        WhatsApp, Messenger, Instagram y el widget para tu web, y ver el estado real de cada uno.
+        WhatsApp, Messenger, Instagram y el chat para tu web, y ver el estado real de cada uno.
       </p>
       <Link href="/portal/canales" className="btn-primary" data-testid="step8-canales-link">
         Ir a Canales →

@@ -4,6 +4,7 @@ import { logError } from './observability';
 import { defaultHomePage, emptySiteTitles, parseSiteContent, resolveContentPath, SITE_LIMITS, type SiteBlock, type SiteContent } from './site-content';
 import { COMPARISON_BLOCK_ID, DEADLINES_BLOCK_ID, DETAIL_BLOCK_ID, vacio } from './site-sector-blocks';
 import type { WebDraftCopy } from './web-draft-ai';
+import { fetchLong } from './outbound-fetch';
 
 // =============================================================================
 // Webs con IA, entrega 3 (27/10/2026) — del texto del borrador al CONTENIDO
@@ -348,7 +349,7 @@ export async function expandDraftToSiteContent(input: DraftExpansionInput): Prom
   // `||`: una variable declarada y vacía cuenta como ausente (trampa nº 4).
   const model = process.env.ANTHROPIC_SITE_CONTENT_MODEL || DEFAULT_SITE_CONTENT_MODEL;
   try {
-    const res = await fetch(`${resolved.baseUrl}/v1/messages`, {
+    const res = await fetchLong(`${resolved.baseUrl}/v1/messages`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-api-key': resolved.apiKey, 'anthropic-version': ANTHROPIC_VERSION },
       // 28/10/2026 — sin razonamiento: Haiku 5.5 razona por su cuenta si no se

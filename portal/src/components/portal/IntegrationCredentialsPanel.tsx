@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useStepUpFetch } from '@/components/portal/useStepUpFetch';
+import { NETWORK_ERROR_TEXT } from '@/lib/error-text';
 
 // =============================================================================
 // /admin/portal/settings/integrations — the operator's own third-party API
@@ -94,8 +95,8 @@ function ApiKeyCard({
       setApiKey('');
       setSaved(true);
       router.refresh();
-    } catch (err) {
-      setError(`Error de red: ${err instanceof Error ? err.message : 'desconocido'}`);
+    } catch {
+      setError(NETWORK_ERROR_TEXT);
     } finally {
       setSaving(false);
     }
@@ -104,17 +105,20 @@ function ApiKeyCard({
   return (
     <section className="card space-y-4" aria-label={title} data-testid={`integration-${toolKey}-card`}>
       {stepUpModal}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
         <p className="font-semibold">{title}</p>
-        <p className="text-sm text-kairikos-muted" data-testid={`integration-${toolKey}-status`}>
+        {/* [overflow-wrap:anywhere]: el client ID es una sola palabra de 70 letras y
+            ensanchaba la página en el móvil. */}
+        <p className="min-w-0 text-sm text-kairikos-muted [overflow-wrap:anywhere]" data-testid={`integration-${toolKey}-status`}>
           {status.configured ? `•••• ${status.lastFour} — guardada ${formatDate(status.savedAt)}` : 'Sin configurar'}
         </p>
       </div>
-      <p className="text-xs text-kairikos-muted">{description}</p>
+      <p className="text-xs text-kairikos-muted [overflow-wrap:anywhere]">{description}</p>
       <div className="flex flex-col gap-2 sm:flex-row">
         <input
           type="password"
           className="input flex-1"
+          aria-label={`${title}: clave`}
           placeholder={placeholder}
           value={apiKey}
           onChange={(e) => setApiKey(e.target.value)}
@@ -198,8 +202,8 @@ function OAuthClientCard({
       setClientSecret('');
       setSaved(true);
       router.refresh();
-    } catch (err) {
-      setError(`Error de red: ${err instanceof Error ? err.message : 'desconocido'}`);
+    } catch {
+      setError(NETWORK_ERROR_TEXT);
     } finally {
       setSaving(false);
     }
@@ -208,19 +212,22 @@ function OAuthClientCard({
   return (
     <section className="card space-y-4" aria-label={title} data-testid={`integration-${toolKey}-card`}>
       {stepUpModal}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
         <p className="font-semibold">{title}</p>
-        <p className="text-sm text-kairikos-muted" data-testid={`integration-${toolKey}-status`}>
+        {/* [overflow-wrap:anywhere]: el client ID es una sola palabra de 70 letras y
+            ensanchaba la página en el móvil. */}
+        <p className="min-w-0 text-sm text-kairikos-muted [overflow-wrap:anywhere]" data-testid={`integration-${toolKey}-status`}>
           {status.configured
             ? `${status.clientId} (•••• ${status.lastFour}) — guardada ${formatDate(status.savedAt)}`
             : 'Sin configurar'}
         </p>
       </div>
-      <p className="text-xs text-kairikos-muted">{description}</p>
+      <p className="text-xs text-kairikos-muted [overflow-wrap:anywhere]">{description}</p>
       <div className="flex flex-col gap-2">
         <input
           type="text"
           className="input"
+          aria-label={`${title}: identificador de cliente (client ID)`}
           placeholder={clientIdPlaceholder}
           value={clientId}
           onChange={(e) => setClientId(e.target.value)}
@@ -231,6 +238,7 @@ function OAuthClientCard({
           <input
             type="password"
             className="input flex-1"
+            aria-label={`${title}: secreto de cliente (client secret)`}
             placeholder="Client secret"
             value={clientSecret}
             onChange={(e) => setClientSecret(e.target.value)}

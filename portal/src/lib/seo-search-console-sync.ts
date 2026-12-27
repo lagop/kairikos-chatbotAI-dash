@@ -4,6 +4,7 @@ import { prisma } from './prisma';
 import { getValidAccessToken } from './google-search-console';
 import { logError } from './observability';
 import { snapshotKeywordPositions } from './seo-keywords';
+import { fetchApi } from './outbound-fetch';
 
 // =============================================================================
 // SEO con IA, Fase B — pulls daily site-wide performance
@@ -102,7 +103,7 @@ export async function syncSearchConsoleForConnection(
   const startDate = new Date(endDate.getTime() - SYNC_WINDOW_DAYS * 24 * 60 * 60_000);
 
   try {
-    const res = await fetch(QUERY_URL(connection.searchConsoleSiteUrl), {
+    const res = await fetchApi(QUERY_URL(connection.searchConsoleSiteUrl), {
       method: 'POST',
       headers: { authorization: `Bearer ${accessToken}`, 'content-type': 'application/json' },
       body: JSON.stringify({
@@ -190,7 +191,7 @@ async function syncQueryOpportunities(
   endDate: Date,
 ): Promise<void> {
   try {
-    const res = await fetch(QUERY_URL(connection.searchConsoleSiteUrl), {
+    const res = await fetchApi(QUERY_URL(connection.searchConsoleSiteUrl), {
       method: 'POST',
       headers: { authorization: `Bearer ${accessToken}`, 'content-type': 'application/json' },
       body: JSON.stringify({

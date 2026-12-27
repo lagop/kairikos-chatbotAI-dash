@@ -8,6 +8,7 @@ import { listAdminClients } from '@/lib/portal-data';
 import { prisma } from '@/lib/prisma';
 import { getSession } from '@/lib/session';
 import { onboardingStatusLabel, onboardingStatusPillClass } from '@/lib/onboarding-status';
+import { adminLoginPathFor } from '@/lib/login-return';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,7 +27,7 @@ export default async function AdminClientsPage(
   const searchParams = await props.searchParams;
   const session = await getSession();
   if (!session.isOperator) {
-    redirect('/portal/login?next=/admin/portal/clients');
+    redirect(adminLoginPathFor('/admin/portal/clients'));
   }
   // WP-06 — listAdminClients() has taken a search param since KAIA-13715,
   // but this page never read searchParams.search and passed it through:

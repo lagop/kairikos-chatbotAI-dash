@@ -11,6 +11,7 @@ import {
   getWebSelfServeMonthlyCap,
   DEFAULT_WEB_SELF_SERVE_MONTHLY_CAP,
 } from '@/lib/web-self-serve';
+import { adminLoginPathFor } from '@/lib/login-return';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,7 +25,7 @@ export const metadata: Metadata = {
 export default async function AdminWebSettingsPage() {
   const session = await getSession();
   if (!session.isOperator) {
-    redirect('/portal/login?next=/admin/portal/settings/web');
+    redirect(adminLoginPathFor('/admin/portal/settings/web'));
   }
 
   const [cap, usage] = isDatabaseConfigured

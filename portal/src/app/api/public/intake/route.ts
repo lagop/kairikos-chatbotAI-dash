@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
+import { hashIp } from '@/lib/ip-hash';
 import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { resolveSoleChatbotInstance } from '@/lib/client-product-access';
 import { ensurePrimaryClientSite, assignSiteToNewContract } from '@/lib/client-site';
@@ -19,6 +20,7 @@ import { logError } from '@/lib/observability';
 import { CHATBOT_PRODUCT_CODE } from '@/lib/wizard-catalog';
 import { InMemoryRateLimiter } from '@/lib/operator-crypto';
 import { clientIpFromHeaders } from '@/lib/client-ip';
+import { fetchApi } from '@/lib/outbound-fetch';
 
 // =============================================================================
 // POST /api/public/intake — KAIA-2913
@@ -177,7 +179,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   }
 
   // ---- 3. upsert client + clientUser in a transaction ---------------------
-  const ipHash = hashIp(req);
+  const ipHash = ipDelAlta === 'unknown' ? null : hashIp(ipDelAlta);
   const userAgent = (req.headers.get('user-agent') ?? '').slice(0, 400) || null;
 
   const client = await prisma.$transaction(async (tx) => {
@@ -527,11 +529,6 @@ function isUniqueViolation(err: unknown): boolean {
   );
 }
 
-function hashIp(req: NextRequest): string | null {
-  const ip = clientIpFromHeaders(req.headers);
-  if (ip === 'unknown') return null;
-  return createHash('sha256').update(ip).digest('hex').slice(0, 32);
-}
 
 type DriveResultNormalized =
   | { ok: true; folderId?: string; folderUrl?: string }
@@ -635,7 +632,7 @@ async function notifyOperatorOfIntake(args: NotifyArgs): Promise<{
     };
   }
 
-  const res = await fetch(internalUrl, {
+  const res = await fetchApi(internalUrl, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',

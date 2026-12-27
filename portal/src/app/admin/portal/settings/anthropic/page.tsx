@@ -5,6 +5,7 @@ import { getSession } from '@/lib/session';
 import { PageHeading } from '@/components/portal/PageHeading';
 import { getAnthropicCredentialStatus } from '@/lib/anthropic-credentials';
 import { AnthropicCredentialsPanel } from '@/components/portal/AnthropicCredentialsPanel';
+import { adminLoginPathFor } from '@/lib/login-return';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,7 +19,7 @@ export const metadata: Metadata = {
 export default async function AdminAnthropicSettingsPage() {
   const session = await getSession();
   if (!session.isOperator) {
-    redirect('/portal/login?next=/admin/portal/settings/anthropic');
+    redirect(adminLoginPathFor('/admin/portal/settings/anthropic'));
   }
 
   const status = await getAnthropicCredentialStatus();

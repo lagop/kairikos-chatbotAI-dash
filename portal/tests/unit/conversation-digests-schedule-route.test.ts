@@ -170,7 +170,8 @@ describe('PATCH /api/portal/conversation-digests/schedule', () => {
     expect(mockState.scheduleUpsert).toHaveBeenCalledWith({
       // Fase 4 multi-instancia — la cadencia se guarda contra la contratacion.
       where: { clientProductId: TEST_CLIENT_PRODUCT_ID },
-      update: { enabled: true, preset: 'morning_noon_evening', intervalHours: null, timezone: 'Europe/Madrid' },
+      // Sin zona en el cuerpo no se toca la guardada: antes volvía a Madrid.
+      update: { enabled: true, preset: 'morning_noon_evening', intervalHours: null },
       create: expect.objectContaining({ clientId: 'client_1', tenantId: 'tenant_1', enabled: true, intervalHours: null }),
     });
   });

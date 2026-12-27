@@ -1,6 +1,7 @@
 import 'server-only';
 import { encryptBuffer, decryptBuffer, parseHexKey, type EncryptedBuffer } from './operator-crypto';
 import type { BusyInterval } from './booking-slots';
+import { portalBaseUrl as basePortal } from './portal-base-url';
 
 // =============================================================================
 // Citas, fase B (04/12/2026) — lo común a los dos proveedores de agenda
@@ -123,5 +124,5 @@ export function storedTokenParts(stored: StoredCalendarToken): EncryptedBuffer {
 }
 
 export function portalBaseUrl(): string {
-  return (process.env.NEXT_PUBLIC_PORTAL_URL || 'http://localhost:3000').replace(/\/$/, '');
+  return basePortal('http://localhost:3000');
 }

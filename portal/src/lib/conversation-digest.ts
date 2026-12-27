@@ -6,6 +6,7 @@ import { sendConversationDigestEmail } from './conversation-digest-email';
 import { omitPersonalDataInEmails } from './health-privacy';
 import { logError } from './observability';
 import { openJson, sealJson, sealText } from './personal-text-crypto';
+import { RetryLater } from './tick-cadence';
 
 // =============================================================================
 // Canales Fase 7 — resúmenes periódicos de conversaciones. Mismo patrón
@@ -77,14 +78,24 @@ export function isDigestDue(schedule: ConversationDigestSchedule, now: Date): bo
 
 export interface GenerateDigestOutcome {
   generated: boolean;
-  reason?: 'not_due' | 'no_conversations';
+  reason?: 'not_due' | 'no_conversations' | 'ai_retry_later';
 }
+
+// 26/12/2026 — un fallo de la IA no gasta el resumen a la primera. Antes, un
+// 529 de Anthropic de diez segundos mandaba al cliente «no se pudo generar» y
+// movía el cursor, y esas conversaciones ya no se resumían nunca.
+//
+// La cuenta va en memoria: reiniciar el proceso regala tres intentos más y nada
+// peor, y no merece una columna.
+export const MAX_AI_ATTEMPTS = 3;
+const aiRetry = new RetryLater(15);
+const aiFailures = new Map<string, number>();
 
 /**
  * Generates (or skips) a digest for one client's schedule. Never
  * throws — errors from the AI call or the email send are isolated
- * (AI failure still persists a digest with a fallback summaryText;
- * email failure never blocks the digest from being saved, mirroring
+ * (a failing AI is retried on later ticks up to MAX_AI_ATTEMPTS, and only
+ * then is a digest saved with the counts and no summary; email failure never blocks the digest from being saved, mirroring
  * web-quote-email.ts's "the record already exists before we try to
  * notify" principle).
  */
@@ -94,6 +105,9 @@ export async function generateDigestForSchedule(
 ): Promise<GenerateDigestOutcome> {
   if (!isDigestDue(schedule, now)) {
     return { generated: false, reason: 'not_due' };
+  }
+  if (aiRetry.waiting(schedule.id, now)) {
+    return { generated: false, reason: 'ai_retry_later' };
   }
 
   const windowStart = schedule.lastGeneratedAt ?? new Date(now.getTime() - FALLBACK_WINDOW_HOURS * 60 * 60_000);
@@ -143,8 +157,15 @@ export async function generateDigestForSchedule(
   ]);
   const businessName = site?.name?.trim() || client?.companyName || client?.name || 'tu negocio';
 
-  let summaryText = 'No se pudo generar un resumen automático de esta ventana (la IA no está configurada o falló). Los datos agregados sí están disponibles.';
-  let highlights: string[] = [];
+  // Lo que se guarda si no hay IA. Lo lee el cliente, así que dice qué hacer; y
+  // no puede ir sin solicitudes, porque el correo lo contaría como «nada que
+  // requiera tu atención».
+  let summaryText = 'Esta vez no hay resumen escrito. Los recuentos sí están completos.';
+  let highlights: string[] = [
+    escalatedCount > 0
+      ? `Derivadas a una persona: ${escalatedCount}. Míralas en el portal.`
+      : 'Échales un vistazo en el portal.',
+  ];
 
   const aiResult = await generateConversationDigest({
     businessName,
@@ -160,11 +181,19 @@ export async function generateDigestForSchedule(
     summaryText = aiResult.summaryText;
     highlights = aiResult.highlights;
   } else if (!aiResult.ok) {
+    const failures = (aiFailures.get(schedule.id) ?? 0) + 1;
     logError('conversation_digest.ai_failed', new Error(aiResult.error), {
       route: 'lib/conversation-digest.ts',
       clientId: schedule.clientId,
+      attempt: failures,
     }, 'warn');
+    if (failures < MAX_AI_ATTEMPTS) {
+      aiFailures.set(schedule.id, failures);
+      aiRetry.postpone(schedule.id, now);
+      return { generated: false, reason: 'ai_retry_later' };
+    }
   }
+  aiFailures.delete(schedule.id);
 
   await prisma.conversationDigest.create({
     data: {

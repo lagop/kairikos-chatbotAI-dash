@@ -7,11 +7,12 @@ export type StepUpResult =
   | { ok: false; status: 403; error: 'totp_step_up_required' };
 
 /**
- * Gate for the two action classes sensitive enough to need a fresh TOTP
- * confirmation on top of a normal operator session: saving/rotating the
- * Stripe secret key, and confirming a price bootstrap/reprice. Both can
- * create real Stripe billing objects, so a stale or hijacked session
- * cookie alone isn't enough.
+ * Gate for the actions sensitive enough to need a fresh TOTP confirmation
+ * on top of a normal operator session: secrets, prices and invoices, and
+ * since 2026-12-26 also taking over or exporting a client's data, releasing
+ * numbers and publishing to a client's hosting. A stale or hijacked session
+ * cookie alone isn't enough. Every admin component that calls one of these
+ * routes must handle the 403 (useStepUpFetch), or its button just fails.
  *
  * Solo con una OperatorSession: la cabecera x-kaia-operator-key, que nunca
  * valió aquí, se retiró del todo el 22/09/2026.

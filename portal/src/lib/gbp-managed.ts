@@ -6,6 +6,7 @@ import { findReplyRisk } from './review-reply-ai';
 import { createProductCheckoutSession, type CreateCheckoutSessionResult } from './stripe-billing';
 import { annualPriceCents, type BillingInterval } from './annual-billing';
 import { logError } from './observability';
+import { fetchApi } from './outbound-fetch';
 
 // =============================================================================
 // Plan de precios del 01/10/2026 — Ficha de Google gestionada: publicaciones
@@ -110,7 +111,7 @@ export async function publishLocalPost(
   try {
     const token = await getValidAccessToken(connection);
     if (!token) return { ok: false, error: 'no_access_token' };
-    const res = await fetch(localPostsUrl(connection), {
+    const res = await fetchApi(localPostsUrl(connection), {
       method: 'POST',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
       body: JSON.stringify({ languageCode: 'es', summary, topicType: 'STANDARD' }),

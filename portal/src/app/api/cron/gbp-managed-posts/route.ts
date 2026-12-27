@@ -1,7 +1,6 @@
-import { NextResponse, type NextRequest } from 'next/server';
-import { prisma, isDatabaseConfigured } from '@/lib/prisma';
+import { prisma } from '@/lib/prisma';
 import { sweepGbpManagedPosts } from '@/lib/gbp-managed';
-import { isAuthorizedCronRequest } from '@/lib/cron-auth';
+import { cronRoute } from '@/lib/cron-route';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -18,13 +17,7 @@ export const maxDuration = 60;
  * ya?» vive en sweepGbpManagedPosts, no en la cadencia. Añadida a
  * scripts/scheduler.sh en el mismo commit: sin eso no correría nunca.
  */
-export async function GET(req: NextRequest) {
-  if (!isAuthorizedCronRequest(req)) {
-    return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
-  }
-  if (!isDatabaseConfigured) {
-    return NextResponse.json({ error: 'service_unavailable' }, { status: 503 });
-  }
+export const GET = cronRoute('gbp-managed-posts', async () => {
   const result = await sweepGbpManagedPosts(prisma);
-  return NextResponse.json(result);
-}
+  return result;
+});

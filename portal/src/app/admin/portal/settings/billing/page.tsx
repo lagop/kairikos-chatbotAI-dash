@@ -9,6 +9,7 @@ import { PageHeading } from '@/components/portal/PageHeading';
 import { getStripeCredentialStatus } from '@/lib/stripe-credentials';
 import { StripeCatalogSettingsPanel } from '@/components/portal/StripeCatalogSettingsPanel';
 import { PromotionCodesPanel } from '@/components/admin/PromotionCodesPanel';
+import { adminLoginPathFor } from '@/lib/login-return';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,7 +23,7 @@ export const metadata: Metadata = {
 export default async function AdminBillingSettingsPage() {
   const session = await getSession();
   if (!session.isOperator) {
-    redirect('/portal/login?next=/admin/portal/settings/billing');
+    redirect(adminLoginPathFor('/admin/portal/settings/billing'));
   }
 
   const [credentials, productRows] = await Promise.all([

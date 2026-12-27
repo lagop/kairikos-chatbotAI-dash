@@ -1,6 +1,7 @@
 import 'server-only';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { logError } from './observability';
+import { fetchApi } from './outbound-fetch';
 
 // =============================================================================
 // Canales — activación real de Telegram. Fina capa sobre la Bot API,
@@ -23,7 +24,7 @@ export type TelegramApiResult<T> = { ok: true; data: T } | { ok: false; error: s
 
 async function callTelegramApi<T>(token: string, method: string, body: Record<string, unknown>): Promise<TelegramApiResult<T>> {
   try {
-    const res = await fetch(`${TELEGRAM_API_BASE}${token}/${method}`, {
+    const res = await fetchApi(`${TELEGRAM_API_BASE}${token}/${method}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),

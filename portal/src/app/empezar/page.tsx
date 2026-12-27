@@ -12,7 +12,7 @@ import { getWebDraftPurchase } from '@/lib/web-self-serve';
 // own account and buys a product directly, without an operator creating
 // the account first. Deliberately NOT under /portal — middleware.ts only
 // gates /portal/:path* and /admin/portal/:path*, so this route (like
-// /chatbot/intake and /api/public/*) needs no exemption added there.
+// /api/public/*) needs no exemption added there.
 //
 // Only lists Product rows with selfServeEligible=true — that flag is the
 // single source of truth for what shows up here (see the column's

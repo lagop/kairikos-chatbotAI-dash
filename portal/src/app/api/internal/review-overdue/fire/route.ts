@@ -12,6 +12,7 @@ import {
   sendOperatorNotification,
   type ReviewOverdueSeverity,
 } from '@/lib/operator-notify';
+import { portalBaseUrl } from '@/lib/portal-base-url';
 
 // =============================================================================
 // POST /api/internal/review-overdue/fire
@@ -230,7 +231,7 @@ export async function POST(req: NextRequest) {
     ceoCopied = true;
   }
 
-  const portalUrl = process.env.NEXT_PUBLIC_PORTAL_URL ?? undefined;
+  const portalUrl = portalBaseUrl();
   const rendered = renderReviewOverdue({
     clientId: client.id,
     clientName: client.companyName ?? client.name,

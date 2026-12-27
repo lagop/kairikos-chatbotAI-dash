@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
+import { useStepUpFetch } from '@/components/portal/useStepUpFetch';
 
 // =============================================================================
 // WP-18 — operator-facing assign/retire UI for ClientProduct rows. Mirrors
@@ -77,6 +78,7 @@ const DATE_FORMAT = new Intl.DateTimeFormat('es-ES', { day: '2-digit', month: 's
 
 export function ProductAssignment({ clientId, assigned, assignable }: ProductAssignmentProps) {
   const router = useRouter();
+  const { stepUpFetch, stepUpModal } = useStepUpFetch();
   const [isPending, startTransition] = useTransition();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastState>(null);
@@ -96,16 +98,27 @@ export function ProductAssignment({ clientId, assigned, assignable }: ProductAss
   const refresh = () => startTransition(() => router.refresh());
 
   async function retire(row: ClientProductRow) {
+    if (
+      !window.confirm(
+        `Retirar ${row.name}. El cliente deja de tenerlo ahora mismo y, si lo paga con una suscripción, se cancela en Stripe sin devolver lo ya cobrado. No se puede deshacer: para volver habría que contratarlo otra vez.`,
+      )
+    ) {
+      return;
+    }
     setBusyId(row.id);
     try {
-      const res = await fetch(`/api/admin/portal/client-products/${row.id}`, {
+      const res = await stepUpFetch(`/api/admin/portal/client-products/${row.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: 'cancelled' }),
       });
       if (!res.ok) {
         const detail = await res.json().catch(() => null);
-        throw new Error(detail?.error ?? `HTTP ${res.status}`);
+        throw new Error(
+          detail?.error === 'stripe_cancel_failed'
+            ? 'Stripe no ha confirmado la cancelación, así que no se ha cambiado nada. Inténtalo otra vez.'
+            : (detail?.error ?? `HTTP ${res.status}`),
+        );
       }
       showToast({ kind: 'success', message: `${row.name} retirado del cliente.` });
       refresh();
@@ -143,14 +156,14 @@ export function ProductAssignment({ clientId, assigned, assignable }: ProductAss
     const target = assignable.find((p) => p.id === productId);
     if (
       !window.confirm(
-        `Cambiar ${row.name} a ${target?.name ?? 'el escalón elegido'}. La contratación actual se da de baja y la nueva hereda sus pasos, su conocimiento, su widget y sus canales. Stripe no se toca.`,
+        `Cambiar ${row.name} a ${target?.name ?? 'el escalón elegido'}. La contratación actual se da de baja y la nueva hereda sus pasos, su conocimiento, su widget y sus canales. La suscripción pasa a la nueva con el precio de siempre: si cambia la cuota, ajústala en Stripe.`,
       )
     ) {
       return;
     }
     setBusyId(row.id);
     try {
-      const res = await fetch(`/api/admin/portal/client-products/${row.id}/change-tier`, {
+      const res = await stepUpFetch(`/api/admin/portal/client-products/${row.id}/change-tier`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ productId }),
@@ -158,7 +171,7 @@ export function ProductAssignment({ clientId, assigned, assignable }: ProductAss
       const detail = await res.json().catch(() => null);
       if (!res.ok) throw new Error(detail?.error ?? `HTTP ${res.status}`);
       const billingWarning = detail?.oldSubscriptionStillBilling
-        ? ' Ojo: la suscripción de Stripe de la contratación anterior sigue cobrando; cámbiala allí.'
+        ? ' Ojo: Stripe sigue cobrando el precio anterior; si cambia la cuota, ajústala allí.'
         : '';
       showToast({ kind: billingWarning ? 'error' : 'success', message: `Escalón cambiado a ${target?.name ?? 'el nuevo'}.${billingWarning}` });
       refresh();
@@ -194,7 +207,8 @@ export function ProductAssignment({ clientId, assigned, assignable }: ProductAss
 
   return (
     <section className="card space-y-4" aria-label="Productos contratados" data-testid="product-assignment">
-      <header className="flex items-center justify-between">
+      {stepUpModal}
+      <header className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-lg font-semibold">Productos contratados</h2>
       </header>
       <p className="text-sm text-kairikos-muted" data-testid="product-assignment-note">
@@ -236,7 +250,7 @@ export function ProductAssignment({ clientId, assigned, assignable }: ProductAss
                   {row.cancelledAt ? ` · Retirado ${DATE_FORMAT.format(new Date(row.cancelledAt))}` : ''}
                 </span>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className={STATUS_PILL[row.status] ?? 'pill-muted'}>{STATUS_LABEL[row.status] ?? row.status}</span>
                 {row.status === 'cancelled' ? (
                   <button

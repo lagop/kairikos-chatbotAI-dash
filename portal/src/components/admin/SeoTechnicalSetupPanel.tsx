@@ -258,7 +258,7 @@ export function SeoTechnicalSetupPanel({
           )}
         </p>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <input
               type="number"
               min={1}
@@ -268,7 +268,8 @@ export function SeoTechnicalSetupPanel({
               value={cadenceOverride}
               onChange={(e) => setCadenceOverride(e.target.value)}
               placeholder={String(globalMinIntervalDays)}
-              data-testid="seo-cadence-override-input"
+              aria-label="Días entre artículos"
+                data-testid="seo-cadence-override-input"
             />
             <span className="text-sm text-kairikos-muted">días</span>
           </div>

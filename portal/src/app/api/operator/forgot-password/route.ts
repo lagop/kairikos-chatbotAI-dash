@@ -13,10 +13,13 @@
 // Failure semantics:
 //   * Body validation fails       → 400 { error: 'invalid_body' }
 //   * DB not configured           → 503 { error: 'service_unavailable' }
-//   * Resend send fails           → 500 { error: 'email_send_failed' }
-//     (the token row is invalidated before returning so a retry does not
-//      silently succeed if Resend flakes)
-//   * Operator unknown / inactive → 200 { ok: true }  (no enumeration)
+//   * Everything else             → 200 { ok: true }, always and at once.
+//
+// 2026-12-26 (pre-launch audit): the lookup, the token and the send happen
+// AFTER answering. Until then a failed send returned 500 only when the
+// operator existed, and a successful one took as long as Resend did — both
+// told anyone which addresses are operators. A failed send is logged and its
+// token burned; the operator sees no email and asks again.
 //
 // The plaintext token never leaves this function. Only the Resend email
 // URL sees it, and only via the URL inside the email body.
@@ -28,6 +31,7 @@ import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { sendEmail, buildPasswordResetHtml } from '@/lib/auth-email';
 import { InMemoryRateLimiter } from '@/lib/operator-crypto';
 import { clientIpFromHeaders } from '@/lib/client-ip';
+import { logError } from '@/lib/observability';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -37,7 +41,9 @@ const ForgotPasswordSchema = z.object({
 });
 
 const TOKEN_EXPIRY_HOURS = 2;
-const PORTAL_BASE_URL = process.env.NEXT_PUBLIC_PORTAL_URL ?? 'http://localhost:3001';
+// `||` y no `??`: declarada y vacía dejaría el enlace sin dominio (trampa 4 de
+// CLAUDE.md).
+const PORTAL_BASE_URL = process.env.NEXT_PUBLIC_PORTAL_URL || 'https://portal.kairikos.cloud';
 
 const ipRateLimiter = new InMemoryRateLimiter(15 * 60 * 1000);
 const emailRateLimiter = new InMemoryRateLimiter(15 * 60 * 1000);
@@ -78,14 +84,20 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'too_many_requests' }, { status: 429 });
   }
 
-  // Look up the operator. No enumeration: silently return ok when unknown.
+  // Sin await a propósito: ver la cabecera. El servidor es un proceso de Node
+  // que sigue vivo (no una función que se congela al responder).
+  void sendReset(normalizedEmail).catch((err) =>
+    logError('operator_forgot_password.failed', err, { route: 'api/operator/forgot-password' }, 'error'),
+  );
+  return NextResponse.json({ ok: true });
+}
+
+async function sendReset(normalizedEmail: string): Promise<void> {
   const operator = await prisma.operator.findUnique({
     where: { email: normalizedEmail },
     select: { id: true, email: true, isActive: true },
   });
-  if (!operator || !operator.isActive) {
-    return NextResponse.json({ ok: true });
-  }
+  if (!operator || !operator.isActive) return;
 
   // Invalidate any existing unused tokens for this email.
   await prisma.passwordResetToken.updateMany({
@@ -128,9 +140,6 @@ export async function POST(req: NextRequest) {
       where: { email: normalizedEmail, usedAt: null, tokenHash: hash },
       data: { usedAt: new Date() },
     });
-    console.error('[operator-forgot-password] email send failed:', err);
-    return NextResponse.json({ error: 'email_send_failed' }, { status: 500 });
+    throw err;
   }
-
-  return NextResponse.json({ ok: true });
 }

@@ -193,6 +193,8 @@ export interface DesignedWebsiteBuildInput {
   now: Date;
   /** Entrega 5: la dirección pública (website-publish.ts, publicSiteUrl). */
   siteUrl?: string | null;
+  /** En nuestro alojamiento, sí (ver SiteRenderContext.sinBarraFinal). */
+  sinBarraFinal?: boolean;
   /** 28/10/2026 — el logo y las fotos que subió el cliente y cita el
    *  contenido (site-uploads.ts, referencedImageFiles). */
   uploads?: WebsiteFile[];
@@ -259,6 +261,7 @@ export async function buildDesignedWebsiteFiles(input: DesignedWebsiteBuildInput
     // Entrega 4: aviso legal, privacidad y cookies en toda web publicada.
     legales: true,
     siteUrl: input.siteUrl ?? null,
+    sinBarraFinal: input.sinBarraFinal ?? false,
     now: input.now,
     edicion: input.edicion,
   });

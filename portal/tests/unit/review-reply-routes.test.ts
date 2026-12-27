@@ -163,11 +163,21 @@ describe('POST .../reviews/[reviewId]/publish', () => {
     expect(body.error).toBe('needs_reconnect');
   });
 
+  it('el borrador tampoco devuelve el error del proveedor de IA', async () => {
+    mockState.generateReviewReplyDraft.mockResolvedValueOnce({ ok: false, error: 'anthropic_api_error:529 interno' });
+    const { POST } = await import('@/app/api/portal/google-business/reviews/[reviewId]/draft/route');
+    const res = await POST(makeRequest({}), { params: { reviewId: 'review_1' } });
+    expect(res.status).toBeGreaterThanOrEqual(500);
+    expect(await res.text()).not.toContain('anthropic');
+  });
+
   it('returns 502 for a generic api_error', async () => {
     mockState.publishReplyToReview.mockResolvedValueOnce({ ok: false, error: 'api_error', detail: 'boom' });
     const { POST } = await import('@/app/api/portal/google-business/reviews/[reviewId]/publish/route');
     const res = await POST(makeRequest({ comment: 'x' }), { params: { reviewId: 'review_1' } });
     expect(res.status).toBe(502);
+    // Lo que diga Google se queda en el log, no llega al cliente.
+    expect(await res.text()).not.toContain('boom');
   });
 
   it('404s when the review belongs to a different client', async () => {

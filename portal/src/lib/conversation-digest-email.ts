@@ -1,5 +1,6 @@
 import 'server-only';
 import { notifyFromAddress } from './email-sender';
+import { portalBaseUrl } from './portal-base-url';
 
 // =============================================================================
 // Canales Fase 7 — email best-effort al cliente cuando se genera un
@@ -12,7 +13,7 @@ import { notifyFromAddress } from './email-sender';
 // =============================================================================
 
 const FROM_ADDRESS = notifyFromAddress();
-const PORTAL_BASE_URL = process.env.NEXT_PUBLIC_PORTAL_URL ?? 'https://portal.kairikos.com';
+const PORTAL_BASE_URL = portalBaseUrl();
 const PORTAL_CONVERSATIONS_URL = `${PORTAL_BASE_URL}/portal/conversations`;
 
 function escapeHtml(value: string): string {

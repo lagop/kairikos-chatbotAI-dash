@@ -245,6 +245,7 @@ export default async function AdminClientWizardPage(props: PageProps) {
         label: s.label,
         visible: s.visible,
         autoConfigured: s.autoConfigured,
+        status: s.status,
         v11Deferred: s.v11Deferred,
       }));
 

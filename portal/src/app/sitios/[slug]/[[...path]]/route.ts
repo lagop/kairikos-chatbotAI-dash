@@ -65,11 +65,14 @@ export async function GET(
 
     // Por la dirección provisional, las rutas relativas del HTML se resuelven
     // contra /sitios/<slug>/… (ver hosted-site-paths.ts). Por un dominio
-    // propio la web vive en la raíz y se sirve tal cual.
+    // propio la web vive en la raíz. En los dos casos los enlaces a páginas
+    // salen sin barra final, que es como contestan y como dice la canónica.
     let body: Uint8Array = new Uint8Array(file.content);
-    if (file.contentType.startsWith('text/html') && isPortalHost(req.headers.get('x-forwarded-host') ?? req.headers.get('host'), process.env.NEXT_PUBLIC_PORTAL_URL)) {
+    if (file.contentType.startsWith('text/html')) {
+      const porElPortal = isPortalHost(req.headers.get('x-forwarded-host') ?? req.headers.get('host'), process.env.NEXT_PUBLIC_PORTAL_URL);
+      const raiz = porElPortal ? `/sitios/${params.slug}/` : '/';
       const dir = requested.includes('/') ? `${requested.slice(0, requested.lastIndexOf('/'))}/` : '';
-      body = new TextEncoder().encode(rewriteRelativeUrls(Buffer.from(file.content).toString('utf8'), `/sitios/${params.slug}/${dir}`));
+      body = new TextEncoder().encode(rewriteRelativeUrls(Buffer.from(file.content).toString('utf8'), `${raiz}${dir}`));
     }
 
     return new NextResponse(body, {

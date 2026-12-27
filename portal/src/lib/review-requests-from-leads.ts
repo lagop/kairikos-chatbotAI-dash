@@ -231,8 +231,20 @@ async function sweepConnection(
     channel: 'email',
   });
 
+  if (!created.ok && created.error === 'all_recipients_skipped') {
+    // 26/12/2026 — se han dado de baja (el periodo de gracia ya se miró
+    // arriba). Es una decisión, no un fallo: sellarlos evita volver a
+    // intentarlo en cada tick.
+    await stampRequested(prisma, toInvite.map((a) => a.leadId), now);
+    return {
+      ...empty,
+      skippedNoAddress: unusableIds.length,
+      skippedCooldown: cooledDown.length + toInvite.length,
+    };
+  }
+
   if (!created.ok) {
-    // 'no_review_url' es transitorio de verdad: la ficha de Google puede
+    // 'no_review_url' (y desde el 26/12/2026 los topes por día y mes) es transitorio de verdad: la ficha de Google puede
     // no haber devuelto todavía el enlace. Estos leads NO se sellan, así
     // que vuelven al siguiente tick y se caen solos al salir de la
     // ventana de frescura si el problema no se arregla.

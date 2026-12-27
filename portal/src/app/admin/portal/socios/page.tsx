@@ -3,9 +3,11 @@ import { redirect } from 'next/navigation';
 import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { getSession } from '@/lib/session';
 import { PageHeading } from '@/components/portal/PageHeading';
+import { portalBaseUrl } from '@/lib/portal-base-url';
 import { EmptyState } from '@/components/portal/EmptyState';
 import { loadCommissionReport } from '@/lib/referrals';
 import { createReferralCodeAction, toggleReferralCodeAction } from './actions';
+import { adminLoginPathFor } from '@/lib/login-return';
 
 export const dynamic = 'force-dynamic';
 
@@ -35,7 +37,7 @@ const EUR = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR',
 
 export default async function PartnersPage() {
   const session = await getSession();
-  if (!session.isOperator) redirect('/admin/login');
+  if (!session.isOperator) redirect(adminLoginPathFor('/admin/portal/socios'));
 
   const rows = isDatabaseConfigured ? await loadCommissionReport(prisma) : [];
   // Para el desplegable de referidos: quién puede recomendar es quien ya es
@@ -45,7 +47,7 @@ export default async function PartnersPage() {
     ? await prisma.chatbotClient.findMany({ select: { id: true, name: true }, orderBy: { name: 'asc' }, take: 500 })
     : [];
 
-  const origin = process.env.NEXT_PUBLIC_PORTAL_URL ?? '';
+  const origin = portalBaseUrl();
 
   return (
     <div className="space-y-6">

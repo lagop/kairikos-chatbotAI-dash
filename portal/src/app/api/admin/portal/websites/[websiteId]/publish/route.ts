@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { authenticateAdminRequest } from '@/lib/operator-session';
+import { requireTotpStepUp } from '@/lib/operator-totp-stepup';
 import { publishWebsite } from '@/lib/website-publish';
 
 export const dynamic = 'force-dynamic';
@@ -13,10 +14,10 @@ export const maxDuration = 60;
 /**
  * POST /api/admin/portal/websites/[websiteId]/publish
  *
- * Publica el sitio en el alojamiento del cliente. Sin TOTP: la credencial ya
- * está guardada (eso sí lo pidió) y publicar es la acción del día a día —
- * pedir el segundo factor cada vez que se corrige una errata acabaría con el
- * operador apuntándose el código en un papel.
+ * Publica el sitio en el alojamiento del cliente. Con TOTP reciente desde el
+ * 26/12/2026 (auditoría previa al lanzamiento): sobrescribe la web de un
+ * tercero. El código vale cinco minutos, así que una tanda de correcciones se
+ * publica con uno solo.
  *
  * Idempotente: sube los mismos archivos encima. Se puede pulsar dos veces
  * sin romper nada.
@@ -25,6 +26,8 @@ export async function POST(req: NextRequest, props: { params: Promise<{ websiteI
   const params = await props.params;
   const auth = await authenticateAdminRequest(req);
   if (!auth.ok) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  const stepUp = await requireTotpStepUp(req);
+  if (!stepUp.ok) return NextResponse.json({ error: stepUp.error }, { status: stepUp.status });
   if (!isDatabaseConfigured) return NextResponse.json({ error: 'service_unavailable' }, { status: 503 });
 
   const operator =

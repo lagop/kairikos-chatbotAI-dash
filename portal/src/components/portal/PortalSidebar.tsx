@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { portalNavFor, PORTAL_PROFILE_ITEM, type PortalNavItem } from '@/lib/portal-nav';
+import { portalNavFor, PORTAL_PROFILE_ITEM, type PortalNavItem, type PortalNavOptions } from '@/lib/portal-nav';
 import { ICON_BY_HREF, FALLBACK_ICON } from '@/components/portal/portal-nav-icons';
 import { CollapsibleNavGroup } from '@/components/portal/CollapsibleNavGroup';
 
@@ -62,14 +62,12 @@ function SidebarLink({ item, pathname, nested }: { item: PortalNavItem; pathname
 
 export function PortalSidebar({
   pathname,
-  showVillas = false,
-  showCartera = false,
+  nav = {},
 }: {
   pathname: string;
-  showVillas?: boolean;
-  showCartera?: boolean;
+  nav?: PortalNavOptions;
 }) {
-  const SIDEBAR_ITEMS: readonly PortalNavItem[] = [...portalNavFor({ villas: showVillas, cartera: showCartera }), PORTAL_PROFILE_ITEM];
+  const SIDEBAR_ITEMS: readonly PortalNavItem[] = [...portalNavFor(nav), PORTAL_PROFILE_ITEM];
   const topLevelItems = SIDEBAR_ITEMS.filter((item) => !item.parentHref);
 
   return (
@@ -110,8 +108,8 @@ export function PortalSidebar({
       </ul>
       {SIDEBAR_ITEMS.some((item) => item.badge) ? (
         <p className="mt-6 px-3 text-[11px] leading-relaxed text-kairikos-muted">
-          Las secciones marcadas como <span className="font-semibold text-kairikos-text">Pronto</span> forman parte del Dashboard v2 y se
-          activarán en las próximas fases.
+          Las secciones marcadas como <span className="font-semibold text-kairikos-text">Pronto</span> todavía no
+          están disponibles.
         </p>
       ) : null}
     </nav>

@@ -158,21 +158,25 @@ export async function sendDailyDigests(
         continue;
       }
 
+      // Crear la fila antes de enviar no bastaba: otra pasada a la vez la
+      // encontraba ya creada y sin sentAt, y la daba por un envío fallido que
+      // reintentar. Se reclama con sentAt, y se suelta si Meta dice que no.
+      const claimed = await prisma.recallDigest.updateMany({
+        where: { id: digestId, sentAt: null },
+        data: { sentAt: now, sendError: null },
+      });
+      if (claimed.count === 0) continue;
+
       const sent = await sendTemplate(sender.token, sender.phoneNumberId, subscription.ownerWhatsapp, {
         ...DIGEST_TEMPLATES.daily,
         bodyParams: [String(calls.length), buildDigestList(calls)],
       });
 
       if (!sent.ok) {
-        await recordDigestFailure(prisma, digestId, sent.error);
+        await recordDigestFailure(prisma, digestId, sent.error, sent.maybeSent);
         result.failed += 1;
         continue;
       }
-
-      await prisma.recallDigest.update({
-        where: { id: digestId },
-        data: { sentAt: now, sendError: null },
-      });
       result.sent += 1;
     } catch (err) {
       result.failed += 1;
@@ -220,11 +224,17 @@ async function createDigestRow(
   }
 }
 
-async function recordDigestFailure(prisma: PrismaClient, digestId: string, error: string): Promise<void> {
+async function recordDigestFailure(
+  prisma: PrismaClient,
+  digestId: string,
+  error: string,
+  maybeSent = false,
+): Promise<void> {
   await prisma.recallDigest
     .update({
       where: { id: digestId },
-      data: { sendError: error.slice(0, 500), attempts: { increment: 1 } },
+      // Si Meta no llegó a contestar, sentAt se queda: puede haberle llegado.
+      data: { sendError: error.slice(0, 500), attempts: { increment: 1 }, ...(maybeSent ? {} : { sentAt: null }) },
     })
     .catch(() => null);
 }
@@ -484,6 +494,13 @@ export async function sweepReviewReminders(
       if (!sender) continue;
 
       const businessName = request.campaign.client.companyName ?? request.campaign.client.name;
+      // Reclamado antes de enviar y devuelto si falla: un corte del proveedor
+      // retrasa el recordatorio en vez de gastarlo.
+      const claimed = await prisma.reviewRequest.updateMany({
+        where: { id: request.id, remindedAt: null },
+        data: { remindedAt: now },
+      });
+      if (claimed.count === 0) continue;
       const sent = await dispatchReviewRequest(
         'whatsapp',
         {
@@ -497,12 +514,13 @@ export async function sweepReviewReminders(
       );
 
       if (!sent.ok) {
+        // Si pudo salir, la marca se queda: mejor sin recordatorio que con dos.
+        if (!sent.maybeSent) {
+          await prisma.reviewRequest.update({ where: { id: request.id }, data: { remindedAt: null } });
+        }
         result.failed += 1;
         continue;
       }
-      // Stamped only after a successful send, so a provider outage delays
-      // the reminder rather than consuming it.
-      await prisma.reviewRequest.update({ where: { id: request.id }, data: { remindedAt: now } });
       result.reminded += 1;
     } catch (err) {
       result.failed += 1;

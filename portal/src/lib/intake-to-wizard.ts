@@ -20,7 +20,8 @@ import { TIMEZONE_DEFAULT } from './wizard-templates';
 // wizard payloads.
 //
 // Seven of the eleven wizard steps overlap with fields the client already
-// answered in `/chatbot/intake` — see docs/... (the plan artifact's table).
+// answered in `/chatbot/intake` (retirado el 26/12/2026: ver
+// intake-redirect.ts; la ruta POST sigue) — see docs/... (the plan artifact's table).
 // This module is the one place that translation happens, and it is
 // deliberately conservative: a step is only returned when its mapped
 // payload passes that step's OWN Zod schema (the same one the wizard PATCH

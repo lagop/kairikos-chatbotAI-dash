@@ -10,6 +10,7 @@ import {
 } from '@/lib/operator-notify';
 import { createSupportRequest } from '@/lib/support-requests';
 import { safeInternalPath } from '@/lib/safe-redirect';
+import { logError } from '@/lib/observability';
 
 const OPERATOR_COOKIE = 'kairikos-portal-operator';
 const HELP_REQUEST_KIND = 'help-request';
@@ -200,10 +201,8 @@ async function handleHelpRequest(req: NextRequest): Promise<NextResponse> {
     html,
   });
   if (!sent.ok) {
-    return NextResponse.json(
-      { error: 'resend_send_failed', detail: sent.error },
-      { status: 502 },
-    );
+    logError('portal.help_request.send_failed', new Error(sent.error), { clientId: client.id }, 'error');
+    return NextResponse.json({ error: 'resend_send_failed' }, { status: 502 });
   }
 
   // Esta fila solo sirve para no mandar dos correos el mismo día. Desde el

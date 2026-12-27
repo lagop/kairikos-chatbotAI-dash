@@ -53,17 +53,21 @@ const MADRID = 'Europe/Madrid';
 const state = {
   subFindMany: vi.fn(),
   subUpdate: vi.fn(),
+  subClaim: vi.fn(),
   callFindMany: vi.fn(),
   reviewRequestCount: vi.fn(),
   googleReviewFindMany: vi.fn(),
   usageUpsert: vi.fn(),
   usageUpdate: vi.fn(),
+  usageClaim: vi.fn(),
 };
 
 const prisma = {
   recallSubscription: {
     findMany: (...a: unknown[]) => state.subFindMany(...a),
     update: (...a: unknown[]) => state.subUpdate(...a),
+    // 26/12/2026 — la reclamación antes de enviar; send-claims.test.ts la prueba con estado.
+    updateMany: (...a: unknown[]) => state.subClaim(...a),
   },
   callEvent: { findMany: (...a: unknown[]) => state.callFindMany(...a) },
   reviewRequest: { count: (...a: unknown[]) => state.reviewRequestCount(...a) },
@@ -71,6 +75,7 @@ const prisma = {
   recallUsageMonth: {
     upsert: (...a: unknown[]) => state.usageUpsert(...a),
     update: (...a: unknown[]) => state.usageUpdate(...a),
+    updateMany: (...a: unknown[]) => state.usageClaim(...a),
   },
 } as unknown as PrismaClient;
 
@@ -96,6 +101,8 @@ beforeEach(() => {
 
   state.subFindMany.mockResolvedValue([]);
   state.subUpdate.mockResolvedValue({});
+  state.subClaim.mockResolvedValue({ count: 1 });
+  state.usageClaim.mockResolvedValue({ count: 1 });
   state.callFindMany.mockResolvedValue([]);
   state.reviewRequestCount.mockResolvedValue(0);
   state.googleReviewFindMany.mockResolvedValue([]);
@@ -262,7 +269,7 @@ describe('sendMonthlyReports', () => {
     const template = mockState.sendTemplate.mock.calls[0][3];
     // Named month, recovered, contacted, new reviews, rating.
     expect(template.bodyParams).toEqual(['julio', '1', '1', '1', '5.0']);
-    expect(state.subUpdate.mock.calls[0][0].data.lastReportAt).toBe(FIRST_OF_MONTH);
+    expect(state.subClaim.mock.calls[0][0].data.lastReportAt).toBe(FIRST_OF_MONTH);
   });
 
   it('says "sin datos" rather than a rating of zero', async () => {
@@ -298,8 +305,12 @@ describe('sendMonthlyReports', () => {
     mockState.sendTemplate.mockResolvedValue({ ok: false, error: 'rate limited', code: 131056 });
 
     await expect(sendMonthlyReports(prisma, { now: FIRST_OF_MONTH })).resolves.toMatchObject({ failed: 1 });
-    // Advancing here would lose the client's month silently and forever.
-    expect(state.subUpdate).not.toHaveBeenCalled();
+    // Leaving it advanced would lose the client's month silently and
+    // forever: the claim goes back to the value that was read.
+    expect(state.subUpdate.mock.calls[0][0].data.lastReportAt).toEqual(
+      state.subClaim.mock.calls[0][0].where.lastReportAt,
+    );
+    expect(state.subUpdate.mock.calls[0][0].data.lastReportAt).not.toBe(FIRST_OF_MONTH);
   });
 
   it('does nothing on a day that is not the first', async () => {
@@ -376,7 +387,7 @@ describe('rollUpUsage', () => {
     // for that client that day.
     expect(notification.kind).toBe('usage-spike');
     expect(notification.subject).toContain('Fontanería Aurora');
-    expect(state.usageUpdate.mock.calls[0][0].data).toEqual({ alertedAt: FIRST_OF_MONTH });
+    expect(state.usageClaim.mock.calls[0][0].data).toEqual({ alertedAt: FIRST_OF_MONTH });
   });
 
   it('warns once per month, not once per tick', async () => {
@@ -394,7 +405,8 @@ describe('rollUpUsage', () => {
     mockState.sendOperatorNotification.mockResolvedValue({ ok: false, error: 'resend down' });
 
     await expect(rollUpUsage(prisma, { now: FIRST_OF_MONTH })).resolves.toMatchObject({ alerted: 0 });
-    expect(state.usageUpdate).not.toHaveBeenCalled();
+    // Reclamado y devuelto: el tick siguiente lo vuelve a intentar.
+    expect(state.usageUpdate.mock.calls[0][0].data).toEqual({ alertedAt: null });
   });
 
   it('still records usage when no operator recipients are configured', async () => {

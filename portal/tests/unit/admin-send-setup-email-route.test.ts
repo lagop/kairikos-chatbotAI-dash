@@ -33,6 +33,7 @@ vi.mock('@/lib/prisma', () => ({
   prisma: {
     chatbotClientUser: { findFirst: (...args: unknown[]) => mockState.findFirstClientUser(...args) },
     user: { findUnique: (...args: unknown[]) => mockState.findUniqueUser(...args) },
+    operatorAction: { create: async () => ({}) },
   },
   isDatabaseConfigured: true,
 }));

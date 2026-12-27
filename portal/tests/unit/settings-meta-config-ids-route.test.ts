@@ -15,6 +15,10 @@ const mockState = vi.hoisted(() => ({
 vi.mock('@/lib/operator-session', () => ({
   authenticateAdminRequest: (...args: unknown[]) => mockState.authenticateAdminRequest(...args),
 }));
+// El segundo factor de estas rutas se prueba en admin-step-up-routes.test.ts.
+vi.mock('@/lib/operator-totp-stepup', () => ({
+  requireTotpStepUp: async () => ({ ok: true, operatorId: 'op_1', sessionId: 's_1' }),
+}));
 
 vi.mock('@/lib/prisma', () => ({
   prisma: {
@@ -86,12 +90,6 @@ describe('POST /api/admin/portal/settings/meta/config-ids', () => {
       { configId: '1060055623097597', coexistenceConfigId: null, pagesConfigId: '4629266477305190' },
       expect.anything(),
     );
-  });
-
-  it('never requires TOTP step-up — accepts a plain admin session', async () => {
-    const { POST } = await import('@/app/api/admin/portal/settings/meta/config-ids/route');
-    const res = await POST(makeRequest(VALID_BODY));
-    expect(res.status).toBe(200);
   });
 
   it('saves on the happy path', async () => {

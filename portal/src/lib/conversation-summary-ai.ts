@@ -1,6 +1,8 @@
 import 'server-only';
 import { logError } from './observability';
 import { resolveActiveAnthropicCredentials } from './anthropic-credentials';
+import { fetchAi } from './outbound-fetch';
+import { parseJsonObject } from './ai-json';
 
 // =============================================================================
 // Canales Fase 7 — resume, para el dueño del negocio, la actividad del
@@ -98,15 +100,11 @@ interface ParsedDigest {
 
 /** Isolated so malformed-JSON handling can be tested without a fetch mock. */
 export function parseDigestResponse(text: string): ParsedDigest | null {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(text);
-  } catch {
-    return null;
-  }
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const obj = raw as Record<string, unknown>;
-  if (typeof obj.summaryText !== 'string') return null;
+  // 26/12/2026 — con la valla ```json que Haiku pone aunque se le pida que no.
+  // Era el único módulo de IA que parseaba a pelo: cada valla era un resumen
+  // perdido, y el cliente recibía «no se pudo generar».
+  const obj = parseJsonObject(text);
+  if (!obj || typeof obj.summaryText !== 'string') return null;
   const highlightsRaw = Array.isArray(obj.highlights) ? obj.highlights : [];
   const highlights = highlightsRaw
     .filter((h): h is string => typeof h === 'string')
@@ -136,7 +134,7 @@ export async function generateConversationDigest(
   ].join('\n');
 
   try {
-    const res = await fetch(`${baseUrl}/v1/messages`, {
+    const res = await fetchAi(`${baseUrl}/v1/messages`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
