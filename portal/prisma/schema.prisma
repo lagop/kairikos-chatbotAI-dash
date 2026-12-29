@@ -775,11 +775,20 @@ model Product {
   // UPDATE a mano para algo que ya tenía interfaz. Un comentario que
   // describe el pasado es tan caro como uno que miente.
   selfServeEligible      Boolean  @default(false) @map("self_serve_eligible")
+  // 29/12/2026 — «en lanzamiento»: se anuncia con su precio pero todavía no se
+  // puede activar (hoy, lo que depende de Meta o de Google). Mientras sea true
+  // el cliente no puede pagarlo por ningún camino y en su lugar deja un
+  // contacto (LaunchInterest). Va aparte de selfServeEligible a propósito: ese
+  // dice CÓMO se contrata cuando ya está a la venta, y recall seguirá siendo
+  // «hablando con nosotros» después de lanzarse. Se cambia en
+  // /admin/portal/settings/launch. Ver lib/launch.ts.
+  launchPending          Boolean  @default(false) @map("launch_pending")
   createdAt              DateTime @default(now()) @map("created_at")
 
-  clientProducts ClientProduct[]
-  auditLogs      ClientProductAudit[]
-  catalogAudits  StripeCatalogAudit[]
+  clientProducts  ClientProduct[]
+  auditLogs       ClientProductAudit[]
+  catalogAudits   StripeCatalogAudit[]
+  launchInterests LaunchInterest[]
 
   @@unique([code, tier])
   @@index([code])
@@ -4884,6 +4893,28 @@ model CalculatorLead {
   createdAt          DateTime  @default(now()) @map("created_at")
 
   @@index([createdAt])
+}
+
+// =============================================================================
+// 29/12/2026 — quien ha pedido que le avisemos cuando se abra un producto en
+// lanzamiento (Product.launchPending). Solo para eso: no es un consentimiento
+// comercial, y el formulario lo dice. Se borra con el resto de contactos de la
+// web a los tres años (lib/retention-purge.ts), o a mano desde el panel.
+// =============================================================================
+model LaunchInterest {
+  id           String   @id @default(uuid()) @db.Uuid
+  productId    String   @map("product_id") @db.Uuid
+  email        String
+  name         String
+  businessName String?  @map("business_name")
+  ipHash       String?  @map("ip_hash")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([productId, email])
+  @@index([createdAt])
+  @@map("launch_interest")
 }
 
 // =============================================================================

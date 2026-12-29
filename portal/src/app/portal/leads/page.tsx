@@ -94,7 +94,7 @@ export default async function PortalLeadsPage(
     if (isDatabaseConfigured && resolved.source === 'database') {
       const [leadsProducts, leadsPendingRow, prospectingProducts, prospectingPendingRow] = await Promise.all([
         prisma.product.findMany({
-          where: { code: 'leads', isActive: true, selfServeEligible: true },
+          where: { code: 'leads', isActive: true, selfServeEligible: true, launchPending: false },
           orderBy: { priceCents: 'asc' },
           select: { id: true, tier: true, priceCents: true, setupFeeCents: true, currency: true, stripeAnnualPriceId: true },
         }),
@@ -108,7 +108,7 @@ export default async function PortalLeadsPage(
         // que la puerta de entrada económica ('leads') y la de más
         // valor ('prospecting') tienen sentido en la misma pitch.
         prisma.product.findMany({
-          where: { code: 'prospecting', isActive: true, selfServeEligible: true },
+          where: { code: 'prospecting', isActive: true, selfServeEligible: true, launchPending: false },
           orderBy: { priceCents: 'asc' },
           select: { id: true, tier: true, priceCents: true, setupFeeCents: true, currency: true, stripeAnnualPriceId: true },
         }),

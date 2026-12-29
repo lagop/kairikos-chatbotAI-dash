@@ -83,7 +83,7 @@ export default async function PortalHome(
       // selfServeEligible, como en /portal/productos: si no, aquí se ofrecía un
       // producto que allí no aparece. La web va aparte, por presupuesto.
       const allActiveProducts = await prisma.product.findMany({
-        where: { isActive: true, kind: 'plan', OR: [{ selfServeEligible: true }, { code: 'web' }] },
+        where: { isActive: true, kind: 'plan', OR: [{ selfServeEligible: true, launchPending: false }, { code: 'web' }] },
         select: { code: true },
       });
       // Bug found 2026-08-22 via manual QA: 'web' kept appearing here as

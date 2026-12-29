@@ -94,6 +94,17 @@ describe('POST /api/portal/billing/checkout — auth and guards', () => {
   });
 });
 
+describe('POST /api/portal/billing/checkout — en lanzamiento', () => {
+  it('409s y no abre ningún pago, aunque el escalón sea de autoservicio', async () => {
+    mockState.findUniqueProduct.mockResolvedValueOnce({ code: 'reviews', selfServeEligible: true, launchPending: true });
+    const { POST } = await import('@/app/api/portal/billing/checkout/route');
+    const res = await POST(makeRequest({ productId: PRODUCT_ID }));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: 'product_launch_pending' });
+    expect(mockState.createProductCheckoutSession).not.toHaveBeenCalled();
+  });
+});
+
 describe('POST /api/portal/billing/checkout — delegation and status mapping', () => {
   it('calls createProductCheckoutSession with the session clientId and a client:<id> actor', async () => {
     const { POST } = await import('@/app/api/portal/billing/checkout/route');

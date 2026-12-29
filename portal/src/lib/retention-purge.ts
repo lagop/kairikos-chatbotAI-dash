@@ -67,6 +67,7 @@ export interface RetentionPurgeResult {
   calculatorLeadsDeleted: number;
   draftRequestsDeleted: number;
   premiumQuotesDeleted: number;
+  launchInterestsDeleted: number;
   ownProspectsDeleted: number;
   ownProspectsMinimized: number;
 }
@@ -139,12 +140,17 @@ async function purgeToolContacts(prisma: PrismaClient, now: Date) {
   // ciudad de un autónomo también le identifican, y lo que no identifica de
   // estas herramientas (las cachés de «¿Qué vendes?», la auditoría pública y
   // la competencia por zona) vive en otras tablas que no guardan contactos.
-  const [calculator, drafts, premium] = await prisma.$transaction([
+  const [calculator, drafts, premium, launch] = await prisma.$transaction([
     prisma.calculatorLead.deleteMany({ where }),
     prisma.publicDraftRequest.deleteMany({ where }),
     prisma.premiumQuoteRequest.deleteMany({ where }),
+    // «Avísame» de un producto en lanzamiento: sin contactedAt, cuenta desde
+    // que lo dejó.
+    prisma.launchInterest.deleteMany({
+      where: { createdAt: { lt: retentionCutoff(now, TOOL_CONTACT_RETENTION_YEARS) } },
+    }),
   ]);
-  return { calculatorLeadsDeleted: calculator.count, draftRequestsDeleted: drafts.count, premiumQuotesDeleted: premium.count };
+  return { calculatorLeadsDeleted: calculator.count, draftRequestsDeleted: drafts.count, premiumQuotesDeleted: premium.count, launchInterestsDeleted: launch.count };
 }
 
 async function minimizeOpposedProspects(prisma: PrismaClient, now: Date): Promise<number> {

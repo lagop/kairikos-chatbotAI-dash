@@ -116,6 +116,14 @@ describe('POST /api/public/self-serve-signup', () => {
     expect(res.status).toBe(400);
   });
 
+  it('409s y no crea la cuenta si el producto está en lanzamiento', async () => {
+    mockState.findUniqueProduct.mockResolvedValueOnce({ id: PRODUCT_ID, code: 'reviews', isActive: true, selfServeEligible: true, launchPending: true });
+    const { POST } = await import('@/app/api/public/self-serve-signup/route');
+    const res = await POST(makeRequest(VALID_BODY));
+    expect(res.status).toBe(409);
+    expect(mockState.createClientForSelfServe).not.toHaveBeenCalled();
+  });
+
   it('400s when the product is not self-serve eligible', async () => {
     mockState.findUniqueProduct.mockResolvedValueOnce({ id: PRODUCT_ID, code: 'recall', isActive: true, selfServeEligible: false });
     const { POST } = await import('@/app/api/public/self-serve-signup/route');

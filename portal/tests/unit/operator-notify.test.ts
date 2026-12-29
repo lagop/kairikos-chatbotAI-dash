@@ -24,7 +24,7 @@ describe('ALLOWED_KINDS', () => {
   // 24/09/2026 — diez: 'churn-risk' es el barrido de salud de clientes (A8/A6).
   // Kind propio y no 'stuck' porque el dedupe es (cliente, kind, día) y
   // compartirlo haría que un aviso silenciara al otro ese día.
-  it('exposes the sixteen contract kinds (WP-11 added help-request and go-live-ready; Fase 11 usage-spike; connection-lost 2026-09-15; churn-risk 2026-09-24; daily-call-list 2026-10-04; premium-quote 2026-11-09; chat-retention-short 2026-11-25; client-data-exit 2026-11-26; email-undelivered 2026-12-18; cron-failed 2026-12-26)', () => {
+  it('exposes the seventeen contract kinds (WP-11 added help-request and go-live-ready; Fase 11 usage-spike; connection-lost 2026-09-15; churn-risk 2026-09-24; daily-call-list 2026-10-04; premium-quote 2026-11-09; chat-retention-short 2026-11-25; client-data-exit 2026-11-26; email-undelivered 2026-12-18; cron-failed 2026-12-26; launch-interest 2026-12-29)', () => {
     expect([...ALLOWED_KINDS].sort()).toEqual([
       'chat-retention-short',
       'churn-risk',
@@ -37,6 +37,7 @@ describe('ALLOWED_KINDS', () => {
       'execution-failed',
       'go-live-ready',
       'help-request',
+      'launch-interest',
       'premium-quote',
       'review-overdue-escalation',
       'review-overdue-warning',

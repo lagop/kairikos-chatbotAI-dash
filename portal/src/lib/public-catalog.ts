@@ -80,6 +80,9 @@ export interface PublicCatalogTier {
    * que la web tampoco debe tener su propia lista de cuáles son.
    */
   selfServe: boolean;
+  /** 29/12/2026 — en lanzamiento: la web enseña el precio y «te avisamos» en
+   *  vez del botón de contratar. Ver lib/launch.ts. */
+  launching: boolean;
   /**
    * Plan de precios del 01/10/2026 — lo que cuesta el año pagado de una vez
    * (12 meses por el precio de 10, sin alta), en céntimos. Null mientras el
@@ -99,6 +102,8 @@ export interface PublicCatalogAddon {
   /** El año pagado de una vez, o null sin precio anual en Stripe. */
   annualPriceCents: number | null;
   currency: string;
+  /** En lanzamiento, como en los escalones. */
+  launching: boolean;
 }
 
 export interface PublicCatalogProduct {
@@ -168,6 +173,7 @@ type ProductRow = {
   setupFeeCents: number;
   currency: string;
   selfServeEligible: boolean;
+  launchPending?: boolean;
   stripeAnnualPriceId?: string | null;
   /** 'plan' | 'addon'. Ausente = 'plan' (las filas de antes de la columna). */
   kind?: string;
@@ -209,6 +215,7 @@ export function buildPublicCatalog(rows: ProductRow[], generatedAt: Date): Publi
         priceCents: row.priceCents,
         annualPriceCents: row.stripeAnnualPriceId && row.priceCents > 0 ? annualPriceCents(row.priceCents) : null,
         currency: row.currency,
+        launching: row.launchPending ?? false,
       });
       complementos.set(padre, lista);
       continue;
@@ -221,6 +228,7 @@ export function buildPublicCatalog(rows: ProductRow[], generatedAt: Date): Publi
       setupFeeCents: row.setupFeeCents,
       currency: row.currency,
       selfServe: row.selfServeEligible,
+      launching: row.launchPending ?? false,
       annualPriceCents: row.stripeAnnualPriceId && row.priceCents > 0 ? annualPriceCents(row.priceCents) : null,
     });
     porCodigo.set(row.code, tiers);
@@ -286,6 +294,7 @@ export async function loadPublicCatalog(
       setupFeeCents: true,
       currency: true,
       selfServeEligible: true,
+      launchPending: true,
       stripeAnnualPriceId: true,
       kind: true,
     },

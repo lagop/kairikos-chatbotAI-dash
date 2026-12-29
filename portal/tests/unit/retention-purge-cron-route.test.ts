@@ -52,6 +52,7 @@ const COUNTS = {
   calculatorLeadsDeleted: 1,
   draftRequestsDeleted: 0,
   premiumQuotesDeleted: 0,
+  launchInterestsDeleted: 0,
   ownProspectsDeleted: 0,
   ownProspectsMinimized: 2,
 };

@@ -50,6 +50,7 @@ const ERROR_TEXT: Readonly<Record<string, string>> = Object.freeze({
   already_requested: 'Ya lo habías pedido. Te responderemos en breve.',
   product_not_found: 'Este producto ya no está disponible. Recarga la página.',
   product_not_self_serve_eligible: 'Este producto no se puede contratar desde aquí. Escríbenos y lo vemos contigo.',
+  product_launch_pending: 'Este producto está en lanzamiento y todavía no se puede contratar. Te avisamos en cuanto se abra.',
   product_requires_quote: 'Este producto va con presupuesto. Pídelo y te lo preparamos.',
   stripe_error: 'No hemos podido abrir el pago. Vuelve a probar en unos minutos.',
   needs_reconnect: 'La conexión con Google ha caducado. Vuelve a conectar tu cuenta.',

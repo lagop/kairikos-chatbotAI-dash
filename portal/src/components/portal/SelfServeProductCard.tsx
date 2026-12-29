@@ -132,7 +132,13 @@ export function SelfServeProductCard(props: SelfServeProductCardProps) {
   return (
     <div className="card space-y-3" data-testid="self-serve-product-card" data-product-code={props.code} data-status={props.status}>
       <div>
-        <h2 className="text-lg font-semibold">{props.label}</h2>
+        <h2 className="text-lg font-semibold">
+          {props.label}
+          {/* Igual que en /empezar: un único escalón abierto se dice cuál es. */}
+          {props.status === 'available' && props.tiers.length === 1 && props.tiers[0].tier !== 'standard'
+            ? ` · ${props.tiers[0].tierLabel}`
+            : ''}
+        </h2>
         {props.status === 'available' && selectedTier ? (
           <p className="mt-1 text-sm text-kairikos-muted" data-testid="self-serve-product-price">
             {effectiveBilling === 'annual' ? annualSummary(selectedTier) : priceSummary(selectedTier)}

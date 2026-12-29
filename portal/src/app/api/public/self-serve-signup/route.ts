@@ -89,7 +89,7 @@ export async function POST(req: NextRequest) {
 
   const product = await prisma.product.findUnique({
     where: { id: productId },
-    select: { id: true, code: true, isActive: true, selfServeEligible: true },
+    select: { id: true, code: true, isActive: true, selfServeEligible: true, launchPending: true },
   });
   // 'web' is the one deliberate exception: selfServeEligible governs
   // self-serve STRIPE PAYMENT ("can a client pay for this themselves"),
@@ -100,6 +100,12 @@ export async function POST(req: NextRequest) {
   const eligible = product?.isActive && (product.selfServeEligible || product.code === 'web');
   if (!product || !eligible) {
     return NextResponse.json({ error: 'product_not_self_serve_eligible' }, { status: 400 });
+  }
+
+  // Una página abierta desde antes de cerrar el producto: que no cree la cuenta
+  // para luego no poder pagar.
+  if (product.launchPending) {
+    return NextResponse.json({ error: 'product_launch_pending' }, { status: 409 });
   }
 
   const normalizedEmail = email.toLowerCase().trim();

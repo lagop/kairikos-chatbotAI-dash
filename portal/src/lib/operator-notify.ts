@@ -109,7 +109,9 @@ export type NotificationKind =
   | 'client-data-exit'
   | 'email-undelivered'
   // 26/12/2026 — una tarea automática ha fallado (lib/cron-alerts.ts).
-  | 'cron-failed';
+  | 'cron-failed'
+  // 29/12/2026 — alguien quiere que le avisemos de un lanzamiento (lib/launch.ts).
+  | 'launch-interest';
 
 export const ALLOWED_KINDS: ReadonlySet<NotificationKind> = new Set([
   'stuck',
@@ -128,6 +130,7 @@ export const ALLOWED_KINDS: ReadonlySet<NotificationKind> = new Set([
   'client-data-exit',
   'email-undelivered',
   'cron-failed',
+  'launch-interest',
 ]);
 
 // Severity → NotificationKind. Used by review-overdue/fire so the route

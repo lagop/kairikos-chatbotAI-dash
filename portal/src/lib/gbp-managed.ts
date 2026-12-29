@@ -303,9 +303,10 @@ export async function createGbpManagedCheckout(
 ): Promise<GbpManagedCheckoutResult> {
   const product = await prisma.product.findFirst({
     where: { code: GBP_MANAGED_CODE, kind: 'addon', isActive: true },
-    select: { id: true, stripeRecurringPriceId: true },
+    select: { id: true, stripeRecurringPriceId: true, launchPending: true },
   });
-  if (!product?.stripeRecurringPriceId) return { ok: false, error: 'not_on_sale' };
+  // En lanzamiento (lib/launch.ts) es lo mismo que no estar a la venta.
+  if (!product?.stripeRecurringPriceId || product.launchPending) return { ok: false, error: 'not_on_sale' };
 
   let connection: GoogleBusinessConnection | null = null;
   if (params.connectionId) {
@@ -359,9 +360,9 @@ export async function getGbpManagedView(
 ): Promise<GbpManagedView> {
   const product = await prisma.product.findFirst({
     where: { code: GBP_MANAGED_CODE, kind: 'addon', isActive: true },
-    select: { priceCents: true, currency: true, stripeRecurringPriceId: true, stripeAnnualPriceId: true },
+    select: { priceCents: true, currency: true, stripeRecurringPriceId: true, stripeAnnualPriceId: true, launchPending: true },
   });
-  const offer = product?.stripeRecurringPriceId
+  const offer = product?.stripeRecurringPriceId && !product.launchPending
     ? {
         priceCents: product.priceCents,
         annualPriceCents: product.stripeAnnualPriceId ? annualPriceCents(product.priceCents) : null,
