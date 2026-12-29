@@ -37,6 +37,7 @@ const BodySchema = z.object({
  *        real authorization boundary, since nothing stops a client from
  *        POSTing a productId the UI never showed them.
  *   401 { error: 'unauthorized' }
+ *   409 { error: 'product_launch_pending' } — en lanzamiento (lib/launch.ts)
  *   404 { error: 'product_not_found' | 'product_price_id_missing' | 'product_setup_price_id_missing' }
  *   409 { error: 'already_contracted' }
  *   502 { error: 'stripe_error' }
@@ -98,8 +99,15 @@ export async function POST(req: NextRequest) {
   // checkout_link flow) never call this route, so they're unaffected.
   const product = await prisma.product.findUnique({
     where: { id: body.data.productId },
-    select: { code: true, selfServeEligible: true },
+    select: { code: true, selfServeEligible: true, launchPending: true },
   });
+
+  // 29/12/2026 — en lanzamiento: anunciado, pero todavía no se puede activar.
+  // Va antes que todo lo demás: ningún camino del cliente lo cobra. El del
+  // operador no pasa por aquí, así que un piloto se sigue pudiendo dar de alta.
+  if (product?.launchPending) {
+    return NextResponse.json({ error: 'product_launch_pending' }, { status: 409 });
+  }
 
   // 25/10/2026 — 'web' no es de autoservicio (selfServeEligible=false, y así
   // sigue en kairikos.com), salvo comprada desde su borrador. Esta ruta es la

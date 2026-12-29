@@ -187,8 +187,23 @@ describe('complementos en el catálogo público', () => {
     );
     expect(cat.products.map((p) => p.code)).toEqual(['web']);
     expect(cat.products[0].addons).toEqual([
-      { code: 'web_care', label: 'Cuidado de la web', priceCents: 2900, annualPriceCents: 29000, currency: 'EUR' },
+      { code: 'web_care', label: 'Cuidado de la web', priceCents: 2900, annualPriceCents: 29000, currency: 'EUR', launching: false },
     ]);
+  });
+
+  it('dice qué está en lanzamiento, por escalón y por complemento', () => {
+    const cat = buildPublicCatalog(
+      [
+        fila({ tier: 'starter', priceCents: 7900 }),
+        fila({ tier: 'pro', priceCents: 17900, launchPending: true }),
+        fila({ code: 'seo', tier: 'standard', priceCents: 19900 }),
+        fila({ code: 'gbp_managed', tier: 'standard', kind: 'addon', launchPending: true }),
+      ],
+      AHORA,
+    );
+    const chatbot = cat.products.find((p) => p.code === 'chatbot')!;
+    expect(chatbot.tiers.map((t) => t.launching)).toEqual([false, true]);
+    expect(cat.products.find((p) => p.code === 'seo')!.addons[0].launching).toBe(true);
   });
 
   it('un complemento que nadie sabe dónde colgar no se publica', () => {
@@ -255,6 +270,7 @@ describe('loadPublicCatalog', () => {
       'code',
       'currency',
       'kind',
+      'launchPending',
       'priceCents',
       'selfServeEligible',
       'setupFeeCents',

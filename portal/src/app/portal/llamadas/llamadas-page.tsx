@@ -16,6 +16,7 @@ import { recallSignupConfigId } from '@/lib/meta-signup-extras';
 import { PageHeading } from '@/components/portal/PageHeading';
 import { ProductPitch } from '@/components/portal/ProductPitch';
 import { EmptyState } from '@/components/portal/EmptyState';
+import { isProductLaunched } from '@/lib/launch';
 import { SelfServeProductCard, type SelfServeTierOption } from '@/components/portal/SelfServeProductCard';
 import { RecallMetaConnectCard } from '@/components/portal/RecallMetaConnectCard';
 import { RecallGoogleConnectCard } from '@/components/portal/RecallGoogleConnectCard';
@@ -292,10 +293,12 @@ export async function LlamadasPageBody({
     // code change.
     let tiers: SelfServeTierOption[] = [];
     let pendingProductId: string | null = null;
+    // En lanzamiento (lib/launch.ts): ni se contrata ni «lo dejamos montado».
+    let launching = false;
     if (isDatabaseConfigured && resolved.source === 'database') {
-      const [products, pendingRow] = await Promise.all([
+      const [products, pendingRow, launched] = await Promise.all([
         prisma.product.findMany({
-          where: { code: 'recall', isActive: true, selfServeEligible: true },
+          where: { code: 'recall', isActive: true, selfServeEligible: true, launchPending: false },
           orderBy: { priceCents: 'asc' },
           select: { id: true, tier: true, priceCents: true, setupFeeCents: true, currency: true, stripeAnnualPriceId: true },
         }),
@@ -303,7 +306,9 @@ export async function LlamadasPageBody({
           where: { clientId: resolved.clientId, status: 'pending_payment', product: { code: 'recall' } },
           select: { productId: true },
         }),
+        isProductLaunched(prisma, 'recall'),
       ]);
+      launching = !launched;
       tiers = products.map((p) => ({
         productId: p.id,
         tier: p.tier,
@@ -342,6 +347,16 @@ export async function LlamadasPageBody({
             ) : (
               <SelfServeProductCard code="recall" label="Llamadas perdidas" status="available" tiers={tiers} />
             )
+          ) : launching ? (
+            <EmptyState
+              title="En lanzamiento"
+              description="Todavía no se puede contratar. Déjanos tu correo y te avisamos en cuanto se abra."
+              action={
+                <Link href="/empezar?producto=recall" className="btn-primary">
+                  Avisadme cuando se pueda
+                </Link>
+              }
+            />
           ) : (
             // Sin escalones que se puedan comprar solos: `selfServeEligible`
             // sigue en falso (el lanzamiento está pendiente de Meta). Hasta el

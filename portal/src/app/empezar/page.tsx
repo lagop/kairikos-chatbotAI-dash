@@ -1,6 +1,7 @@
 import { EmptyState } from '@/components/portal/EmptyState';
 import Link from 'next/link';
 import { SelfServeSignupForm, type SignupTierOption } from '@/components/public/SelfServeSignupForm';
+import { LaunchInterestForm } from '@/components/public/LaunchInterestForm';
 import { ThemeToggle } from '@/components/portal/ThemeToggle';
 import { prisma, isDatabaseConfigured } from '@/lib/prisma';
 import { PRODUCT_CODES, PRODUCT_CATALOGS, type ProductCode } from '@/lib/catalogs';
@@ -29,6 +30,19 @@ import { getWebDraftPurchase } from '@/lib/web-self-serve';
 
 function isProductCode(value: string): value is ProductCode {
   return (PRODUCT_CODES as readonly string[]).includes(value);
+}
+
+/** «129 €/mes + 99 € de alta». Solo para lo que está en lanzamiento: lo que se
+ *  contrata lo pinta el formulario, que deja cambiar de escalón. */
+function launchPrice(p: { priceCents: number; setupFeeCents: number; currency: string }): string {
+  const euros = (cents: number) =>
+    new Intl.NumberFormat('es-ES', {
+      style: 'currency',
+      currency: p.currency,
+      minimumFractionDigits: cents % 100 === 0 ? 0 : 2,
+    }).format(cents / 100);
+  const alta = p.setupFeeCents > 0 ? ` + ${euros(p.setupFeeCents)} de alta` : ', sin cuota de alta';
+  return `${euros(p.priceCents)}/mes${alta}`;
 }
 
 export const dynamic = 'force-dynamic';
@@ -83,7 +97,7 @@ export default async function EmpezarPage(
   }
 
   const products = await prisma.product.findMany({
-    where: { isActive: true, selfServeEligible: true, kind: 'plan' },
+    where: { isActive: true, selfServeEligible: true, launchPending: false, kind: 'plan' },
     orderBy: [{ code: 'asc' }, { priceCents: 'asc' }],
     select: { id: true, code: true, tier: true, priceCents: true, setupFeeCents: true, currency: true },
   });
@@ -172,6 +186,65 @@ export default async function EmpezarPage(
     }
   }
 
+  // 29/12/2026 — lo que se anuncia pero aún no se puede activar (lib/launch.ts).
+  // kairikos.com manda aquí sus botones «te avisamos», así que lo que se ve
+  // depende siempre del interruptor de hoy, aunque la página de la web esté
+  // guardada en una caché de ayer: cerrado, pide un correo; abierto, el alta de
+  // siempre.
+  const launching = await prisma.product.findMany({
+    where: { isActive: true, launchPending: true, kind: 'plan' },
+    orderBy: [{ code: 'asc' }, { priceCents: 'asc' }],
+    select: { id: true, code: true, tier: true, priceCents: true, setupFeeCents: true, currency: true },
+  });
+  const launchLabel = (p: { code: string; tier: string }) =>
+    `${isProductCode(p.code) ? PRODUCT_CATALOGS[p.code].label : p.code} · ${tierLabel(p.tier)}`;
+  const pedidosEnLanzamiento = launching.filter((p) => p.code === productoPedido);
+  const abiertosDelMismo = tiers.filter((t) => t.code === productoPedido);
+  // Sin escalón en la URL gana lo que ya se pueda contratar: quien pide
+  // «chatbot» a secas puede empezar hoy por el Web.
+  const enLanzamiento = tierPedido
+    ? pedidosEnLanzamiento.find((p) => p.tier === tierPedido)
+    : abiertosDelMismo.length === 0
+      ? pedidosEnLanzamiento[0]
+      : undefined;
+
+  if (enLanzamiento) {
+    const alternativa = abiertosDelMismo[0];
+    return (
+      <div className="mx-auto max-w-2xl px-4 py-10 sm:px-6">
+        <div className="mb-4 flex justify-end">
+          <ThemeToggle />
+        </div>
+        <div className="mb-8 text-center">
+          <p className="text-xs font-semibold uppercase tracking-wider text-kairikos-accent2">Kairikos</p>
+          <h1 className="mt-2 text-3xl font-semibold tracking-tight">Te avisamos en cuanto se abra</h1>
+          <p className="mt-3 text-sm text-kairikos-muted">
+            Lo estamos lanzando y todavía no se puede contratar. Déjanos tu correo y serás de los primeros en saberlo.
+          </p>
+        </div>
+        <LaunchInterestForm
+          productId={enLanzamiento.id}
+          productLabel={launchLabel(enLanzamiento)}
+          price={launchPrice(enLanzamiento)}
+        />
+        {alternativa ? (
+          <p className="mt-6 text-center text-sm text-kairikos-muted">
+            ¿Quieres empezar hoy?{' '}
+            <Link className="underline" href={`/empezar?producto=${alternativa.code}&tier=${alternativa.tier}`}>
+              {alternativa.label} · {alternativa.tierLabel}
+            </Link>{' '}
+            ya se puede contratar.
+          </p>
+        ) : null}
+        <p className="mt-8 text-center text-xs text-kairikos-muted">
+          <Link className="underline" href="/empezar">
+            Ver lo que ya se puede contratar
+          </Link>
+        </p>
+      </div>
+    );
+  }
+
   // Se resuelve aquí, con `tiers` ya completo: un código que no exista o un
   // escalón que no le corresponda devuelven undefined y el formulario se
   // comporta como siempre. Nadie escribe estas URLs a mano, pero llegan
@@ -199,6 +272,25 @@ export default async function EmpezarPage(
       ) : (
         <SelfServeSignupForm tiers={tiers} codigoInicial={codigoInicial} productoInicial={productoInicial} />
       )}
+
+      {launching.length > 0 ? (
+        <section className="mt-6 card" aria-labelledby="en-lanzamiento" data-testid="empezar-launching">
+          <h2 id="en-lanzamiento" className="text-sm font-semibold">
+            En lanzamiento
+          </h2>
+          <p className="mt-1 text-xs text-kairikos-muted">Todavía no se pueden contratar. Elige uno y te avisamos.</p>
+          <ul className="mt-3 space-y-2 text-sm">
+            {launching.map((p) => (
+              <li key={p.id} className="flex flex-wrap items-baseline justify-between gap-x-3">
+                <Link className="underline" href={`/empezar?producto=${p.code}&tier=${p.tier}`}>
+                  {launchLabel(p)}
+                </Link>
+                <span className="text-xs text-kairikos-muted">{launchPrice(p)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       <p className="mt-8 text-center text-xs text-kairikos-muted">
         ¿Ya tienes cuenta?{' '}

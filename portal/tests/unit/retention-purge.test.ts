@@ -31,6 +31,7 @@ const m = {
   calculatorLead: { deleteMany: fn('calculatorLead.deleteMany', { count: 2 }) },
   publicDraftRequest: { deleteMany: fn('publicDraftRequest.deleteMany', { count: 1 }) },
   premiumQuoteRequest: { deleteMany: fn('premiumQuoteRequest.deleteMany', { count: 1 }) },
+  launchInterest: { deleteMany: fn('launchInterest.deleteMany', { count: 3 }) },
   lead: {
     findMany: vi.fn(),
     updateMany: fn('lead.updateMany'),
@@ -88,6 +89,9 @@ describe('herramientas gratuitas', () => {
     expect(result.calculatorLeadsDeleted).toBe(2);
     expect(result.draftRequestsDeleted).toBe(1);
     expect(result.premiumQuotesDeleted).toBe(1);
+    // «Avísame»: no hay contactedAt, cuenta desde que lo dejó.
+    expect((m.launchInterest.deleteMany.mock.calls[0][0] as { where: Where }).where).toEqual({ createdAt: { lt: THREE_YEARS_AGO } });
+    expect(result.launchInterestsDeleted).toBe(3);
   });
 });
 

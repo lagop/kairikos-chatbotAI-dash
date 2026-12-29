@@ -252,6 +252,14 @@ describe('createGbpManagedCheckout', () => {
     });
   });
 
+  it('en lanzamiento no se puede pagar, aunque tenga precio en Stripe', async () => {
+    const prisma = makePrisma();
+    prisma.product.findFirst.mockResolvedValue({ id: 'prod_gbp', stripeRecurringPriceId: 'price_gbp', launchPending: true } as never);
+    await expect(
+      createGbpManagedCheckout(prisma as never, { clientId: 'c1', connectionId: 'conn_1', billing: 'monthly', actorId: 'a', returnPath: '/portal/resenas' }),
+    ).resolves.toEqual({ ok: false, error: 'not_on_sale' });
+  });
+
   it('una ficha ajena no se encuentra; una ya gestionada no se paga dos veces', async () => {
     const prisma = makePrisma();
     prisma.googleBusinessConnection.findFirst.mockResolvedValueOnce(null);

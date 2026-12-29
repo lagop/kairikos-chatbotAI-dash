@@ -75,6 +75,9 @@ export const ADMIN_NAV: readonly AdminNavGroup[] = [
     label: 'Configuración',
     items: [
       { href: '/admin/portal/settings/billing', label: 'Facturación' },
+      // 29/12/2026 — abrir o cerrar el pago de lo que está en lanzamiento, y
+      // quién ha pedido que le avisemos.
+      { href: '/admin/portal/settings/launch', label: 'Lanzamiento' },
       { href: '/admin/portal/settings/telephony', label: 'Telefonía' },
       { href: '/admin/portal/settings/meta', label: 'Meta' },
       { href: '/admin/portal/settings/anthropic', label: 'IA (Anthropic)' },

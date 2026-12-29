@@ -4,7 +4,7 @@ import { Prisma, type PrismaClient } from '@prisma/client';
 import { notifyFromAddress } from './email-sender';
 import { portalBaseUrl } from './portal-base-url';
 import { supportWhatsappUrl } from './portal-data';
-import { RECALL_ON_SALE } from './daily-call-list';
+import { isProductLaunched } from './launch';
 import { localMinutesFor } from './recall-digest';
 import { logError } from './observability';
 
@@ -175,7 +175,7 @@ export interface FollowUpLinks {
   /** Precio de la web desde el catálogo; null si no se pudo leer (entonces el
    *  correo no da cifra, en vez de inventarla). */
   webPriceCents: number | null;
-  /** Llamadas a la venta (RECALL_ON_SALE). Mientras no, se ofrece apuntarse. */
+  /** Llamadas a la venta (lib/launch.ts). Mientras no, se ofrece apuntarse. */
   recallOnSale: boolean;
   recallUrl: string;
 }
@@ -610,7 +610,7 @@ async function sendStep(
     contactUrl: 'https://kairikos.com/contacto/',
     whatsappUrl: supportWhatsappUrl('Hola, vengo de kairikos.com'),
     webPriceCents,
-    recallOnSale: RECALL_ON_SALE,
+    recallOnSale: await isProductLaunched(prisma, 'recall').catch(() => false),
     recallUrl: 'https://kairikos.com/llamadas/',
   });
 

@@ -118,7 +118,7 @@ export default async function PortalProductsPage(
   // never trust the tile being hidden as the only thing stopping a
   // direct POST.
   const allProducts = await prisma.product.findMany({
-    where: { isActive: true, selfServeEligible: true, kind: 'plan' },
+    where: { isActive: true, selfServeEligible: true, launchPending: false, kind: 'plan' },
     orderBy: [{ code: 'asc' }, { priceCents: 'asc' }],
     select: { id: true, code: true, tier: true, priceCents: true, setupFeeCents: true, currency: true, stripeAnnualPriceId: true },
   });
@@ -136,6 +136,18 @@ export default async function PortalProductsPage(
     });
     tiersByCode.set(p.code, list);
   }
+
+  // 29/12/2026 — en lanzamiento: se ven, no se pagan, y «Avisadme» lleva al
+  // mismo formulario que la web. Solo productos que el cliente no tiene: si
+  // tiene el Chatbot Web, el Pro es un cambio de escalón, no uno más.
+  const launchingRows = await prisma.product.findMany({
+    where: { isActive: true, launchPending: true, kind: 'plan' },
+    orderBy: { priceCents: 'asc' },
+    select: { code: true },
+  });
+  const launchingCodes = Array.from(new Set(launchingRows.map((p) => p.code))).filter(
+    (code) => !contractedCodes.has(code) && !tiersByCode.has(code),
+  );
 
   const availableCodes = Array.from(tiersByCode.keys()).filter((code) => code !== 'web' && !contractedCodes.has(code));
 
@@ -157,7 +169,7 @@ export default async function PortalProductsPage(
         </div>
       ) : null}
 
-      {availableCodes.length === 0 && !canRequestWebQuote && webRows.length === 0 ? (
+      {availableCodes.length === 0 && launchingCodes.length === 0 && !canRequestWebQuote && webRows.length === 0 ? (
         <EmptyState
           title="Ya tienes todos los productos disponibles"
           description="No hay productos adicionales que contratar por ahora."
@@ -216,6 +228,17 @@ export default async function PortalProductsPage(
                 </div>
               );
             })}
+            {launchingCodes.map((code) => (
+              <div key={code} className="card space-y-3" data-testid="launching-product-card" data-product-code={code}>
+                <div>
+                  <h2 className="text-lg font-semibold">{portalProductName(code)}</h2>
+                  <p className="mt-1 text-sm text-kairikos-muted">En lanzamiento: todavía no se puede contratar.</p>
+                </div>
+                <Link href={`/empezar?producto=${code}`} className="btn-ghost">
+                  Avisadme cuando se pueda
+                </Link>
+              </div>
+            ))}
           </div>
         </>
       )}

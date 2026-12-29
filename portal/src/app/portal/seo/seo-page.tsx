@@ -134,7 +134,7 @@ export async function SeoPageBody({
     if (isDatabaseConfigured && resolved.source === 'database') {
       const [products, pendingRow] = await Promise.all([
         prisma.product.findMany({
-          where: { code: 'seo', isActive: true, selfServeEligible: true },
+          where: { code: 'seo', isActive: true, selfServeEligible: true, launchPending: false },
           orderBy: { priceCents: 'asc' },
           select: { id: true, tier: true, priceCents: true, setupFeeCents: true, currency: true, stripeAnnualPriceId: true },
         }),

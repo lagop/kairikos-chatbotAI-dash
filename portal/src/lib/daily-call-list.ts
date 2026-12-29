@@ -6,6 +6,7 @@ import {
   sendOperatorNotification,
 } from './operator-notify';
 import { getOperatorAlertRecipients } from './operator-alert-settings';
+import { isProductLaunched } from './launch';
 import { localDateFor, localMinutesFor } from './recall-digest';
 import { reportShareUrl } from './prospecting-share';
 import { portalBaseUrl } from './portal-base-url';
@@ -74,11 +75,6 @@ export interface CallHookOffers {
   reviews: boolean;
   recall: boolean;
 }
-
-/** Llamadas a la venta. No hay un dato del sistema que diga «lanzado»: es una
- *  decisión (ver el plan, «Cuándo aparece recall en el escaparate»). El día
- *  que se lance, a true. */
-export const RECALL_ON_SALE = false;
 
 const ALL_ON_SALE: CallHookOffers = { reviews: true, recall: true };
 
@@ -364,8 +360,10 @@ export async function sendDailyCallList(prisma: PrismaClient, now: Date = new Da
   const offers: CallHookOffers = {
     // Ante la duda, no se ofrece: un gancho de lista de espera de más no cuesta
     // nada; vender algo que no se puede activar, sí.
-    reviews: await isGoogleBusinessOAuthConfigured().catch(() => false),
-    recall: RECALL_ON_SALE,
+    reviews:
+      (await isGoogleBusinessOAuthConfigured().catch(() => false)) &&
+      (await isProductLaunched(prisma, 'reviews').catch(() => false)),
+    recall: await isProductLaunched(prisma, 'recall').catch(() => false),
   };
   const rendered = renderCallList(leads, origin, day, offers, webContacts);
   const res = await sendOperatorNotification({

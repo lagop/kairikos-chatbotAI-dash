@@ -228,7 +228,13 @@ export function SelfServeSignupForm({
                 checked={codeTiers.some((t) => t.productId === selectedProductId)}
                 onChange={() => setSelectedProductId(codeTiers[0].productId)}
               />
-              <span className="text-sm font-medium">{codeTiers[0].label}</span>
+              {/* Con un solo escalón a la venta no hay desplegable que diga cuál es:
+                  con el Pro y el Premium en lanzamiento, «Chatbot IA» a secas parecía
+                  el chatbot entero. */}
+              <span className="text-sm font-medium">
+                {codeTiers[0].label}
+                {codeTiers.length === 1 && codeTiers[0].tier !== 'standard' ? ` · ${codeTiers[0].tierLabel}` : ''}
+              </span>
             </label>
             {codeTiers.length > 1 ? (
               <div className="space-y-1.5 sm:text-right">
