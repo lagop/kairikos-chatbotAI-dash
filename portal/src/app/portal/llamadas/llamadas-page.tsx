@@ -295,8 +295,13 @@ export async function LlamadasPageBody({
     let pendingProductId: string | null = null;
     // En lanzamiento (lib/launch.ts): ni se contrata ni «lo dejamos montado».
     let launching = false;
+    // 31/12/2026 — el «Desde …» sale del catálogo: aquí hubo un «Desde 149 €/mes»
+    // escrito a mano que sobrevivió a dos cambios de precio. Sin catálogo no se
+    // dice ningún precio. Tampoco se promete ya «se instala en 48 horas»: el
+    // número de teléfono depende de trámites que no están en nuestra mano.
+    let fromPriceCents: number | null = null;
     if (isDatabaseConfigured && resolved.source === 'database') {
-      const [products, pendingRow, launched] = await Promise.all([
+      const [products, pendingRow, launched, cheapest] = await Promise.all([
         prisma.product.findMany({
           where: { code: 'recall', isActive: true, selfServeEligible: true, launchPending: false },
           orderBy: { priceCents: 'asc' },
@@ -307,8 +312,14 @@ export async function LlamadasPageBody({
           select: { productId: true },
         }),
         isProductLaunched(prisma, 'recall'),
+        prisma.product.findFirst({
+          where: { code: 'recall', kind: 'plan', isActive: true },
+          orderBy: { priceCents: 'asc' },
+          select: { priceCents: true },
+        }),
       ]);
       launching = !launched;
+      fromPriceCents = cheapest?.priceCents ?? null;
       tiers = products.map((p) => ({
         productId: p.id,
         tier: p.tier,
@@ -334,7 +345,7 @@ export async function LlamadasPageBody({
             'Al día siguiente pedimos reseña en Google a los clientes que tú nos digas.',
             'No tienes que aprender nada ni abrir ningún panel: todo ocurre en el WhatsApp que ya usas.',
           ]}
-          priceNote="Desde 149 €/mes. Se instala en 48 horas."
+          priceNote={fromPriceCents ? `Desde ${fromPriceCents / 100} €/mes, sin permanencia.` : undefined}
         >
           {tiers.length > 0 ? (
             pendingProductId ? (

@@ -158,7 +158,7 @@ describe('packs de uso en el catálogo público', () => {
 describe('packs de productos en el catálogo público', () => {
   it('publica el Pack Oficio con su precio solo si están sus dos piezas', () => {
     const filas = [
-      fila({ code: 'recall', tier: 'solo', priceCents: 12900, setupFeeCents: 9900 }),
+      fila({ code: 'recall', tier: 'solo', priceCents: 8900, setupFeeCents: 9900 }),
       fila({ code: 'reviews', tier: 'basic', priceCents: 9900, setupFeeCents: 0 }),
     ];
     const cat = buildPublicCatalog(filas, AHORA);
@@ -167,8 +167,8 @@ describe('packs de productos en el catálogo público', () => {
         code: 'oficio',
         label: 'Pack Oficio',
         components: ['Llamadas Autónomo', 'Reseñas Basic'],
-        monthlyCents: 19900,
-        separateMonthlyCents: 22800,
+        monthlyCents: 15900,
+        separateMonthlyCents: 18800,
         oneTimeCents: 0,
       },
     ]);

@@ -57,14 +57,14 @@ describe('qualifyingPack', () => {
 
 describe('precios', () => {
   const catalogo = [
-    { code: 'recall', tier: 'solo', priceCents: 12900, setupFeeCents: 9900 },
+    { code: 'recall', tier: 'solo', priceCents: 8900, setupFeeCents: 9900 },
     { code: 'reviews', tier: 'basic', priceCents: 9900, setupFeeCents: 0 },
     { code: 'web', tier: 'standard', priceCents: 0, setupFeeCents: 79900 },
     { code: 'web_care', tier: 'standard', priceCents: 2900, setupFeeCents: 0 },
   ];
 
-  it('los del plan: Oficio 228 → 199; Presencia 799 € + 128 → 109', () => {
-    expect(packPricing('oficio', catalogo)).toEqual({ monthlyCents: 19900, separateMonthlyCents: 22800, oneTimeCents: 0 });
+  it('los del plan: Oficio 188 → 159; Presencia 799 € + 128 → 109', () => {
+    expect(packPricing('oficio', catalogo)).toEqual({ monthlyCents: 15900, separateMonthlyCents: 18800, oneTimeCents: 0 });
     expect(packPricing('presencia', catalogo)).toEqual({ monthlyCents: 10900, separateMonthlyCents: 12800, oneTimeCents: 79900 });
   });
 

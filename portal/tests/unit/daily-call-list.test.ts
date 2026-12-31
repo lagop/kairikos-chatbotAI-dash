@@ -197,7 +197,7 @@ describe('sendDailyCallList', () => {
     await sendDailyCallList(makePrisma() as never, TUESDAY_10_MADRID);
     const { text } = mockState.send.mock.calls[0][0] as { text: string };
     expect(text).toMatch(/piloto/);
-    expect(text).not.toMatch(/desde 79 €/);
+    expect(text).not.toMatch(/desde \d+ €/);
   });
 
   it('si la configuración de Google falla, no ofrece Reseñas', async () => {

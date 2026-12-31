@@ -21,7 +21,7 @@ const CATALOG: QuoterCatalog = {
     { code: 'leads', tiers: [{ tier: 'standard', priceCents: 4900, setupFeeCents: 0 }], addons: [] },
     { code: 'seo', tiers: [{ tier: 'standard', priceCents: 19900, setupFeeCents: 0 }], addons: [{ code: 'gbp_managed', priceCents: 4900 }] },
     { code: 'reviews', tiers: [{ tier: 'basic', priceCents: 9900, setupFeeCents: 0 }], addons: [] },
-    { code: 'recall', tiers: [{ tier: 'essential', priceCents: 7900, setupFeeCents: 9900 }], addons: [] },
+    { code: 'recall', tiers: [{ tier: 'essential', priceCents: 5900, setupFeeCents: 9900 }], addons: [] },
   ],
 };
 
@@ -107,7 +107,7 @@ describe('precios del catálogo', () => {
     const r = resolveQuoter(d, CATALOG);
     if (!r.ok) throw new Error('no resuelve');
     const llamadas = r.quoter.baseSteps.find((s) => s.id === 'crecimiento')!.options.find((o) => o.id === 'llamadas')!;
-    expect(llamadas).toMatchObject({ price: 99, monthly: 79 });
+    expect(llamadas).toMatchObject({ price: 99, monthly: 59 });
   });
 
   it('si falta un producto, falla y dice cuál en vez de inventar un precio', () => {
