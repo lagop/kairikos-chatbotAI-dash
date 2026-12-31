@@ -183,7 +183,8 @@ export function GoogleReviewsPanel({
             <p className="font-semibold">Reconexión necesaria</p>
             <p className="mt-1 text-kairikos-muted">
               Google ha revocado o caducado el acceso a {locationName ?? 'tu ficha'}. Reconecta tu cuenta para
-              seguir sincronizando reseñas.
+              seguir sincronizando reseñas. Si no lo haces, las guardadas aquí se borran a los 30 días de la última
+              sincronización y dejan de salir en tu web. En Google no se borra nada.
             </p>
           </div>
           <a href={OAUTH_START_HREF} className="btn-primary" data-testid="google-reviews-reconnect">
@@ -194,7 +195,10 @@ export function GoogleReviewsPanel({
 
       {status === 'revoked' ? (
         <div className="flex flex-col items-start gap-3">
-          <p className="text-sm text-kairikos-muted">Desconectaste tu cuenta de Google. Puedes volver a conectarla cuando quieras.</p>
+          <p className="text-sm text-kairikos-muted">
+            Desconectaste tu cuenta de Google. Las reseñas guardadas aquí se borran en un plazo máximo de 30 días; en
+            Google no se borra nada. Puedes volver a conectarla cuando quieras y se traerán de nuevo.
+          </p>
           <a href={OAUTH_START_HREF} className="btn-primary" data-testid="google-reviews-connect">
             Conectar con Google
           </a>

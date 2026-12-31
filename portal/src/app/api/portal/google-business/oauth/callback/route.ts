@@ -154,6 +154,8 @@ export async function GET(req: NextRequest) {
         scopes: tokens.scope ? tokens.scope.split(' ') : [],
         status: 'active',
         lastSyncError: null,
+        // La próxima vez que caduque, se vuelve a avisar.
+        reviewsExpiryNoticeAt: null,
       },
       select: { id: true },
     });
