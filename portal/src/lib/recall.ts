@@ -310,7 +310,7 @@ function enteredCurrentStateAt(row: {
 // =============================================================================
 // Plan de precios del 01/10/2026 — el escalón Esencial.
 //
-// Esencial (79 €/mes) coge la llamada, manda el recado transcrito al dueño
+// Esencial (59 €/mes; 79 hasta el 31/12/2026) coge la llamada, manda el recado transcrito al dueño
 // por WhatsApp y escribe a quien llamó. Lo que lo separa de Autónomo son
 // tres cosas, y son exactamente las que se cortan aquí:
 //

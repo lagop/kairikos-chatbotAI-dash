@@ -229,22 +229,25 @@ export const PRODUCT_CATALOG: ProductCatalogEntry[] = [
   // (RECALL_ESSENTIAL_TIERS en lib/recall.ts).
   {
     code: 'recall', tier: 'essential', name: 'Recuperación de llamadas — Esencial',
-    priceCents: 7900, setupFeeCents: 9900, currency: 'EUR', isActive: true,
+    priceCents: 5900, setupFeeCents: 9900, currency: 'EUR', isActive: true,
     stripeRecurringPriceId: 'price_recall_essential', stripeSetupPriceId: 'price_recall_essential_setup',
   },
   {
     code: 'recall', tier: 'solo', name: 'Recuperación de llamadas — Autónomo',
-    priceCents: 12900, setupFeeCents: 9900, currency: 'EUR', isActive: true,
+    priceCents: 8900, setupFeeCents: 9900, currency: 'EUR', isActive: true,
     stripeRecurringPriceId: 'price_recall_solo', stripeSetupPriceId: 'price_recall_solo_setup',
   },
+  // 31/12/2026 — Equipo y Empresa, fuera de la venta: prometían tres líneas,
+  // reparto de avisos y centralita, y el código solo sabe llevar un número y un
+  // WhatsApp de aviso por suscripción. No los reactives sin construir eso antes.
   {
     code: 'recall', tier: 'team', name: 'Recuperación de llamadas — Equipo',
-    priceCents: 24900, setupFeeCents: 19000, currency: 'EUR', isActive: true,
+    priceCents: 24900, setupFeeCents: 19000, currency: 'EUR', isActive: false,
     stripeRecurringPriceId: 'price_recall_team', stripeSetupPriceId: 'price_recall_team_setup',
   },
   {
     code: 'recall', tier: 'business', name: 'Recuperación de llamadas — Empresa',
-    priceCents: 39900, setupFeeCents: 29000, currency: 'EUR', isActive: true,
+    priceCents: 39900, setupFeeCents: 29000, currency: 'EUR', isActive: false,
     stripeRecurringPriceId: 'price_recall_business', stripeSetupPriceId: 'price_recall_business_setup',
   },
   // Fase A de "Prospección con IA" — investigación activa de leads

@@ -104,7 +104,7 @@ export function callHook(lead: CallListLead, offers: CallHookOffers = ALL_ON_SAL
       : `Nota de ${nota} en Google. Abre con su informe frente a la competencia. Reseñas aún no se puede activar: si le interesa, apúntalo en la lista de espera.`;
   }
   return offers.recall
-    ? '¿Cuántas llamadas pierde cuando está en una obra? Abre con Llamadas (desde 79 €/mes).'
+    ? '¿Cuántas llamadas pierde cuando está en una obra? Abre con Llamadas (desde 59 €/mes).'
     : '¿Cuántas llamadas pierde cuando está en una obra? Ofrécele su informe. Llamadas aún no se puede activar: si le interesa, apúntalo como piloto, sin precio ni fecha.';
 }
 

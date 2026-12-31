@@ -1,8 +1,11 @@
 // =============================================================================
 // Plan de precios del 01/10/2026 — los packs de productos.
 //
-//   Pack Oficio     Llamadas Autónomo + Reseñas Basic        228 → 199 €/mes
+//   Pack Oficio     Llamadas Autónomo + Reseñas Basic        188 → 159 €/mes
 //   Pack Presencia  Web + Cuidado de la web + Reseñas Basic  799 € + 128 → 109 €/mes
+//
+// 31/12/2026 — el Oficio era 228 → 199: Llamadas Autónomo bajó de 129 a 89 €. El
+// descuento son los mismos 29 €, así que los cupones de Stripe siguen valiendo.
 //
 // Sustituyen al «15 % por combinar» del Resumen, que nunca llegó a estar en el
 // código. No son un producto que se compra: son un descuento que se aplica

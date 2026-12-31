@@ -93,7 +93,9 @@ describe('PRODUCT_CATALOG', () => {
     // y las altas bajan. Creciente en la cuota; la alta de Esencial y
     // Autónomo es la misma (lo que cuesta poner en marcha una línea).
     const bySize = ['essential', 'solo', 'team', 'business'].map((t) => recall.find((p) => p.tier === t)!);
-    expect(bySize.map((p) => p.priceCents)).toEqual([7900, 12900, 24900, 39900]);
+    expect(bySize.map((p) => p.priceCents)).toEqual([5900, 8900, 24900, 39900]);
+    // 31/12/2026: Equipo y Empresa prometían líneas y reparto que no existen.
+    expect(bySize.map((p) => p.isActive)).toEqual([true, true, false, false]);
     expect(bySize.map((p) => p.setupFeeCents)).toEqual([9900, 9900, 19000, 29000]);
 
     for (const p of recall) {
@@ -145,16 +147,18 @@ describe('PRODUCT_CATALOG', () => {
     // tests (stripe-catalog.test.ts) for the placeholder-id lifecycle.
     const recall = PRODUCT_CATALOG.filter((p) => p.code === 'recall');
     expect(recall).toHaveLength(4);
-    expect(recall.every((p) => p.isActive)).toBe(true);
+    // 31/12/2026: a la venta, Esencial y Autónomo. Equipo y Empresa se retiraron
+    // porque lo que prometían no está construido (ver el comentario del seed).
+    expect(recall.filter((p) => p.isActive).map((p) => p.tier).sort()).toEqual(['essential', 'solo']);
   });
 
-  it('every product in the catalogue is active — none should be silently unsellable', () => {
+  it('every product in the catalogue is active, except the two retired on purpose', () => {
     // An inactive row is invisible on /portal/productos and rejected by
     // the self-serve checkout. That has to be a deliberate, commented
     // decision (like recall's above, while it lasted) — never a default
     // a new entry falls into by omission.
     const inactive = PRODUCT_CATALOG.filter((p) => !p.isActive);
-    expect(inactive).toEqual([]);
+    expect(inactive.map((p) => `${p.code}/${p.tier}`).sort()).toEqual(['recall/business', 'recall/team']);
   });
 
   it('billing type derives correctly from priceCents/setupFeeCents for every entry', () => {
