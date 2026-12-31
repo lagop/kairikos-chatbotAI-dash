@@ -213,6 +213,22 @@ Corre con el cron `retention-purge`, después del chat; su recuento sale bajo `p
 
 Prueba contra un Postgres real: `tests/real/processor-retention.test.ts`.
 
+### Reseñas de Google (`GoogleReview`, `lib/google-review-retention.ts`, desde el 31/12/2026)
+
+Corre con el cron `retention-purge`; sus recuentos salen bajo `googleReviews` y
+`googleReviewNotices`. El plazo lo ponen las políticas de las API de Perfil de Empresa (30 días para
+el contenido guardado).
+
+| Caso | Plazo | Qué queda |
+| --- | --- | --- |
+| Ficha desconectada desde el portal (`revoked`) | 30 días desde la última vez que Google dio la reseña, que con la ficha al día es casi la fecha de desconexión | La conexión, sin reseñas. Al reconectar se vuelven a traer. |
+| Ficha que pide reconectar (`needs_reconnect`) | El mismo. Un correo al cliente 7 días antes, uno por cliente (`reviews_expiry_notice_at`); si no sale, el borrado no espera | La conexión, sin reseñas: dejan de salir en el portal y en su web. Al reconectar se vuelven a traer. |
+| Reseña que Google ya no devuelve (`removed_at`) | 30 días desde la última vez que la dio. Hasta entonces, oculta | Nada. |
+| Ficha conectada cuya sincronización falla por otra causa | Sin plazo, a propósito: el arreglo es de Kairikos | Todo. |
+
+No deja fila en `ClientDataAudit`: solo el recuento en el log del scheduler.
+Prueba contra un Postgres real: `tests/real/google-review-retention.test.ts`.
+
 ### Contactos (`Contact`)
 
 Sin plazo propio, a propósito: es la agenda del cliente (mucha la importa él mismo) y se rige como

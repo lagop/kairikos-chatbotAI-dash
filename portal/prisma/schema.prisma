@@ -2203,6 +2203,10 @@ model GoogleBusinessConnection {
   // lib/review-feed.ts.
   websiteFeedTokenHash          String?   @unique @map("website_feed_token_hash")
   websiteFeedReadAt             DateTime? @map("website_feed_read_at")
+  // 31/12/2026 — cuándo se avisó de que las reseñas de esta ficha, en
+  // 'needs_reconnect', se van a borrar. Null = sin avisar; reconectar lo
+  // limpia. Ver lib/google-review-retention.ts.
+  reviewsExpiryNoticeAt         DateTime? @map("reviews_expiry_notice_at")
 
   client              ChatbotClient           @relation(fields: [clientId], references: [id], onDelete: Cascade)
   tenant              Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Restrict)

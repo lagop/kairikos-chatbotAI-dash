@@ -15,6 +15,8 @@ const mockState = vi.hoisted(() => ({
   runChatRetention: vi.fn(),
   runClientDataExits: vi.fn(),
   runProcessorDataRetention: vi.fn(),
+  purgeExpiredGoogleReviews: vi.fn(),
+  sendReviewExpiryNotices: vi.fn(),
 }));
 
 vi.mock('@/lib/prisma', () => ({
@@ -38,6 +40,11 @@ vi.mock('@/lib/client-data-exit-auto', () => ({
 
 vi.mock('@/lib/processor-retention', () => ({
   runProcessorDataRetention: (...args: unknown[]) => mockState.runProcessorDataRetention(...args),
+}));
+
+vi.mock('@/lib/google-review-retention', () => ({
+  purgeExpiredGoogleReviews: (...args: unknown[]) => mockState.purgeExpiredGoogleReviews(...args),
+  sendReviewExpiryNotices: (...args: unknown[]) => mockState.sendReviewExpiryNotices(...args),
 }));
 
 vi.mock('@/lib/observability', () => ({ logError: vi.fn() }));
@@ -71,12 +78,17 @@ const PROCESSOR = { webhookPayloadsCleared: 2, webhookDeliveriesExpired: 1, outb
 
 const EXITS = { clients: 1, notified: 1, purged: 0, problems: 0, operatorAlerts: 0, truncated: false };
 
+const REVIEWS = { reviewsDeleted: 5 };
+const NOTICES = { noticesSent: 1 };
+
 beforeEach(() => {
   mockState.isDatabaseConfigured = true;
   mockState.runRetentionPurge.mockReset().mockResolvedValue(COUNTS);
   mockState.runChatRetention.mockReset().mockResolvedValue(CHAT);
   mockState.runClientDataExits.mockReset().mockResolvedValue(EXITS);
   mockState.runProcessorDataRetention.mockReset().mockResolvedValue(PROCESSOR);
+  mockState.purgeExpiredGoogleReviews.mockReset().mockResolvedValue(REVIEWS);
+  mockState.sendReviewExpiryNotices.mockReset().mockResolvedValue(NOTICES);
   process.env.CRON_SECRET = 'test_cron_secret';
 });
 
@@ -93,6 +105,8 @@ describe('GET /api/cron/retention-purge', () => {
     expect(mockState.runChatRetention).not.toHaveBeenCalled();
     expect(mockState.runClientDataExits).not.toHaveBeenCalled();
     expect(mockState.runProcessorDataRetention).not.toHaveBeenCalled();
+    expect(mockState.sendReviewExpiryNotices).not.toHaveBeenCalled();
+    expect(mockState.purgeExpiredGoogleReviews).not.toHaveBeenCalled();
   });
 
   it('503 sin base de datos', async () => {
@@ -106,7 +120,15 @@ describe('GET /api/cron/retention-purge', () => {
     const { GET } = await import('@/app/api/cron/retention-purge/route');
     const res = await GET(makeRequest({ authorization: 'Bearer test_cron_secret' }));
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true, ...COUNTS, chat: CHAT, processor: PROCESSOR, exits: EXITS });
+    expect(await res.json()).toEqual({
+      ok: true,
+      ...COUNTS,
+      chat: CHAT,
+      processor: PROCESSOR,
+      exits: EXITS,
+      googleReviewNotices: NOTICES,
+      googleReviews: REVIEWS,
+    });
   });
 
   it('la retención del chat también: si falla, 500', async () => {
@@ -114,7 +136,15 @@ describe('GET /api/cron/retention-purge', () => {
     const { GET } = await import('@/app/api/cron/retention-purge/route');
     const res = await GET(makeRequest({ authorization: 'Bearer test_cron_secret' }));
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ ok: false, error: 'chat caído', ...COUNTS, processor: PROCESSOR, exits: EXITS });
+    expect(await res.json()).toEqual({
+      ok: false,
+      error: 'chat caído',
+      ...COUNTS,
+      processor: PROCESSOR,
+      exits: EXITS,
+      googleReviewNotices: NOTICES,
+      googleReviews: REVIEWS,
+    });
   });
 
   it('la baja automática de datos también: si falla, 500', async () => {
@@ -133,6 +163,22 @@ describe('GET /api/cron/retention-purge', () => {
     expect(await res.json()).toMatchObject({ ok: false, error: 'plazos caídos' });
   });
 
+  it('el aviso de las reseñas que caducan: si falla, 500, y el borrado corre igual', async () => {
+    mockState.sendReviewExpiryNotices.mockRejectedValue(new Error('aviso caído'));
+    const { GET } = await import('@/app/api/cron/retention-purge/route');
+    const res = await GET(makeRequest({ authorization: 'Bearer test_cron_secret' }));
+    expect(res.status).toBe(500);
+    expect(await res.json()).toMatchObject({ ok: false, error: 'aviso caído', googleReviews: REVIEWS });
+  });
+
+  it('las reseñas caducadas también: si fallan, 500', async () => {
+    mockState.purgeExpiredGoogleReviews.mockRejectedValue(new Error('reseñas caídas'));
+    const { GET } = await import('@/app/api/cron/retention-purge/route');
+    const res = await GET(makeRequest({ authorization: 'Bearer test_cron_secret' }));
+    expect(res.status).toBe(500);
+    expect(await res.json()).toMatchObject({ ok: false, error: 'reseñas caídas' });
+  });
+
   it('un fallo responde 500, no un 200 con ok:false', async () => {
     mockState.runRetentionPurge.mockRejectedValue(new Error('db caída'));
     const { GET } = await import('@/app/api/cron/retention-purge/route');
@@ -143,12 +189,14 @@ describe('GET /api/cron/retention-purge', () => {
 
   // 26/12/2026 — los cuatro iban en el mismo try: si fallaba el primero, los
   // otros tres plazos legales no corrían.
-  it('si falla el primero, los otros tres corren igual', async () => {
+  it('si falla el primero, los demás corren igual', async () => {
     mockState.runRetentionPurge.mockRejectedValue(new Error('db caída'));
     const { GET } = await import('@/app/api/cron/retention-purge/route');
     await GET(makeRequest({ authorization: 'Bearer test_cron_secret' }));
     expect(mockState.runChatRetention).toHaveBeenCalledTimes(1);
     expect(mockState.runProcessorDataRetention).toHaveBeenCalledTimes(1);
     expect(mockState.runClientDataExits).toHaveBeenCalledTimes(1);
+    expect(mockState.sendReviewExpiryNotices).toHaveBeenCalledTimes(1);
+    expect(mockState.purgeExpiredGoogleReviews).toHaveBeenCalledTimes(1);
   });
 });
